@@ -146,6 +146,7 @@ _install_kde_plasma() {
     _enable_service "dbus"
     _enable_service "sddm"
     _enable_service "elogind"
+    _runit_run_user_tmpfs
 
     # Disable conflicting services (sddm manages its own tty)
     rm -f /var/service/agetty-tty7 2>/dev/null || true
@@ -409,8 +410,11 @@ _install_bluetooth() {
 #
 # Void does NOT ship Hyprland: void-packages has hyprutils/hyprwayland-scanner
 # (dependencies) but no Hyprland, hyprpaper, hypridle or hyprlock. The whole
-# compositor stack has to come from a third-party repo. Note the package name
-# is `Waybar`, capital W — `waybar` silently resolves to nothing.
+# compositor stack has to come from a third-party repo. Note the package names:
+# `Waybar` with a capital W (`waybar` silently resolves to nothing), but the
+# compositor is `hyprland` in lower case. `Hyprland` exists in the blackhole
+# index only as the virtual `cmd:Hyprland` in `provides`, which xbps-install
+# does not resolve — the loop below then skipped the compositor itself (void#32).
 install_hyprland_ecosystem() {
     if [[ "${ENABLE_HYPRLAND:-no}" != "yes" ]]; then
         return 0
@@ -419,9 +423,10 @@ install_hyprland_ecosystem() {
 
     _setup_hyprland_repo
 
-    # Packages that only exist in the third-party repo
+    # Packages that only exist in the third-party repo. hyprland-guiutils carries
+    # the dialogs Hyprland itself opens (hyprland-dialog, update screen).
     local -a hypr_third_party=(
-        Hyprland hyprpaper hypridle hyprlock xdg-desktop-portal-hyprland
+        hyprland hyprpaper hypridle hyprlock hyprland-guiutils xdg-desktop-portal-hyprland
     )
     # Packages from official Void repos
     local -a hypr_official=(
@@ -437,6 +442,8 @@ install_hyprland_ecosystem() {
         ewarn "Hyprland itself did not install — the third-party repo may be down."
         ewarn "The rest of the Wayland tools are installed; add a working repo later."
     fi
+
+    _hyprland_write_session_file
 
     einfo "Hyprland ecosystem installed"
 }
@@ -547,7 +554,10 @@ _install_noctalia_compositor() {
 
     case "${compositor}" in
         Hyprland)
-            try "Installing Hyprland" xbps-install -y Hyprland
+            # Noctalia without "hyprland-ecosystem" never added the third-party
+            # repo, so the install failed even with the right package name (void#32).
+            _setup_hyprland_repo
+            try "Installing Hyprland" xbps-install -y hyprland
             ;;
         niri)
             try "Installing niri" xbps-install -y niri
@@ -1076,25 +1086,25 @@ SWAYEOF
         user_home=$(getent passwd "${USERNAME}" | cut -d: -f6)
 
         # Create Noctalia config dir with correct ownership
-        mkdir -p "${user_home}/.config/noctalia/plugins"
+        _user_config_dir "${user_home}" ".config/noctalia/plugins"
         chown -R "${USERNAME}:${USERNAME}" "${user_home}/.config/noctalia"
 
         case "${compositor}" in
             Hyprland)
-                mkdir -p "${user_home}/.config/hypr"
+                _user_config_dir "${user_home}" ".config/hypr"
                 cp "${skel}/.config/hypr/hyprland.conf" "${user_home}/.config/hypr/" 2>/dev/null || true
                 chown -R "${USERNAME}:${USERNAME}" "${user_home}/.config/hypr"
                 ;;
             niri)
-                mkdir -p "${user_home}/.config/niri"
+                _user_config_dir "${user_home}" ".config/niri"
                 cp "${skel}/.config/niri/config.kdl" "${user_home}/.config/niri/" 2>/dev/null || true
                 chown -R "${USERNAME}:${USERNAME}" "${user_home}/.config/niri"
                 ;;
             sway)
-                mkdir -p "${user_home}/.config/sway"
+                _user_config_dir "${user_home}" ".config/sway"
                 cp "${skel}/.config/sway/config" "${user_home}/.config/sway/" 2>/dev/null || true
                 chown -R "${USERNAME}:${USERNAME}" "${user_home}/.config/sway"
-                mkdir -p "${user_home}/.config/environment.d"
+                _user_config_dir "${user_home}" ".config/environment.d"
                 cp "${skel}/.config/environment.d/sway.conf" "${user_home}/.config/environment.d/" 2>/dev/null || true
                 chown -R "${USERNAME}:${USERNAME}" "${user_home}/.config/environment.d"
                 ;;
@@ -1164,6 +1174,7 @@ install_niri_ecosystem() {
 
     _niri_write_default_config
     _niri_write_portal_config
+    _niri_write_session_file
 
     einfo "niri ecosystem installed"
 }
@@ -1196,17 +1207,109 @@ install_mango_ecosystem() {
     einfo "mango ecosystem installed"
 }
 
-_mango_write_session_file() {
-    mkdir -p /usr/share/wayland-sessions
-    cat > /usr/share/wayland-sessions/mango-dbus.desktop << 'EOF'
+# Wayland sessions without systemd (void#34, confirmed on a real Void 30.10.2026).
+# Nothing on Void starts a session D-Bus bus, so a compositor launched straight
+# from its package's .desktop file runs without one: mango loses its portals,
+# and `niri --session` deadlocks at login (dbus-update-activation-environment
+# falls back to `dbus-launch --autolaunch`, which talks to niri's own lazily
+# started Xwayland while niri waits for it). Each compositor therefore gets its
+# own *-dbus.desktop under its own name, so a package update never overwrites
+# it. The package's broken entry is hidden for good with noextract — a plain
+# `rm` comes back with the next update of the package.
+#
+# SESSION_ROOT is the filesystem root these helpers write under; empty in the
+# installer (chroot), a scratch directory in tests.
+_SESSIONS_NOEXTRACT_CONF="/etc/xbps.d/90-sesje-bez-dbus.conf"
+
+# _write_dbus_session_file <file> <name> <command> <DesktopNames>
+_write_dbus_session_file() {
+    local file="$1" name="$2" command="$3" desktop_names="$4"
+    local dir="${SESSION_ROOT:-}/usr/share/wayland-sessions"
+
+    mkdir -p "${dir}"
+    cat > "${dir}/${file}" << EOF
 [Desktop Entry]
-Name=Mango (D-Bus)
-Comment=mango z sesyjną magistralą D-Bus (Void, bez systemd)
-Exec=dbus-run-session mango
+Name=${name}
+Comment=${desktop_names%%;*} z sesyjną magistralą D-Bus (Void, bez systemd)
+Exec=${command}
 Type=Application
-DesktopNames=mango;wlroots
+DesktopNames=${desktop_names}
 EOF
-    einfo "  mango D-Bus session written (/usr/share/wayland-sessions/mango-dbus.desktop)"
+    einfo "  ${name} session written (/usr/share/wayland-sessions/${file})"
+}
+
+# _hide_package_session <file> — drop a package's session entry that does not
+# work without a session bus, and keep it dropped across package updates.
+_hide_package_session() {
+    local session="/usr/share/wayland-sessions/$1"
+    local conf="${SESSION_ROOT:-}${_SESSIONS_NOEXTRACT_CONF}"
+
+    mkdir -p "${conf%/*}"
+    if [[ ! -f "${conf}" ]]; then
+        printf '%s\n' "# Sesje bez dbus-run-session nie działają na Voidzie — w SDDM zostają *-dbus.desktop (void#34)" > "${conf}"
+    fi
+    grep -qxF "noextract=${session}" "${conf}" || printf 'noextract=%s\n' "${session}" >> "${conf}"
+    rm -f "${SESSION_ROOT:-}${session}"
+}
+
+_mango_write_session_file() {
+    _write_dbus_session_file mango-dbus.desktop "Mango (D-Bus)" "dbus-run-session mango" "mango;wlroots"
+    _hide_package_session mango.desktop
+}
+
+_niri_write_session_file() {
+    _write_dbus_session_file niri-dbus.desktop "Niri (D-Bus)" "dbus-run-session niri --session" "niri"
+    _hide_package_session niri.desktop
+}
+
+# Hyprland's own entry (Exec=/usr/bin/start-hyprland) stays visible next to
+# this one: whether it works without a session bus has not been checked on a
+# real Void yet (dotfiles#348), so nothing is hidden on a guess.
+_hyprland_write_session_file() {
+    _write_dbus_session_file hyprland-dbus.desktop "Hyprland (D-Bus)" "dbus-run-session start-hyprland" "Hyprland"
+}
+
+# _user_config_dir <home> <relative path> — mkdir -p under the user's home where
+# every level that did not exist belongs to the user. A plain `mkdir -p` as root
+# followed by `chown -R` on the leaf left ~/.config itself owned by root: Firefox
+# then refused its profile and nothing could write to ~/.config (void#34,
+# 30.10.2026). Existing directories are not touched.
+_user_config_dir() {
+    local path="$1" part
+    local -a parts
+    IFS='/' read -ra parts <<< "$2"
+    for part in "${parts[@]}"; do
+        [[ -n "${part}" ]] || continue
+        path="${path}/${part}"
+        if [[ ! -d "${path}" ]]; then
+            mkdir "${path}" && chown "${USERNAME}:${USERNAME}" "${path}"
+        fi
+    done
+}
+
+# _runit_run_user_tmpfs — mount /run/user as tmpfs from /etc/rc.local, before
+# any service starts. /etc/sv/sddm/run starts elogind through D-Bus, and the
+# elogind.wrapper of the runit service can then mount an EMPTY tmpfs over
+# /run/user, hiding the logged-in user's /run/user/<uid>: no desktop comes up
+# (void-oneau 30.11.2026, dotfiles docs/void-elogind-run-user.md). runit runs
+# rc.local in stage 2 before the services, so the wrapper finds the mount point
+# ready whichever path starts elogind. Not in fstab (a failed mount there ends in
+# an emergency shell) and not in /etc/sv/sddm/run (owned by the package).
+# SERVICE_ROOT as in _enable_service.
+_runit_run_user_tmpfs() {
+    local rc="${SERVICE_ROOT:-}/etc/rc.local"
+    local line='mountpoint -q /run/user || mount -t tmpfs -o nosuid,nodev,noexec,mode=0755 none /run/user'
+
+    if [[ ! -f "${rc}" ]]; then
+        mkdir -p "${rc%/*}"
+        printf '#!/bin/sh\n' > "${rc}"
+    fi
+    if ! grep -qxF "${line}" "${rc}"; then
+        printf '\n# /run/user jako tmpfs przed usługami: wyścig elogind z SDDM (void-installer)\n%s\n' "${line}" >> "${rc}"
+    fi
+    # runit's stage 2 runs it only when executable: [ -x /etc/rc.local ]
+    chmod 755 "${rc}"
+    einfo "  /run/user tmpfs set up in /etc/rc.local"
 }
 
 # _niri_write_portal_config — niri is smithay-based, not wlroots, and the
@@ -1298,7 +1401,7 @@ EOF
         local user_home
         user_home=$(getent passwd "${USERNAME}" 2>/dev/null | cut -d: -f6) || true
         if [[ -n "${user_home}" && -d "${user_home}" ]]; then
-            mkdir -p "${user_home}/.config/niri"
+            _user_config_dir "${user_home}" ".config/niri"
             cp "${skel}/config.kdl" "${user_home}/.config/niri/" 2>/dev/null || true
             chown -R "${USERNAME}:${USERNAME}" "${user_home}/.config/niri" 2>/dev/null || true
         fi
@@ -1308,13 +1411,15 @@ EOF
 }
 
 # _greetd_session_command — Map a session name to the command that starts it.
-# gnome-session needs its wrapper; standalone compositors are their own binary
-# (niri ships niri-session, which sets up the D-Bus/systemd-less environment).
+# gnome-session needs its wrapper. niri and mango need a session bus that
+# nothing else starts on Void, the same commands as their *-dbus.desktop
+# files: Void's niri package has no niri-session at all (void#34).
 _greetd_session_command() {
     case "${1:-}" in
         gnome-wayland|gnome) echo "gnome-session" ;;
-        niri)                echo "niri-session" ;;
+        niri)                echo "dbus-run-session niri --session" ;;
         mango)               echo "dbus-run-session mango" ;;
+        hyprland|Hyprland)   echo "dbus-run-session start-hyprland" ;;
         sway)                echo "sway" ;;
         plasma|kde)          echo "startplasma-wayland" ;;
         *)                   echo "${1:-gnome-session}" ;;
