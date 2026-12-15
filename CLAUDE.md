@@ -225,7 +225,7 @@ KDE Plasma on Void (runit) requires `elogind` for session management. Without it
 
 `install_hyprland_ecosystem()` w `lib/desktop.sh` — instaluje standalone ekosystem Hyprland (niezależny od Noctalia Shell). Wywoływana z `install.sh` gdy `ENABLE_HYPRLAND=yes`.
 
-Pakiety: `Hyprland hyprpaper hypridle hyprlock waybar wofi mako grim slurp wl-clipboard brightnessctl`.
+Pakiety: `hyprland hyprpaper hypridle hyprlock hyprland-guiutils xdg-desktop-portal-hyprland` z repo blackhole oraz `Waybar wofi mako grim slurp wl-clipboard brightnessctl` z oficjalnego. Pakiet kompozytora to **`hyprland` małą literą**: `Hyprland` jest w indeksie blackhole tylko wirtualnym `cmd:Hyprland`, którego `xbps-install` nie rozwiązuje, więc pętla po cichu pomijała sam kompozytor (void#32). Sesja SDDM „Hyprland (D-Bus)” (`hyprland-dbus.desktop`, `dbus-run-session start-hyprland`) stoi obok pakietowej, której nie ukrywamy, dopóki nikt nie sprawdził jej na żywym Voidzie bez magistrali (dotfiles#348).
 
 Opcja widoczna w ekranie 13 (Extra Packages) jako `hyprland-ecosystem`. Użytkownik może wybrać Hyprland ecosystem niezależnie od Noctalia Shell i KDE Plasma.
 
@@ -427,7 +427,7 @@ chroota, a `install_network_manager()` instaluje do `/etc/NetworkManager/system-
 
 - **`Waybar`, nie `waybar`** — mała litera nie rozwiązuje się do niczego.
 - **Hyprland nie istnieje w oficjalnym repo Void** (są tylko `hyprutils`,
-  `hyprwayland-scanner`). `Hyprland`, `hyprpaper`, `hypridle`, `hyprlock` wymagają repo
+  `hyprwayland-scanner`). `hyprland` (małą literą), `hyprpaper`, `hypridle`, `hyprlock` wymagają repo
   third-party — `_setup_hyprland_repo()` dodaje `mirror.black-hole.dev`, ale **tylko po
   sprawdzeniu, że repo odpowiada**: martwy wpis w `/etc/xbps.d/` sypie błędem przy każdym
   `xbps-install -S`, a osierocony pakiet blokuje aktualizację całego systemu przy podbiciu
@@ -443,6 +443,24 @@ chroota, a `install_network_manager()` instaluje do `/etc/NetworkManager/system-
   `mango-portals.conf` (ScreenCast przez wlr) — nie nadpisuj go jak przy niri. Sam nie zakłada magistrali
   D-Bus: sesja SDDM to `mango-dbus.desktop` z `dbus-run-session mango` (własna nazwa, żeby aktualizacja
   pakietu jej nie nadpisała), greetd mapuje `mango` tak samo w `_greetd_session_command`.
+- **Sesje bez systemd (void#34, potwierdzone 30.10.2026 na żywym Voidzie):** na Voidzie nikt nie zakłada
+  sesyjnej magistrali D-Bus. niri z pakietowego `niri.desktop` (`niri --session`) zawiesza się przy
+  logowaniu (`dbus-update-activation-environment` → `dbus-launch --autolaunch` do Xwaylanda samego niri,
+  który czeka na skrypt), a `niri-session` w pakiecie Voida nie istnieje. Dlatego każdy kompozytor ma
+  własny `*-dbus.desktop` (`_write_dbus_session_file`), a niedziałające wpisy pakietów (`mango.desktop`,
+  `niri.desktop`) znikają z SDDM przez `noextract` w `/etc/xbps.d/90-sesje-bez-dbus.conf`
+  (`_hide_package_session`) — samo `rm` cofa najbliższa aktualizacja pakietu. Testy piszą pliki pod
+  `SESSION_ROOT` (jak `SERVICE_ROOT` w `_enable_service`).
+- **`~/.config` jako root:** `mkdir -p "${user_home}/.config/X"` + `chown -R` na liściu zostawiało samo
+  `~/.config` z właścicielem root (Firefox odmawia profilu, wizard dotfiles nie zapisuje). Katalogi w domu
+  użytkownika zakłada `_user_config_dir`, który oddaje użytkownikowi każdy nowo założony poziom; test pilnuje,
+  że w `lib/desktop.sh` nie ma już gołego `mkdir -p "${user_home}…`.
+- **`/run/user` jako tmpfs w `/etc/rc.local` (`_runit_run_user_tmpfs`, ścieżka KDE/SDDM):** `/etc/sv/sddm/run`
+  uruchamia elogind przez D-Bus, a `elogind.wrapper` z usługi runit potrafi potem zamontować pusty tmpfs na
+  `/run/user` i przykryć katalog zalogowanego użytkownika — żaden pulpit nie wstaje (void-oneau 30.11.2026,
+  dotfiles `docs/void-elogind-run-user.md`). rc.local biegnie w etapie 2 przed usługami; nie fstab (błąd
+  montowania = emergency shell) i nie `sv/sddm/run` (plik pakietu). rc.local musi być wykonywalny
+  (`[ -x /etc/rc.local ]` w `/etc/runit/2`).
 
 #### Microsoft Surface support
 
@@ -670,7 +688,7 @@ bash tests/test_system.sh        # Service enablement, sudo drop-in, chroot left
 bash tests/shellcheck.sh         # Static analysis / lint (needs shellcheck)
 ```
 
-All tests are standalone — they do not require root or hardware. They use `DRY_RUN=1` and `NON_INTERACTIVE=1`. The full suite is 17 functional files (683 assertions) + `shellcheck.sh` (lints all 65 `.sh` files; needs `shellcheck` installed).
+All tests are standalone — they do not require root or hardware. They use `DRY_RUN=1` and `NON_INTERACTIVE=1`. The full suite is 17 functional files (804 assertions) + `shellcheck.sh` (lints all 65 `.sh` files; needs `shellcheck` installed).
 
 ## Known patterns and pitfalls
 
