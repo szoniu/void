@@ -154,6 +154,8 @@ echo "=== Sesje bez systemd: pliki *-dbus.desktop i noextract (void#34) ==="
 # they leave, not the text of the functions.
 sroot=$(mktemp -d)
 sdir="${sroot}/usr/share/wayland-sessions"
+# The Hyprland entry is only written when its launcher is installed.
+mkdir -p "${sroot}/usr/bin" && printf '#!/bin/sh\n' > "${sroot}/usr/bin/start-hyprland" && chmod 755 "${sroot}/usr/bin/start-hyprland"
 nconf="${sroot}${_SESSIONS_NOEXTRACT_CONF}"
 mkdir -p "${sdir}"
 # What the packages ship: entries that do not work without a session bus.
@@ -175,6 +177,11 @@ assert_true "niri-dbus.desktop: DesktopNames=niri" \
     grep -qx 'DesktopNames=niri' "${sdir}/niri-dbus.desktop"
 assert_true "hyprland-dbus.desktop uruchamia start-hyprland z D-Bus" \
     grep -qx 'Exec=dbus-run-session start-hyprland' "${sdir}/hyprland-dbus.desktop"
+bare=$(mktemp -d)
+SESSION_ROOT="${bare}" _hyprland_write_session_file > /dev/null 2>&1
+assert_false "bez start-hyprland: brak hyprland-dbus.desktop" \
+    test -e "${bare}/usr/share/wayland-sessions/hyprland-dbus.desktop"
+rm -rf "${bare}"
 assert_false "pakietowe mango.desktop usunięte" test -e "${sdir}/mango.desktop"
 assert_false "pakietowe niri.desktop usunięte" test -e "${sdir}/niri.desktop"
 assert_true "pakietowe hyprland.desktop zostaje (nie sprawdzone bez D-Bus)" \
@@ -232,6 +239,7 @@ rm -rf "${nroot}"
 
 echo "=== Ekosystem Hyprland: nazwa pakietu i sesja (void#32) ==="
 hroot=$(mktemp -d)
+mkdir -p "${hroot}/usr/bin" && printf '#!/bin/sh\n' > "${hroot}/usr/bin/start-hyprland" && chmod 755 "${hroot}/usr/bin/start-hyprland"
 hypr_out=$(
     ENABLE_HYPRLAND=yes
     SESSION_ROOT="${hroot}"
@@ -239,7 +247,9 @@ hypr_out=$(
     xbps-install() { printf 'xbps-install %s\n' "$*"; }
     install_hyprland_ecosystem 2>&1
 )
-assert_true "repo blackhole przed pakietami" grep -qx 'repo-blackhole' <<< "${hypr_out}"
+repo_line=$(grep -nx 'repo-blackhole' <<< "${hypr_out}" | head -1 | cut -d: -f1)
+pkg_line=$(grep -n '^xbps-install ' <<< "${hypr_out}" | head -1 | cut -d: -f1)
+assert_true "repo blackhole przed pierwszym pakietem" test "${repo_line:-999}" -lt "${pkg_line:-0}"
 for pkg in hyprland hyprpaper hypridle hyprlock hyprland-guiutils xdg-desktop-portal-hyprland; do
     assert_true "Hyprland: pakiet ${pkg}" grep -qx "xbps-install -y ${pkg}" <<< "${hypr_out}"
 done
@@ -249,7 +259,10 @@ assert_true "instalacja Hyprlanda zapisuje hyprland-dbus.desktop" \
     test -f "${hroot}/usr/share/wayland-sessions/hyprland-dbus.desktop"
 rm -rf "${hroot}"
 
+nroot=$(mktemp -d)
+mkdir -p "${nroot}/usr/bin" && printf '#!/bin/sh\n' > "${nroot}/usr/bin/start-hyprland" && chmod 755 "${nroot}/usr/bin/start-hyprland"
 noct_out=$(
+    SESSION_ROOT="${nroot}"
     _setup_hyprland_repo() { echo "repo-blackhole"; }
     _install_noctalia_compositor Hyprland 2>&1
 )
@@ -257,6 +270,15 @@ assert_true "Noctalia + Hyprland: repo blackhole zapewnione" \
     grep -qx 'repo-blackhole' <<< "${noct_out}"
 assert_true "Noctalia + Hyprland: pakiet hyprland" \
     grep -q 'Would execute: xbps-install -y hyprland$' <<< "${noct_out}"
+assert_true "Noctalia + Hyprland: sesja hyprland-dbus.desktop" \
+    test -f "${nroot}/usr/share/wayland-sessions/hyprland-dbus.desktop"
+printf '[Desktop Entry]\nExec=/usr/bin/niri --session\n' > "${nroot}/usr/share/wayland-sessions/niri.desktop"
+SESSION_ROOT="${nroot}" _install_noctalia_compositor niri > /dev/null 2>&1
+assert_true "Noctalia + niri: sesja niri-dbus.desktop" \
+    test -f "${nroot}/usr/share/wayland-sessions/niri-dbus.desktop"
+assert_false "Noctalia + niri: pakietowe niri.desktop ukryte" \
+    test -e "${nroot}/usr/share/wayland-sessions/niri.desktop"
+rm -rf "${nroot}"
 
 echo "=== Katalogi w domu użytkownika: każdy nowy poziom dla użytkownika (void#34) ==="
 uhome=$(mktemp -d)
@@ -278,6 +300,19 @@ assert_eq "chown dla ~/.config i ~/.config/niri" \
 )
 assert_eq "istniejący ~/.config bez zmian, chown tylko nowego poziomu" \
     "jan:jan ${uhome}/.config/hypr" "$(paste -sd'|' "${chown_log}")"
+: > "${chown_log}"
+(
+    USERNAME=jan
+    chown() { echo "$*" >> "${chown_log}"; }
+    # stat reports root as the owner of ~/.config, as after an older installer run.
+    stat() { if [[ "${*: -1}" == "${uhome}/.config" ]]; then echo 0; else command stat "$@"; fi; }
+    _user_config_dir "${uhome}" ".config/sway"
+)
+assert_eq "istniejący ~/.config roota wraca do użytkownika (--resume)" \
+    "jan:jan ${uhome}/.config|jan:jan ${uhome}/.config/sway" "$(paste -sd'|' "${chown_log}")"
+: > "${chown_log}"
+( USERNAME=jan; mkdir() { echo "mkdir $*" >> "${chown_log}"; }; chown() { echo "$*" >> "${chown_log}"; }; _user_config_dir "" ".config/x" )
+assert_eq "pusty katalog domowy: nic nie zakłada (bez /.config w korzeniu)" "" "$(cat "${chown_log}")"
 assert_false "bez gołego 'mkdir -p' w katalogu domowym" \
     grep -qE 'mkdir -p "\$\{user_home\}' "${SCRIPT_DIR}/lib/desktop.sh"
 rm -rf "${uhome}" "${chown_log}"

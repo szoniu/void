@@ -558,9 +558,13 @@ _install_noctalia_compositor() {
             # repo, so the install failed even with the right package name (void#32).
             _setup_hyprland_repo
             try "Installing Hyprland" xbps-install -y hyprland
+            _hyprland_write_session_file
             ;;
         niri)
             try "Installing niri" xbps-install -y niri
+            # Same session problem as the niri ecosystem: without this only the
+            # package's entry, which hangs at login, shows up in SDDM (void#34).
+            _niri_write_session_file
             ;;
         sway)
             try "Installing Sway" xbps-install -y sway
@@ -1264,25 +1268,36 @@ _niri_write_session_file() {
 
 # Hyprland's own entry (Exec=/usr/bin/start-hyprland) stays visible next to
 # this one: whether it works without a session bus has not been checked on a
-# real Void yet (dotfiles#348), so nothing is hidden on a guess.
+# real Void yet (dotfiles#348), so nothing is hidden on a guess. Hyprland comes
+# from a third-party repo that may be down; without its launcher the entry would
+# only log the user straight back out, so it is not written.
 _hyprland_write_session_file() {
+    if [[ ! -x "${SESSION_ROOT:-}/usr/bin/start-hyprland" ]]; then
+        ewarn "  start-hyprland not installed — Hyprland (D-Bus) session not written"
+        return 0
+    fi
     _write_dbus_session_file hyprland-dbus.desktop "Hyprland (D-Bus)" "dbus-run-session start-hyprland" "Hyprland"
 }
 
 # _user_config_dir <home> <relative path> — mkdir -p under the user's home where
-# every level that did not exist belongs to the user. A plain `mkdir -p` as root
-# followed by `chown -R` on the leaf left ~/.config itself owned by root: Firefox
-# then refused its profile and nothing could write to ~/.config (void#34,
-# 30.10.2026). Existing directories are not touched.
+# every level belongs to the user. A plain `mkdir -p` as root followed by
+# `chown -R` on the leaf left ~/.config itself owned by root: Firefox then
+# refused its profile and nothing could write to ~/.config (void#34,
+# 30.10.2026). A level that already exists is handed over only when root owns
+# it (left by an older installer run before --resume); anything the user owns
+# is not touched.
 _user_config_dir() {
     local path="$1" part
     local -a parts
+    [[ -n "${path}" && -d "${path}" ]] || return 0
     IFS='/' read -ra parts <<< "$2"
     for part in "${parts[@]}"; do
         [[ -n "${part}" ]] || continue
         path="${path}/${part}"
         if [[ ! -d "${path}" ]]; then
             mkdir "${path}" && chown "${USERNAME}:${USERNAME}" "${path}"
+        elif [[ "$(stat -c %u "${path}" 2>/dev/null)" == "0" ]]; then
+            chown "${USERNAME}:${USERNAME}" "${path}"
         fi
     done
 }
