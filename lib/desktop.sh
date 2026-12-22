@@ -128,8 +128,8 @@ _install_kde_plasma() {
     fi
 
     try "Installing KDE Plasma" xbps-install -y \
-        kde5 \
-        kde5-baseapps \
+        kde-plasma \
+        kde-baseapps \
         "${x_pkgs[@]}" \
         sddm \
         elogind \

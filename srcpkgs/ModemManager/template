@@ -1,0 +1,59 @@
+# Template file for 'ModemManager'
+#
+# Szablon Voida (void-packages 8361e536) z wersją z main zamiast wydania:
+# 1.24.2 nie obsługuje modemu Intel XMM7360 (Fibocom L850-GL, 8086:7360),
+# a 1.26 jeszcze nie wyszło. Budowanie i aktualizacja: srcpkgs/README.md.
+#
+# Wersja to <wersja z meson.build>.<data commita>: wyższa niż 1.24.2, niższa
+# niż 1.26.0, więc wydanie z repo Voida zastąpi ten pakiet samo, bez hold.
+_commit=2c0ecd73fc024f3f906a38b4490f31bee65b437e
+pkgname=ModemManager
+version=1.25.95.20261117
+revision=1
+build_style=meson
+build_helper=gir
+configure_args="-Dpolkit=permissive -Dsystemdsystemunitdir=no
+ -Ddbus_policy_dir=/usr/share/dbus-1/system.d -Dsystemd_journal=false
+ -Dintrospection=true -Dvapi=true -Dudevdir=/usr/lib/udev
+ -Dplugin_qcom_soc=enabled"
+hostmakedepends="pkg-config $(vopt_if gir vala-devel)
+ glib-devel libxslt-devel gettext"
+makedepends="libglib-devel libgudev-devel polkit-devel libqmi-devel
+ libmbim-devel libxslt-devel ppp $(vopt_if gir vala-devel)
+ python3-gobject-devel python3-dbus-devel bash-completion elogind-devel"
+# xxd: woła go skrypt FCC unlock dla 8086:7360
+depends="hicolor-icon-theme ppp xxd"
+checkdepends="dbus"
+short_desc="Mobile broadband modem management service"
+maintainer="Orphaned <orphan@voidlinux.org>"
+license="GPL-2.0-or-later"
+homepage="https://www.freedesktop.org/wiki/Software/ModemManager/"
+distfiles="https://gitlab.freedesktop.org/mobile-broadband/ModemManager/-/archive/${_commit}/ModemManager-${_commit}.tar.bz2"
+checksum=b0478e3b509c3c8d78144959e6b8261ab50bd54a0d49dcfb25290d9381e2e360
+
+build_options="gir"
+build_options_default="gir"
+
+ModemManager-devel_package() {
+	depends="libmm-glib>=${version}_${revision}"
+	short_desc+=" - development files"
+	pkg_install() {
+		vmove usr/include
+		vmove usr/lib/pkgconfig
+		vmove "usr/lib/*.so"
+		if [ "$build_option_gir" ]; then
+			vmove usr/share/gir-1.0
+			vmove usr/share/vala
+		fi
+	}
+}
+
+libmm-glib_package() {
+	short_desc+=" - GLib library"
+	pkg_install() {
+		vmove "usr/lib/libmm-glib.so.*"
+		if [ "$build_option_gir" ]; then
+			vmove usr/lib/girepository-1.0
+		fi
+	}
+}

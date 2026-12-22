@@ -32,6 +32,22 @@ xbps_configure_nonfree() {
     einfo "Nonfree repository enabled"
 }
 
+# ensure_live_tools — Narzędzia instalatora na live medium (proces zewnętrzny)
+#
+# Live ISO z 02.02.2025 ma xbps starszy niż repo i odmawia KAŻDEJ instalacji
+# („The 'xbps' package must be updated”), dopóki nie zaktualizuje się sam xbps.
+ensure_live_tools() {
+    local -a missing=()
+    local tool
+    for tool in curl xz; do
+        command -v "${tool}" &>/dev/null || missing+=("${tool}")
+    done
+    (( ${#missing[@]} > 0 )) || return 0
+
+    try "Updating xbps on the live medium" xbps-install -Syu xbps
+    try "Installing missing tools: ${missing[*]}" xbps-install -Sy "${missing[@]}"
+}
+
 # xbps_update — Update XBPS and install base-system (inside chroot)
 xbps_update() {
     einfo "Updating XBPS package manager..."
@@ -181,10 +197,67 @@ install_wwan_tools() {
         return 0
     fi
     einfo "Installing WWAN/LTE support..."
-    try "Installing ModemManager" xbps-install -y ModemManager libmbim libqmi
+    # xxd: wołany przez skrypt FCC unlock dla XMM7360, w Voidzie osobny pakiet
+    try "Installing WWAN libraries" xbps-install -y libmbim libqmi xxd
+    # WWAN_DETECTED oznacza dokładnie Intel XMM7360 (detect_wwan)
+    if [[ "${WWAN_DETECTED:-0}" == "1" ]]; then
+        _wwan_install_bundled_modemmanager
+        _wwan_xmm7360_config
+    else
+        try "Installing ModemManager" xbps-install -y ModemManager
+    fi
     # ModemManager on Void has no runit service — it uses D-Bus activation.
     # NetworkManager will auto-start it via D-Bus when a modem is detected.
     einfo "WWAN/LTE support installed"
+}
+
+# _wwan_install_bundled_modemmanager — ModemManager z main (data/modemmanager)
+#
+# Wydanie 1.24.2 z repo Voida nie obsługuje XMM7360, a 1.26 jeszcze nie wyszło.
+# Pakiet jest zbudowany z srcpkgs/ModemManager (przepis: srcpkgs/README.md) i ma
+# wersję 1.25.95.<data>, więc 1.26.0 z repo Voida zastąpi go zwykłą aktualizacją.
+# Gdy nie wejdzie (np. Void podbił soname zależności), zostaje 1.24.2: instalacja
+# idzie dalej, a brak LTE trafia na listę pominiętych kroków.
+_wwan_install_bundled_modemmanager() {
+    local repo="${DATA_DIR}/modemmanager"
+
+    einfo "Installing bundled ModemManager (XMM7360 support)..."
+    # -u: KDE i NetworkManager wciągają libmm-glib 1.24.2 wcześniej
+    if xbps-install -yu -R "${repo}" libmm-glib ModemManager >> "${LOG_FILE}" 2>&1; then
+        einfo "Bundled ModemManager installed"
+        return 0
+    fi
+
+    ewarn "Bundled ModemManager did not install — falling back to Void's (no XMM7360 support)"
+    { printf '%s\t%s\tcmd: %s\n' \
+        "$(date -u '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || echo '?')" \
+        "ModemManager z obsługą modemu XMM7360 (rebuild: srcpkgs/README.md)" \
+        "xbps-install -yu -R ${repo} libmm-glib ModemManager" >> "${SKIPPED_LOG}"; } 2>/dev/null || true
+    try "Installing ModemManager" xbps-install -y ModemManager
+}
+
+# _wwan_xmm7360_config — FCC unlock i zasilanie modemu XMM7360
+# WWAN_ROOT: jak SERVICE_ROOT, pusty na prawdziwej instalacji.
+_wwan_xmm7360_config() {
+    local root="${WWAN_ROOT:-}"
+
+    # Modem startuje z zablokowanym radiem. Skrypt jest w pakiecie, ale MM uruchamia
+    # tylko te włączone dowiązaniem. W /etc, żeby przeżyło przejście na 1.26 z repo.
+    mkdir -p "${root}/etc/ModemManager/fcc-unlock.d"
+    ln -sfn "/usr/share/ModemManager/fcc-unlock.available.d/8086:7360" \
+        "${root}/etc/ModemManager/fcc-unlock.d/8086:7360"
+
+    # Koszt: modem jest stale zasilony, więc bateria może schodzić szybciej, także
+    # gdy LTE nie jest używane. Zysk: L850-GL po uśpieniu PCIe potrafi się zawiesić
+    # do pełnego wyłączenia. Do porównania na T490s (dotfiles#392, komentarz 5738);
+    # jeśli modem wraca po wybudzeniu bez reguły, reguła stąd wypada.
+    mkdir -p "${root}/etc/udev/rules.d"
+    cat > "${root}/etc/udev/rules.d/80-xmm7360-power.rules" << 'UDEVEOF'
+# Intel XMM7360 (Fibocom L850-GL): bez usypiania PCIe, bo modem po nim się zawiesza.
+# Kosztem baterii: modem jest stale zasilony. Usuń plik, jeśli wybudzanie działa bez niego.
+ACTION=="add", SUBSYSTEM=="pci", ATTR{vendor}=="0x8086", ATTR{device}=="0x7360", ATTR{power/control}="on"
+UDEVEOF
+    einfo "XMM7360: FCC unlock enabled, PCIe runtime suspend disabled"
 }
 
 # install_asusctl_tools — Install ASUS ROG tools

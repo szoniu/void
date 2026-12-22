@@ -113,12 +113,15 @@ ping -c 3 voidlinux.org
 ### 4. Sklonuj repo i uruchom installer
 
 ```bash
+xbps-install -Syu xbps
 xbps-install -Sy git
 git clone https://github.com/szoniu/void.git
 cd void
 ./install.sh
 ```
 
+> **`The 'xbps' package must be updated`?** Live ISO ma starszy xbps niż repo i do jego aktualizacji (`xbps-install -Syu xbps`) odmawia instalacji czegokolwiek. Wystarczy raz po starcie live ISO.
+>
 > **Błąd SSL przy `git clone`?** Zegar systemowy może być przestarzały. Ustaw datę: `date -s "2026-03-05 12:00:00"` (wstaw aktualną).
 >
 > **`Permission denied (publickey)`?** Użyj adresu HTTPS (jak wyżej), nie SSH (`git@github.com:...`). Live ISO nie ma Twoich kluczy SSH.
@@ -205,7 +208,7 @@ Installer automatycznie wykrywa i konfiguruje:
 - **Secure Boot** — wykrywanie stanu EFI. Opcjonalne podpisywanie kernela i GRUB-a kluczem MOK, shim z Fedory (podpisany przez Microsoft UEFI CA). Przy pierwszym restarcie MokManager pyta o enrollment klucza (hasło: `void`). Hook w `/etc/kernel.d/` automatycznie podpisuje kernel przy aktualizacjach XBPS.
 - **Intel Mac (MacBook/iMac, pre-T2)** — wykrywanie po DMI. GRUB ląduje także na ścieżce removable (`EFI/BOOT/BOOTX64.EFI`), bo firmware Apple gubi wpisy NVRAM; moduły SPI (`applespi`) trafiają do initramfs, inaczej po pierwszym boocie nie ma klawiatury; dokładany jest `broadcom-bt-firmware`. Partycje macOS (APFS/HFS+) są rozpoznawane po GPT GUID, więc tryb `auto` żąda wpisania `ERASE` zamiast po cichu wyczyścić dysk. Maki z **T2** (2018+) są jawnie niewspierane. Szczegóły: [`docs/macbook-apple.md`](docs/macbook-apple.md).
 - **Zasilanie laptopa** — po wykryciu baterii instalowany jest `power-profiles-daemon` (bez niego aplet zasilania w GNOME/KDE nie ma żadnych profili) oraz `thermald` na Intelu.
-- **Peryferiale** — 6 automatycznych detekcji: Bluetooth, czytnik linii papilarnych (fprintd + PAM config dla SDDM/KDE), Thunderbolt (bolt), czujniki IIO (iio-sensor-proxy), kamera, WWAN/LTE (ModemManager). Wykryte urządzenia pojawiają się jako opcje w ekranie pakietów.
+- **Peryferiale** — 6 automatycznych detekcji: Bluetooth, czytnik linii papilarnych (fprintd + PAM config dla SDDM/KDE), Thunderbolt (bolt), czujniki IIO (iio-sensor-proxy), kamera, WWAN/LTE (ModemManager; dla Intel XMM7360 / Fibocom L850-GL własny pakiet z `main`, bo wydanie 1.24.2 go nie obsługuje — `srcpkgs/README.md`). Wykryte urządzenia pojawiają się jako opcje w ekranie pakietów.
 - **Panel HiDPI** — instalator czyta rozdzielczość wbudowanego ekranu i proponuje czcionkę konsoli z `terminus-font` (`ter-v20n` / `ter-v28n` / `ter-v32n`, dobrane po **dłuższej krawędzi** panelu — UMPC bywają natywnie portretowe). Poniżej 1920 px nie proponuje nic: fabryczna czcionka VGA jest wtedy w porządku, a zbędny pakiet to nie ulepszenie. Nazwa jest weryfikowana już w chroocie — `FONT=` wskazujące na nieistniejącą czcionkę zostawiłoby popsutą konsolę, czyli dokładnie tę awarię, przed którą ta opcja ma chronić.
 - **Dysk SSD** — runit nie ma `fstrim.timer`, więc na dysku nierotacyjnym instalator zakłada `/etc/cron.weekly/fstrim`. Anacron na Voidzie domyślnie **pomija zadania na baterii**, więc instalator otwiera też tę bramkę — inaczej na laptopie zadanie nie odpaliłoby się nigdy.
 
@@ -420,7 +423,8 @@ Na maszynie docelowej (bootowanej z Live ISO):
 # 1. Ustaw hasło root
 passwd root
 
-# 2. Zainstaluj openssh
+# 2. Zaktualizuj xbps i zainstaluj openssh
+xbps-install -Syu xbps
 xbps-install -Sy openssh
 
 # 3. Wygeneruj klucze hosta (bez tego sshd nie wystartuje!)
@@ -447,6 +451,7 @@ Z innego komputera:
 
 ```bash
 ssh root@<IP-live-ISO>
+xbps-install -Syu xbps
 xbps-install -Sy git
 git clone https://github.com/szoniu/void.git
 cd void
@@ -465,6 +470,7 @@ cd void
 
 ```bash
 # Na Live ISO (po połączeniu SSH):
+xbps-install -Syu xbps
 xbps-install -Sy tmux
 tmux new -s install
 

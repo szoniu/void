@@ -241,6 +241,57 @@ EXTRA_PACKAGES="btop fastfetch"
 out=$(configure_flatpak 2>&1) || true
 assert_eq "silent when flatpak was not selected" "" "${out}"
 
+echo "=== WWAN: XMM7360 (dotfiles#392) ==="
+source "${LIB_DIR}/xbps.sh"
+export SKIPPED_LOG="${TEST_TMPDIR}/skipped.log"
+
+# _wwan_run <root> <WWAN_DETECTED> <kod instalacji z dołączonego repo>
+_wwan_run() (
+    ENABLE_WWAN="yes"; WWAN_DETECTED="$2"; WWAN_ROOT="$1"; DRY_RUN=0
+    local bundled_rc="$3"
+    xbps-install() {
+        echo "xbps-install $*" >> "${TEST_TMPDIR}/wwan-calls"
+        [[ "$*" == *" -R "* ]] && return "${bundled_rc}"
+        return 0
+    }
+    install_wwan_tools
+)
+: > "${TEST_TMPDIR}/wwan-calls"; : > "${SKIPPED_LOG}"
+wroot="${TEST_TMPDIR}/wwan"
+_wwan_run "${wroot}" 1 0 >/dev/null 2>&1
+assert_eq "pakiet z dołączonego repo, bez 1.24.2 z Voida" \
+    "xbps-install -y libmbim libqmi xxd|xbps-install -yu -R ${DATA_DIR}/modemmanager libmm-glib ModemManager" \
+    "$(paste -sd'|' "${TEST_TMPDIR}/wwan-calls")"
+assert_eq "dowiązanie FCC" "/usr/share/ModemManager/fcc-unlock.available.d/8086:7360" \
+    "$(readlink "${wroot}/etc/ModemManager/fcc-unlock.d/8086:7360")"
+assert_eq "reguła udev: modem bez uśpienia PCIe" \
+    'ACTION=="add", SUBSYSTEM=="pci", ATTR{vendor}=="0x8086", ATTR{device}=="0x7360", ATTR{power/control}="on"' \
+    "$(grep -v '^#' "${wroot}/etc/udev/rules.d/80-xmm7360-power.rules")"
+assert_eq "bez wpisu o pominiętym kroku" "" "$(cat "${SKIPPED_LOG}")"
+# Bez „|| rc=$?”: to wyłączyłoby set -e w środku, a instalator z nim działa.
+set +e; ( set -e; _wwan_run "${wroot}" 1 0 ) >/dev/null 2>&1; rc=$?; set -e
+assert_eq "drugi przebieg (resume) przechodzi" "0" "${rc}"
+
+: > "${TEST_TMPDIR}/wwan-calls"
+_wwan_run "${TEST_TMPDIR}/wwan2" 1 1 >/dev/null 2>&1
+assert_eq "dołączony pakiet nie wchodzi: zapas z repo Voida" "xbps-install -y ModemManager" \
+    "$(tail -1 "${TEST_TMPDIR}/wwan-calls")"
+assert_eq "zapas zgłoszony na końcu instalacji" "1" "$(grep -c 'XMM7360' "${SKIPPED_LOG}")"
+
+: > "${TEST_TMPDIR}/wwan-calls"
+_wwan_run "${TEST_TMPDIR}/wwan3" 0 0 >/dev/null 2>&1
+assert_eq "inny modem: ModemManager z Voida" "xbps-install -y ModemManager" \
+    "$(tail -1 "${TEST_TMPDIR}/wwan-calls")"
+assert_eq "inny modem: bez reguły udev i FCC" "" "$(find "${TEST_TMPDIR}/wwan3" -mindepth 1 2>/dev/null)"
+
+# Pakiet w repo musi odpowiadać szablonowi, z którego powstał.
+tmpl="${SCRIPT_DIR}/srcpkgs/ModemManager/template"
+tver="$(sed -n 's/^version=//p' "${tmpl}")_$(sed -n 's/^revision=//p' "${tmpl}")"
+for p in ModemManager libmm-glib; do
+    assert_eq "dołączony ${p} w wersji z szablonu" "${p}-${tver}.x86_64.xbps" \
+        "$(cd "${DATA_DIR}/modemmanager" 2>/dev/null && echo "${p}"-[0-9]*.xbps)"
+done
+
 rm -rf "${TEST_TMPDIR}"
 rm -f "${LOG_FILE}"
 

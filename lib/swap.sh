@@ -31,10 +31,27 @@ _setup_zram() {
 
     try "Installing zramen" xbps-install -y zramen
 
+    _zram_use_zstd
+
     # Enable zramen runit service
     _enable_service "zramen"
 
     einfo "zram swap configured"
+}
+
+# _zram_use_zstd — zstd zamiast domyślnego lz4 (lepsza kompresja)
+# Usługa zramen czyta wyłącznie /etc/sv/zramen/conf. To conf_file pakietu, więc
+# aktualizacja go nie nadpisze. Rozmiar zostaje domyślny: 25% RAM-u.
+# ZRAM_ROOT: jak SERVICE_ROOT, pusty na prawdziwej instalacji.
+_zram_use_zstd() {
+    local conf="${ZRAM_ROOT:-}/etc/sv/zramen/conf"
+
+    if [[ ! -f "${conf}" ]]; then
+        ewarn "No ${conf} — zram stays on zramen's default algorithm"
+        return 0
+    fi
+    sed -i '/^export ZRAM_COMP_ALGORITHM=/d' "${conf}"
+    echo 'export ZRAM_COMP_ALGORITHM=zstd' >> "${conf}"
 }
 
 # _setup_swap_partition — Enable swap partition

@@ -29,6 +29,7 @@ source "${DATA_DIR}/gpu_database.sh"
 source "${LIB_DIR}/hardware.sh"
 source "${LIB_DIR}/snapper.sh"
 source "${LIB_DIR}/system.sh"
+source "${LIB_DIR}/swap.sh"
 
 PASS=0
 FAIL=0
@@ -631,6 +632,16 @@ assert_true "system_set_keymap applies the console font too" \
     grep -q 'system_set_console_font' <<< "$(declare -f system_set_keymap)"
 
 rm -f "${LOG_FILE}"
+
+echo "=== zram: zstd w konfiguracji zramen ==="
+zroot="${TMP_ROOT}/zram"
+mkdir -p "${zroot}/etc/sv/zramen"
+printf '%s\n' '#export ZRAM_COMP_ALGORITHM=lz4' '#export ZRAM_SIZE=25' > "${zroot}/etc/sv/zramen/conf"
+_zram_effective() ( unset ZRAM_COMP_ALGORITHM ZRAM_SIZE; source "${zroot}/etc/sv/zramen/conf"; echo "${ZRAM_COMP_ALGORITHM:-lz4}/${ZRAM_SIZE:-domyślny}" )
+( xbps-install() { :; }; _enable_service() { :; }; SWAP_TYPE=zram ZRAM_ROOT="${zroot}" swap_setup ) >/dev/null 2>&1
+assert_eq "zramen czyta zstd, rozmiar domyślny" "zstd/domyślny" "$(_zram_effective)"
+( xbps-install() { :; }; _enable_service() { :; }; SWAP_TYPE=zram ZRAM_ROOT="${zroot}" swap_setup ) >/dev/null 2>&1
+assert_eq "drugi przebieg bez duplikatu" "1" "$(grep -c '^export ZRAM_COMP_ALGORITHM=' "${zroot}/etc/sv/zramen/conf")"
 
 echo ""
 echo "=== Results ==="

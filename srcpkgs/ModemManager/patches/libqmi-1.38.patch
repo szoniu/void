@@ -1,0 +1,50 @@
+Void ma libqmi 1.38.0. Main ModemManagera używa trzech wartości enum, które są
+dopiero w gicie libqmi: QMI_WDS_PDP_TYPE_NON_IP (dodane w c34b3267),
+QMI_DATA_ENDPOINT_TYPE_ETHERNET (b6d53915), QMI_VOICE_CALL_STATE_PRE_ALERTING
+(ac03e704). Łata usuwa same etykiety "case". To kod modemów QMI (Qualcomm);
+XMM7360 z niego nie korzysta. Usuń, gdy Void będzie miał nowsze libqmi.
+
+diff --git a/src/mm-broadband-modem-qmi.c b/src/mm-broadband-modem-qmi.c
+index 48863c09..a10901a8 100644
+--- a/src/mm-broadband-modem-qmi.c
++++ b/src/mm-broadband-modem-qmi.c
+@@ -11481,7 +11481,6 @@ all_call_status_indication_cb (QmiClientVoice                        *client,
+                 case QMI_VOICE_CALL_STATE_CC_IN_PROGRESS:
+                     call_info->state = MM_CALL_STATE_DIALING;
+                     break;
+-                case QMI_VOICE_CALL_STATE_PRE_ALERTING:
+                 case QMI_VOICE_CALL_STATE_ALERTING:
+                     call_info->state = MM_CALL_STATE_RINGING_OUT;
+                     break;
+@@ -11925,7 +11924,6 @@ process_get_all_call_info (QmiClientVoice                       *client,
+                 case QMI_VOICE_CALL_STATE_CC_IN_PROGRESS:
+                     call_info->state = MM_CALL_STATE_DIALING;
+                     break;
+-                case QMI_VOICE_CALL_STATE_PRE_ALERTING:
+                 case QMI_VOICE_CALL_STATE_ALERTING:
+                     call_info->state = MM_CALL_STATE_RINGING_OUT;
+                     break;
+diff --git a/src/mm-modem-helpers-qmi.c b/src/mm-modem-helpers-qmi.c
+index 9fc10cdd..43bc72b7 100644
+--- a/src/mm-modem-helpers-qmi.c
++++ b/src/mm-modem-helpers-qmi.c
+@@ -2373,7 +2373,6 @@ mm_bearer_ip_family_from_qmi_pdp_type (QmiWdsPdpType pdp_type)
+     case QMI_WDS_PDP_TYPE_IPV4_OR_IPV6:
+         return MM_BEARER_IP_FAMILY_IPV4V6;
+     case QMI_WDS_PDP_TYPE_PPP:
+-    case QMI_WDS_PDP_TYPE_NON_IP:
+     default:
+         return MM_BEARER_IP_FAMILY_NONE;
+     }
+diff --git a/src/mm-port-qmi.c b/src/mm-port-qmi.c
+index 67eee0e9..a1429d83 100644
+--- a/src/mm-port-qmi.c
++++ b/src/mm-port-qmi.c
+@@ -160,7 +160,6 @@ initialize_endpoint_info (MMPortQmi *self)
+         case QMI_DATA_ENDPOINT_TYPE_UNDEFINED:
+         case QMI_DATA_ENDPOINT_TYPE_HSIC:
+         case QMI_DATA_ENDPOINT_TYPE_BAM_DMUX:
+-        case QMI_DATA_ENDPOINT_TYPE_ETHERNET:
+         case QMI_DATA_ENDPOINT_TYPE_UNKNOWN:
+         default:
+             self->priv->endpoint_interface_number = 0;
