@@ -705,7 +705,7 @@ bash tests/test_live_iso.sh       # Live ISO xbps/tools, gum preselection (real 
 bash tests/shellcheck.sh         # Static analysis / lint (needs shellcheck)
 ```
 
-All tests are standalone — they do not require root or hardware. They use `DRY_RUN=1` and `NON_INTERACTIVE=1`. The full suite is 18 functional files (835 assertions) + `shellcheck.sh` (lints all 66 `.sh` files; needs `shellcheck` installed).
+All tests are standalone — they do not require root or hardware. They use `DRY_RUN=1` and `NON_INTERACTIVE=1`. The full suite is 18 functional files (837 assertions) + `shellcheck.sh` (lints all 66 `.sh` files; needs `shellcheck` installed).
 
 ## Known patterns and pitfalls
 

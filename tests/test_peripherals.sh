@@ -245,9 +245,20 @@ echo "=== WWAN: XMM7360 (dotfiles#392) ==="
 source "${LIB_DIR}/xbps.sh"
 export SKIPPED_LOG="${TEST_TMPDIR}/skipped.log"
 
-# _wwan_run <root> <WWAN_DETECTED> <kod instalacji z dołączonego repo>
+# Udawane /sys: WWAN_DETECTED=1 ustawia też wznowienie bez configu, dla każdego
+# ModemManagera na dysku, więc o XMM7360 decyduje samo urządzenie PCI.
+_fake_pci() {
+    mkdir -p "${TEST_TMPDIR}/$1/0000:3b:00.0"
+    echo "$2" > "${TEST_TMPDIR}/$1/0000:3b:00.0/vendor"
+    echo "$3" > "${TEST_TMPDIR}/$1/0000:3b:00.0/device"
+}
+_fake_pci pci-xmm 0x8086 0x7360
+_fake_pci pci-inny 0x8086 0x2526
+
+# _wwan_run <root> <katalog PCI> <kod instalacji z dołączonego repo>
 _wwan_run() (
-    ENABLE_WWAN="yes"; WWAN_DETECTED="$2"; WWAN_ROOT="$1"; DRY_RUN=0
+    ENABLE_WWAN="yes"; WWAN_DETECTED=1; WWAN_ROOT="$1"; DRY_RUN=0
+    PCI_DEVICES_DIR="${TEST_TMPDIR}/$2"
     local bundled_rc="$3"
     xbps-install() {
         echo "xbps-install $*" >> "${TEST_TMPDIR}/wwan-calls"
@@ -258,7 +269,7 @@ _wwan_run() (
 )
 : > "${TEST_TMPDIR}/wwan-calls"; : > "${SKIPPED_LOG}"
 wroot="${TEST_TMPDIR}/wwan"
-_wwan_run "${wroot}" 1 0 >/dev/null 2>&1
+_wwan_run "${wroot}" pci-xmm 0 >/dev/null 2>&1
 assert_eq "pakiet z dołączonego repo, bez 1.24.2 z Voida" \
     "xbps-install -y libmbim libqmi xxd|xbps-install -yu -R ${DATA_DIR}/modemmanager libmm-glib ModemManager" \
     "$(paste -sd'|' "${TEST_TMPDIR}/wwan-calls")"
@@ -269,17 +280,18 @@ assert_eq "reguła udev: modem bez uśpienia PCIe" \
     "$(grep -v '^#' "${wroot}/etc/udev/rules.d/80-xmm7360-power.rules")"
 assert_eq "bez wpisu o pominiętym kroku" "" "$(cat "${SKIPPED_LOG}")"
 # Bez „|| rc=$?”: to wyłączyłoby set -e w środku, a instalator z nim działa.
-set +e; ( set -e; _wwan_run "${wroot}" 1 0 ) >/dev/null 2>&1; rc=$?; set -e
+set +e; ( set -e; _wwan_run "${wroot}" pci-xmm 0 ) >/dev/null 2>&1; rc=$?; set -e
 assert_eq "drugi przebieg (resume) przechodzi" "0" "${rc}"
 
 : > "${TEST_TMPDIR}/wwan-calls"
-_wwan_run "${TEST_TMPDIR}/wwan2" 1 1 >/dev/null 2>&1
+_wwan_run "${TEST_TMPDIR}/wwan2" pci-xmm 1 >/dev/null 2>&1
 assert_eq "dołączony pakiet nie wchodzi: zapas z repo Voida" "xbps-install -y ModemManager" \
     "$(tail -1 "${TEST_TMPDIR}/wwan-calls")"
 assert_eq "zapas zgłoszony na końcu instalacji" "1" "$(grep -c 'XMM7360' "${SKIPPED_LOG}")"
+assert_eq "zgłoszenie bez ścieżki instalatora (znika po restarcie)" "0" "$(grep -c "${DATA_DIR}" "${SKIPPED_LOG}")"
 
 : > "${TEST_TMPDIR}/wwan-calls"
-_wwan_run "${TEST_TMPDIR}/wwan3" 0 0 >/dev/null 2>&1
+_wwan_run "${TEST_TMPDIR}/wwan3" pci-inny 0 >/dev/null 2>&1
 assert_eq "inny modem: ModemManager z Voida" "xbps-install -y ModemManager" \
     "$(tail -1 "${TEST_TMPDIR}/wwan-calls")"
 assert_eq "inny modem: bez reguły udev i FCC" "" "$(find "${TEST_TMPDIR}/wwan3" -mindepth 1 2>/dev/null)"

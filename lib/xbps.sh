@@ -199,8 +199,9 @@ install_wwan_tools() {
     einfo "Installing WWAN/LTE support..."
     # xxd: wołany przez skrypt FCC unlock dla XMM7360, w Voidzie osobny pakiet
     try "Installing WWAN libraries" xbps-install -y libmbim libqmi xxd
-    # WWAN_DETECTED oznacza dokładnie Intel XMM7360 (detect_wwan)
-    if [[ "${WWAN_DETECTED:-0}" == "1" ]]; then
+    # Nie WWAN_DETECTED: wznowienie bez configu ustawia je dla każdego
+    # ModemManagera znalezionego na dysku, także przy innym modemie.
+    if _has_xmm7360; then
         _wwan_install_bundled_modemmanager
         _wwan_xmm7360_config
     else
@@ -209,6 +210,16 @@ install_wwan_tools() {
     # ModemManager on Void has no runit service — it uses D-Bus activation.
     # NetworkManager will auto-start it via D-Bus when a modem is detected.
     einfo "WWAN/LTE support installed"
+}
+
+# _has_xmm7360 — Czy w maszynie jest Intel XMM7360 (8086:7360)
+# Z /sys, bo w chroocie może nie być lspci. PCI_DEVICES_DIR: tylko dla testów.
+_has_xmm7360() {
+    local dev
+    for dev in "${PCI_DEVICES_DIR:-/sys/bus/pci/devices}"/*; do
+        [[ "$(cat "${dev}/vendor" "${dev}/device" 2>/dev/null)" == $'0x8086\n0x7360' ]] && return 0
+    done
+    return 1
 }
 
 # _wwan_install_bundled_modemmanager — ModemManager z main (data/modemmanager)
@@ -231,12 +242,13 @@ _wwan_install_bundled_modemmanager() {
     ewarn "Bundled ModemManager did not install — falling back to Void's (no XMM7360 support)"
     { printf '%s\t%s\tcmd: %s\n' \
         "$(date -u '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || echo '?')" \
-        "ModemManager z obsługą modemu XMM7360 (rebuild: srcpkgs/README.md)" \
-        "xbps-install -yu -R ${repo} libmm-glib ModemManager" >> "${SKIPPED_LOG}"; } 2>/dev/null || true
+        "ModemManager z obsługą modemu XMM7360" \
+        "przebudowa według srcpkgs/README.md w repo szoniu/void" >> "${SKIPPED_LOG}"; } 2>/dev/null || true
     try "Installing ModemManager" xbps-install -y ModemManager
 }
 
 # _wwan_xmm7360_config — FCC unlock i zasilanie modemu XMM7360
+# Także po zapasowym 1.24.2: przebudowany pakiet albo 1.26 z Voida ma zadziałać od razu.
 # WWAN_ROOT: jak SERVICE_ROOT, pusty na prawdziwej instalacji.
 _wwan_xmm7360_config() {
     local root="${WWAN_ROOT:-}"

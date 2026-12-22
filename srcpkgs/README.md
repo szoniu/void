@@ -24,20 +24,24 @@ cd ~/.cache/void-packages
 ```
 
 Pakiety lądują w `~/.cache/void-packages/hostdir/binpkgs/`. Do `data/modemmanager/`
-kopiujesz `ModemManager-<wersja>` i `libmm-glib-<wersja>`, potem w tym katalogu
-`xbps-rindex -a *.xbps`. Stare pliki usuń: `tests/test_peripherals.sh` pilnuje, żeby
-wersja pakietów zgadzała się z szablonem.
+kopiujesz `ModemManager-<wersja>` i `libmm-glib-<wersja>`. Najpierw usuń stamtąd stare
+pakiety i `x86_64-repodata`, na końcu `xbps-rindex -a *.xbps`. `tests/test_peripherals.sh`
+pilnuje, żeby wersja pakietów zgadzała się z szablonem.
 
-Nowszy commit z `main`: w szablonie zmień `_commit`, datę w `version` i `checksum`
+**Każda przebudowa tego samego commita = wyższy `revision` w szablonie.** Bez tego xbps
+uznaje pakiet za aktualny i nic nie instaluje, a `xbps-rindex` zostawia w indeksie starą sumę.
+
+Nowszy commit z `main`: w szablonie zmień `_commit`, datę w `version`, `checksum`
+i ustaw `revision=1`
 (`xgensum -i` z pakietu `xtools` albo `sha256sum` pobranego archiwum).
 
 ### Gdy aktualizacja systemu staje na tym pakiecie
 
 xbps odmawia całej transakcji, gdy Void podbije bibliotekę (np. `libqmi`), a nasz
-pakiet wymaga starej. Do wyboru: przebudować pakiet jak wyżej i zainstalować
-(`sudo xbps-install -yu -R hostdir/binpkgs libmm-glib ModemManager`) albo wrócić do
+pakiet wymaga starej. Do wyboru: przebudować pakiet jak wyżej (z wyższym `revision`)
+i zainstalować (z katalogu `void-packages`: `sudo xbps-install -yu -R hostdir/binpkgs libmm-glib ModemManager`) albo wrócić do
 wersji Voida, bez LTE:
 
 ```bash
-sudo xbps-install -Sf ModemManager-1.24.2_1 libmm-glib-1.24.2_1
+sudo xbps-install -Sf ModemManager libmm-glib
 ```
