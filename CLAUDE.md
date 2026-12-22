@@ -68,7 +68,10 @@ data/                   — Static databases + bundled assets
 ├── gpu_database.sh     — nvidia_generation(), get_gpu_recommendation(), get_hybrid_gpu_recommendation()
 ├── mirrors.sh          — VOID_MIRRORS[], get_mirror_list_for_dialog()
 ├── dialogrc            — Dark TUI theme (loaded by DIALOGRC in init_dialog)
-└── gum.tar.gz          — Bundled gum v0.17.0 binary (static ELF x86-64, ~4.5 MB)
+├── gum.tar.gz          — Bundled gum v0.17.0 binary (static ELF x86-64, ~4.5 MB)
+└── modemmanager/       — ModemManager z main dla XMM7360 (repo xbps, budowany z srcpkgs/)
+
+srcpkgs/                — Szablony xbps-src pakietów, których Void nie ma (README.md: budowanie)
 
 docs/                   — Dokumentacja szczegółowa
 └── macbook-apple.md    — Void na Intel MacBooku: Apple EFI, APFS, applespi, BCM4350
@@ -482,6 +485,19 @@ When Surface detected, `tui/kernel_select.sh` offers 3 kernel options:
 
 `install_surface_tools()` in `lib/xbps.sh` — builds iptsd (Intel Precise Touch & Stylus daemon) from source (not in Void repos). Creates runit service at `/etc/sv/iptsd/`. Visible in extra_packages checklist when `SURFACE_DETECTED=1`.
 
+#### WWAN: Intel XMM7360 / Fibocom L850-GL (dotfiles#392)
+
+ModemManager 1.24.2 z repo Voida nie obsługuje tego modemu, obsługa jest dotąd tylko na `main`.
+Dlatego `install_wwan_tools` przy 8086:7360 instaluje pakiet z `data/modemmanager/`, zbudowany
+z `srcpkgs/ModemManager` (budowanie, nowszy commit, powrót do 1.24.2: `srcpkgs/README.md`).
+
+- Wersja `1.25.95.<data commita>` leży między 1.24.2 a 1.26.0: bez `hold`, wydanie z Voida zastąpi go samo.
+- `xbps-install -yu`, nie `-y`: `libmm-glib` 1.24.2 jest już w systemie, bo wciągają go KDE i NetworkManager.
+- Gdy pakiet nie wejdzie (Void podbił soname), zostaje 1.24.2, a brak LTE trafia do `SKIPPED_LOG`.
+- FCC unlock jest wyłączony, póki nie ma dowiązania w `/etc/ModemManager/fcc-unlock.d/`; skrypt woła `xxd`.
+- Reguła udev `power/control=on` kosztuje baterię; wypadnie, jeśli test na T490s pokaże, że modem
+  wraca po uśpieniu bez niej.
+
 #### Secure Boot (MOK/shim)
 
 `lib/secureboot.sh` — Secure Boot via MOK (Machine Owner Key) approach. Shim downloaded from Fedora (signed by Microsoft UEFI CA). No `shim` package in Void repos.
@@ -527,7 +543,7 @@ Void's GRUB package for EFI is `grub-x86_64-efi` (not `grub` or `grub2`). The in
 
 #### zramen for zram swap
 
-Void uses `zramen` package (not `zram-generator` or `zram-init` from other distros). It provides a runit service that creates zram devices at boot. Enable with: `ln -sf /etc/sv/zramen /var/service/zramen`.
+Void uses `zramen` package (not `zram-generator` or `zram-init` from other distros). It provides a runit service that creates zram devices at boot. Enable with: `ln -sf /etc/sv/zramen /var/service/zramen`. The service reads only `/etc/sv/zramen/conf`; `_zram_use_zstd()` sets `zstd` there (default lz4) and leaves the size at 25% of RAM.
 
 #### Kernel packages
 
@@ -685,10 +701,11 @@ bash tests/test_snapper.sh       # Snapshots + GRUB redirect stub (Secure Boot)
 bash tests/test_hybrid_gpu.sh    # GPU classification, hybrid setups, NVIDIA generations
 bash tests/test_peripherals.sh   # Peripheral opt-ins, resume recovery, Flatpak wiring
 bash tests/test_system.sh        # Service enablement, sudo drop-in, chroot leftovers
+bash tests/test_live_iso.sh       # Live ISO xbps/tools, gum preselection (real gum in a pty)
 bash tests/shellcheck.sh         # Static analysis / lint (needs shellcheck)
 ```
 
-All tests are standalone — they do not require root or hardware. They use `DRY_RUN=1` and `NON_INTERACTIVE=1`. The full suite is 17 functional files (804 assertions) + `shellcheck.sh` (lints all 65 `.sh` files; needs `shellcheck` installed).
+All tests are standalone — they do not require root or hardware. They use `DRY_RUN=1` and `NON_INTERACTIVE=1`. The full suite is 18 functional files (837 assertions) + `shellcheck.sh` (lints all 66 `.sh` files; needs `shellcheck` installed).
 
 ## Known patterns and pitfalls
 
@@ -797,6 +814,13 @@ All tests are standalone — they do not require root or hardware. They use `DRY
   via one shared keyfile writer, and `base-system`/`linux-base` guarantee `iw`,
   `wpa_supplicant`, `dhcpcd` and `linux-firmware-network` are present.
 
+- **The live ISO's xbps is older than the repo and refuses EVERY install** ("The 'xbps' package
+  must be updated") until `xbps-install -Syu xbps` runs once. `ensure_live_tools()` does it in
+  preflight, through `try` — the old `|| true` hid the failure until ROOTFS download. The same
+  line precedes the first package in every README recipe (`tests/test_live_iso.sh` checks that).
+- **gum splits `--selected` on commas**: escape them as `\,`, or an item with a comma in its
+  description comes up unticked and one Enter switches it off (void#35). Tested on the real gum
+  in a pty — a stub cannot show it.
 - `(( var++ ))` at var=0 returns exit 1 under `set -e` — always add `|| true`
 - **A function must not end on a bare test.** `detect_gpu` ended with
   `[[ "${GPU_VENDOR}" == "nvidia" ]] && einfo ...`, so on every non-NVIDIA machine

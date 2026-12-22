@@ -544,7 +544,7 @@ dialog_radiolist() {
             --selected.foreground 0 --selected.background 6
         )
         if [[ -n "${preselected_line}" ]]; then
-            gum_args+=(--selected "${preselected_line}")
+            gum_args+=(--selected "${preselected_line//,/\\,}")  # comma: see dialog_checklist
         fi
         local _gum_rc=0 _gum_attempt selected_line
         for _gum_attempt in 1 2 3; do
@@ -644,7 +644,10 @@ dialog_checklist() {
         )
         if [[ ${#preselected_lines[@]} -gt 0 ]]; then
             local sel_joined
-            sel_joined=$(printf '%s,' "${preselected_lines[@]}")
+            # --selected is comma-separated: a comma inside a description must be
+            # escaped, or gum splits it and that item comes up unticked — one
+            # Enter then switches the ecosystem off (void#35).
+            sel_joined=$(printf '%s,' "${preselected_lines[@]//,/\\,}")
             sel_joined="${sel_joined%,}"
             gum_args+=(--selected "${sel_joined}")
         fi

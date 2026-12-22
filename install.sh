@@ -504,17 +504,6 @@ preflight_checks() {
         has_network || die "Network connectivity required"
     fi
 
-    # Ensure required tools are available (Void base ISO is very minimal)
-    if [[ "${DRY_RUN}" != "1" ]]; then
-        local -a _missing_pkgs=()
-        command -v curl &>/dev/null || _missing_pkgs+=(curl)
-        command -v xz &>/dev/null   || _missing_pkgs+=(xz)
-        if (( ${#_missing_pkgs[@]} > 0 )); then
-            einfo "Installing missing tools: ${_missing_pkgs[*]}..."
-            xbps-install -Sy "${_missing_pkgs[@]}" >/dev/null 2>&1 || true
-        fi
-    fi
-
     # Sync clock (skip if NTP daemon already running). A wrong clock makes
     # every HTTPS download fail (TLS cert validity window) — so after the
     # best-effort sync we sanity-check the year and warn loudly if it is still
@@ -540,6 +529,12 @@ preflight_checks() {
             ewarn "(ROOTFS, mirrors, shim) may fail TLS validation. Set the"
             ewarn "clock manually: date -u MMDDhhmmYYYY"
         fi
+    fi
+
+    # Ensure required tools are available (Void base ISO is very minimal).
+    # After the clock sync: xbps downloads over HTTPS.
+    if [[ "${DRY_RUN}" != "1" ]]; then
+        ensure_live_tools
     fi
 
     einfo "Preflight checks passed"

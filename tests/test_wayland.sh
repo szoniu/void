@@ -200,6 +200,13 @@ assert_eq "noextract bez duplikatów po drugim przebiegu" "2" \
     "$(grep -c '^noextract=' "${nconf}")"
 rm -rf "${sroot}"
 
+echo "=== KDE: pakiety właściwe, nie przejściowe ==="
+kde_cmd=$(sed -n '/^_install_kde_plasma()/,/^}/p' "${LIB_DIR}/desktop.sh")
+for pkg in kde-plasma kde-baseapps; do
+    assert_true "KDE: ${pkg}" grep -qx " *${pkg} .*" <<< "${kde_cmd}"
+done
+assert_false "KDE: bez kde5" grep -q 'kde5' <<< "${kde_cmd}"
+
 echo "=== Ekosystem mango ==="
 
 _run_mango() (

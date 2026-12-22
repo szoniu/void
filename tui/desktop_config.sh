@@ -15,7 +15,7 @@ screen_desktop_config() {
 _screen_desktop_config_kde() {
     local info_text=""
     info_text+="The following desktop environment will be installed:\n\n"
-    info_text+="  KDE Plasma Desktop (kde5 + kde5-baseapps)\n"
+    info_text+="  KDE Plasma Desktop (kde-plasma + kde-baseapps)\n"
     info_text+="  Display Manager: SDDM\n"
     info_text+="  Audio: PipeWire (with PulseAudio compatibility)\n"
     info_text+="  Session: elogind (required for KDE without systemd)\n"
