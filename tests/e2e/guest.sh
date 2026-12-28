@@ -111,6 +111,24 @@ ok "--resume with the right one" 0 "$(step _resume)"
 ok "…root on the mapping" "RESUMED ${TARGET} esp=${TARGET}1 root=/dev/mapper/cryptroot luks=${TARGET}2" "$(_said)"; _unplug
 untouched
 
+echo "=== Swap file switched on inside the chroot ==="
+_swapfile() {
+    _auto "${TARGET}" ext4 "second passphrase"
+    # Just enough of a system to run swapon in: the live one's /usr
+    mkdir -p "${MOUNTPOINT}/usr" "${MOUNTPOINT}/var"; mount --bind /usr "${MOUNTPOINT}/usr"
+    ln -s usr/bin "${MOUNTPOINT}/bin"; ln -s usr/lib "${MOUNTPOINT}/lib"; ln -s usr/lib "${MOUNTPOINT}/lib64"
+    dd if=/dev/zero of="${MOUNTPOINT}/var/swapfile" bs=1M count=32 status=none; chmod 600 "${MOUNTPOINT}/var/swapfile"
+    mkswap "${MOUNTPOINT}/var/swapfile" >/dev/null
+    chroot "${MOUNTPOINT}" /usr/bin/swapon /var/swapfile
+    echo "SEEN $(awk 'NR > 1 { print $1 }' /proc/swaps)"
+    SWAP_TYPE=file; unmount_filesystems
+}
+ok "installed, switched on, unmounted" 0 "$(step _swapfile)"
+has "…from outside it is under the mount point" "SEEN ${MOUNTPOINT}/var/swapfile" "$(cat "${T}/step")"
+ok "…it is off again, nothing is mounted, the container is closed" "0 none closed" \
+    "$(awk 'NR > 1' /proc/swaps | wc -l) $(findmnt -nro SOURCE "${MOUNTPOINT}" || echo none) $([[ -e /dev/mapper/cryptroot ]] && echo open || echo closed)"
+_unplug
+
 echo "=== 'cryptroot' is open on the other disk (void#46) ==="
 printf 'their passphrase' | cryptsetup open --key-file - "${OTHER}3" cryptroot
 before=$(sums target)
@@ -127,6 +145,16 @@ if command -v dmsetup >/dev/null; then
     ok "…before the first write" "${before}" "$(sums target)"
     dmsetup remove holder
 fi
+
+echo "=== A program still uses a partition of the disk ==="
+ok "an installation without encryption" 0 "$(step _auto "${TARGET}" ext4)"; _unplug
+mkdir -p /mnt/busy; mount -o ro "${TARGET}2" /mnt/busy; ( cd /mnt/busy && exec sleep 300 ) & busy=$!
+sleep 1; before=$(sums target)
+ok "stops" 1 "$(step _auto "${TARGET}" ext4)"
+has "…with a reason" "still using a partition" "$(cat "${T}/step")"
+ok "…before the first write" "${before}" "$(sums target)"
+kill "${busy}"; wait "${busy}" 2>/dev/null || true; umount /mnt/busy 2>/dev/null || true
+ok "…and once the program is gone it goes through" 0 "$(step _auto "${TARGET}" ext4)"; _unplug
 
 echo "=== Dual-boot next to a foreign encrypted system, ESP on the other disk ==="
 wipefs -qa "${SHARED}"
@@ -145,8 +173,11 @@ ok "…on the partition that was created" "${SHARED}3" "$(findmnt -nro SOURCE "$
 ok "their container stays open and mounted" "/dev/mapper/theirs hello" "$(findmnt -nro SOURCE /mnt/theirs) $(cat /mnt/theirs/file)"
 ok "their partitions are untouched" "${before}" "$(foreign)"
 umount /mnt/theirs; _unplug
-ok "--resume" 0 "$(step _resume)"
+_resume_shared() { dialog_menu() { printf '%s\n' "$@" > "${T}/menu"; echo "${SHARED}3"; }; _resume; }
+ok "--resume, with another interrupted installation on the target disk" 0 "$(step _resume_shared)"
+has "…asks which" "${TARGET}2" "$(cat "${T}/menu")"
 ok "…with the ESP of the other disk" "RESUMED ${SHARED} esp=${OTHER}1 root=${SHARED}3 luks=" "$(_said)"; _unplug
+wipefs -qa "${TARGET}2"
 mount "${SHARED}3" /mnt/theirs; sed -i '/^ESP_UUID/d' /mnt/theirs/tmp/void-installer.conf; umount /mnt/theirs
 ok "a config without the UUID, no fstab yet: stops" 1 "$(step _resume)"
 has "…with a reason" "was on another disk" "$(cat "${T}/step")"; _unplug
@@ -171,7 +202,7 @@ _other_disk() {
     declare -gA DETECTED_OSES=()
     dialog_menu() { case "$1" in *Disk*) echo "${SHARED}" ;; *Scheme*) echo dual-boot ;; *ESP*) echo "${OTHER}1" ;; *Select*) echo "${SHARED}3" ;; *) echo existing ;; esac; }
     dialog_yesno() { return 0; }; dialog_msgbox() { :; }; dialog_inputbox() { echo ERASE; }
-    screen_disk_select; resuming_in_wizard && return 9
+    resume_remember; screen_disk_select; resuming_in_wizard && return 9
     LUKS_ENABLED=no; resume_abandon
     [[ -z "$(findmnt -nro SOURCE "${MOUNTPOINT}")" && ! -e /dev/mapper/cryptroot ]] || return 8
     NON_INTERACTIVE=1 _disks; echo "MODE ${MODE} on $(findmnt -nro SOURCE "${MOUNTPOINT}")"

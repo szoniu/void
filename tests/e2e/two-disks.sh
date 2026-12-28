@@ -10,6 +10,7 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 KIND="${1:?ext4 or luks}" OLD="${2:-}"
+export VM_DIR="${VM_DIR:-${HOME}/vm/void}"   # as in vm.sh
 vm() { "${HERE}/vm.sh" "$@"; }
 guest() { vm ssh bash /root/void/tests/e2e/guest.sh "$@"; }
 # keys <seconds> <until> <command...> — Enter for messages and for "Resume?"
