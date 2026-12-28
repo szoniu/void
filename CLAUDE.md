@@ -726,7 +726,7 @@ bash tests/test_preset_wizard.sh  # Preset skip, way back, package list, GECOS, 
 bash tests/shellcheck.sh         # Static analysis / lint (needs shellcheck)
 ```
 
-All tests are standalone — they do not require root or hardware. They use `DRY_RUN=1` and `NON_INTERACTIVE=1`. The full suite is 21 functional files (929 assertions) + `shellcheck.sh` (lints all 69 `.sh` files; needs `shellcheck` installed).
+All tests are standalone — they do not require root or hardware. They use `DRY_RUN=1` and `NON_INTERACTIVE=1`. The full suite is 21 functional files (938 assertions) + `shellcheck.sh` (lints all 69 `.sh` files; needs `shellcheck` installed).
 
 ## Known patterns and pitfalls
 
@@ -884,8 +884,8 @@ All tests are standalone — they do not require root or hardware. They use `DRY
 - **`infer_config_from_partition` and testing**: When `_RESUME_TEST_DIR` is set, `infer_config_from_partition` uses `_RESUME_TEST_DIR/mnt/<part>` instead of real mount. UUID resolver (`_resolve_uuid`) reads from `_INFER_UUID_MAP` file instead of `blkid -U`.
 - **`_infer_kernel_type` checks `/var/db/xbps/`**: XBPS package database lives in `/var/db/xbps/`. Installed package plist files follow the pattern `.linux-lts-6.1.XXX_1.x86_64.plist`. The inference function uses `ls` patterns to detect kernel type.
 - **NVIDIA on Void requires nonfree repo**: The `nvidia` driver package is in the nonfree repository. If the user selects NVIDIA but didn't enable nonfree, `_install_nvidia_drivers()` auto-enables the nonfree repo to prevent a confusing install failure.
-- **Dual-boot root partition (Forgejo nixos#3)**: never compute the number of the partition `sfdisk --append` creates. It takes the first free one, so with partitions 1, 2, 4 it is 3, while "count + 1" and "last line of the dump" are both 4 — somebody else's data. `disk_plan_dualboot` plans only the append; `_disk_resolve_appended_root` compares the partition list from right before and after it and aborts unless exactly one is new; LUKS and mkfs are queued after that. `tests/test_dualboot_partition.sh` runs this with the real `sfdisk` on an image file.
-- **Answers from an earlier pass through `screen_disk_select`** are unset when dual-boot is chosen: a partition the user refused to `ERASE` stayed in `ROOT_PARTITION` and was formatted after choosing "new".
+- **Dual-boot root partition (Forgejo nixos#3)**: never compute the number of the partition `sfdisk --append` creates. It takes the first free one, so with partitions 1, 2, 4 it is 3, while "count + 1" and "last line of the dump" are both 4 — somebody else's data. `disk_plan_dualboot` plans only the append; `_disk_resolve_appended_root` compares the partition table from right before and after it (`sfdisk --dump`, not `lsblk`: udev re-reads the table and the kernel briefly loses partitions) and aborts unless exactly one is new; LUKS and mkfs are queued after that. `tests/test_dualboot_partition.sh` runs this with the real `sfdisk` on an image file.
+- **Answers from an earlier pass through `screen_disk_select`** are unset once a scheme is chosen: a partition the user refused to `ERASE` stayed in `ROOT_PARTITION` and was formatted after choosing "new".
 - **Swap partition**: the disk plan formats it and `mount_filesystems` switches it on, so the `swap` phase must leave an active or already formatted one alone (`swap_is_active`, void#42).
 - **os-prober mount/unmount cycle**: For accurate GRUB dual-boot detection, other OS partitions must be mounted before `grub-mkconfig`. The installer mounts detected OS partitions read-only in `/mnt/osprober-*`, runs grub-mkconfig, then unmounts them. Missing this step causes os-prober to miss Windows/Linux entries.
 - **`blkid` parsing without `eval`**: The ESP detection code in `hardware.sh` parses `blkid -o export` output line-by-line using `read` and `case` instead of `eval` — safe against injection via partition labels.
