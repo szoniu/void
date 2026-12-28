@@ -22,6 +22,8 @@ source "${LIB_DIR}/protection.sh"
 
 # Where the NetworkManager profile is staged for the installed system.
 : "${WIFI_PROFILE_STAGE:=/tmp/void-installer-wifi.nmconnection}"
+# Where NetworkManager of the live medium keeps its profiles
+: "${NM_PROFILE_DIR:=/etc/NetworkManager/system-connections}"
 
 screen_wifi_config() {
     # Already online (ethernet, tethering, or a previous pass) — nothing to do.
@@ -281,8 +283,10 @@ _wifi_nm_active() {
 _wifi_connect_nm() {
     local ssid="$1" psk_hex="$2" open_network="$3"
 
-    local profile="/etc/NetworkManager/system-connections/${ssid}.nmconnection"
-    mkdir -p /etc/NetworkManager/system-connections
+    # A fixed file name: an access point called ../../something must not choose
+    # where root writes. NetworkManager goes by the id inside.
+    local profile="${NM_PROFILE_DIR}/void-installer.nmconnection"
+    mkdir -p "${NM_PROFILE_DIR}"
 
     _wifi_write_nm_keyfile "${profile}" "${ssid}" "${psk_hex}" "${open_network}" || return 1
     chmod 600 "${profile}" 2>/dev/null || true

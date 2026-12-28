@@ -701,10 +701,10 @@ system_finalize() {
 _install_gum_to_target() {
     local target_bin="${MOUNTPOINT}/usr/local/bin"
 
-    # Try cached gum first (already extracted during installer run)
-    if [[ -x "${GUM_CACHE_DIR:-/tmp/void-installer-gum}/gum" ]]; then
+    # Already unpacked during this run?
+    if [[ -n "${_GUM_DIR:-}" && -x "${_GUM_DIR}/gum" ]]; then
         mkdir -p "${target_bin}"
-        cp "${GUM_CACHE_DIR}/gum" "${target_bin}/gum" 2>/dev/null && \
+        cp "${_GUM_DIR}/gum" "${target_bin}/gum" 2>/dev/null && \
             chmod +x "${target_bin}/gum" && \
             einfo "Installed gum to /usr/local/bin/gum"
         return 0
