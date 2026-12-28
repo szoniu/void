@@ -52,7 +52,7 @@ assert_eq() {
     fi
 }
 
-_sorted() { tr ' ' '\n' <<< "$1" | sed '/^$/d' | sort | paste -sd' '; }
+_sorted() { tr ' ' '\n' <<< "$1" | sed '/^$/d' | sort | paste -sd' ' -; }
 
 # ---------------------------------------------------------------------------
 echo "=== Przeskok presetu: ekran haseł, gdy brakuje konta ==="
@@ -260,7 +260,7 @@ _btrfs_mounts() {
         }
         try() { shift; "$@"; }
         mount_filesystems >/dev/null 2>&1
-        grep -v '/dev/fake1' "${CALLS}" | paste -sd'|'
+        grep -v '/dev/fake1' "${CALLS}" | paste -sd'|' -
         echo "układ=[${BTRFS_SUBVOLUMES-unset}]"
     )
 }
@@ -318,7 +318,7 @@ _fstab() {
         export FSTAB_ROOT="${TEST_TMPDIR}/root"; mkdir -p "${FSTAB_ROOT}/etc"
         SWAP_TYPE=zram ESP_PARTITION=""
         generate_fstab >/dev/null 2>&1
-        awk '$3 == "btrfs" { print $2, $4 }' "${FSTAB_ROOT}/etc/fstab" | paste -sd'|'
+        awk '$3 == "btrfs" { print $2, $4 }' "${FSTAB_ROOT}/etc/fstab" | paste -sd'|' -
     )
 }
 assert_eq "fstab bez subwolumenów: root bez subvol=" \

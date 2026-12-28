@@ -828,7 +828,7 @@ register_wizard_screens() {
 _account_vars_missing() {
     local var
     for var in "${ACCOUNT_VARS[@]}"; do
-        [[ -z "${!var:-}" ]] && return 0
+        if [[ -z "${!var:-}" ]]; then return 0; fi
     done
     return 1
 }
@@ -886,7 +886,9 @@ run_wizard() {
             "${TUI_BACK}"|1)
                 # Going back from the password screen means "let me review" —
                 # from here on every screen is shown again.
-                [[ "${screen_func}" == "screen_user_config" ]] && unset _PRESET_SKIP_TO_USER
+                if [[ "${screen_func}" == "screen_user_config" ]]; then
+                    unset _PRESET_SKIP_TO_USER
+                fi
                 if (( _WIZARD_INDEX > 0 )); then
                     (( _WIZARD_INDEX-- )) || true
                     # Saving a preset is not a setting to correct. Stopping
