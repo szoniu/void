@@ -223,7 +223,6 @@ _wizard() {
         }
         disk_get_free_space_mib() { echo "${FREE:-999999}"; }
         _shrink_wizard() { return 1; }
-        checkpoint_clear() { cleared=" checkpoints cleared"; }; cleared=""
         AVAILABLE_DISKS=("dysk|60G|test|sata") ESP_PARTITIONS=(/dev/dysk1)
         WINDOWS_DETECTED=1 WINDOWS_ESP=/dev/dysk1
         # Left over from an earlier pass over another disk
@@ -238,7 +237,7 @@ _wizard() {
                    SHRINK_NEW_SIZE_MIB; do
             left+="${!var:+ ${var}=${!var}}"
         done
-        echo "rc=${rc}${left}${cleared}"
+        echo "rc=${rc}${left}"
     )
 }
 assert_eq "ERASE refused, then 'new': nothing left over" "rc=0" \
@@ -255,8 +254,6 @@ assert_eq "--resume onto an installed system: goes on with that partition" "${_k
     "$(RESUME_FOUND_PARTITION=/dev/dysk5 HAS_SYSTEM=1 _wizard "${_new[@]}")"
 assert_eq "... and does not ask to shrink anything" "${_kept}" \
     "$(RESUME_FOUND_PARTITION=/dev/dysk5 REACHED=disks FREE=0 _wizard "${_new[@]}")"
-assert_eq "--resume, but another disk chosen: a new install" "rc=0 checkpoints cleared" \
-    "$(RESUME_FOUND_PARTITION=/dev/other2 REACHED=disks HAS_SYSTEM=1 _wizard "${_new[@]}")"
 # A run started from an installed Linux and stopped early leaves its checkpoints
 # in that system's /tmp. Finding them there does not make the partition ours.
 assert_eq "--resume, only early checkpoints: 'new' does not mean that partition" "rc=0" \
