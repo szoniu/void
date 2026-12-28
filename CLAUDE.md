@@ -726,7 +726,7 @@ bash tests/test_preset_wizard.sh  # Preset skip, way back, package list, GECOS, 
 bash tests/shellcheck.sh         # Static analysis / lint (needs shellcheck)
 ```
 
-All tests are standalone — they do not require root or hardware. They use `DRY_RUN=1` and `NON_INTERACTIVE=1`. The full suite is 21 functional files (940 assertions) + `shellcheck.sh` (lints all 69 `.sh` files; needs `shellcheck` installed).
+All tests are standalone — they do not require root or hardware. They use `DRY_RUN=1` and `NON_INTERACTIVE=1`. The full suite is 21 functional files (942 assertions) + `shellcheck.sh` (lints all 69 `.sh` files; needs `shellcheck` installed).
 
 ## Known patterns and pitfalls
 
