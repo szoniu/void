@@ -270,6 +270,15 @@ assert_eq "układ @/@home: utworzony i zamontowany" \
     "mount /dev/fake2 T|create @|create @home|umount|mount -o subvol=@,compress=zstd,noatime /dev/fake2 T|mount -o subvol=@home,compress=zstd,noatime /dev/fake2 T/home
 układ=[@:/:@home:/home]" "$(_btrfs_mounts 0)"
 
+# Zmienna nieustawiona znaczy to samo co w config_load i fstab: układ domyślny.
+_unset_mount() {
+    unset BTRFS_SUBVOLUMES
+    _btrfs_mounts 0 | tail -1
+    grep -o 'subvol=@,' "${TEST_TMPDIR}/mnt" || echo "root bez @"
+}
+assert_eq "nieustawiony układ: domyślny, z rootem na @" "układ=[${BTRFS_DEFAULT_SUBVOLUMES}]
+subvol=@," "$(_unset_mount)"
+
 BTRFS_SUBVOLUMES=""
 assert_eq "pusty układ: root bez subvol=, nic nie powstaje" \
     "mount /dev/fake2 T|umount|mount -o compress=zstd,noatime /dev/fake2 T
@@ -331,6 +340,36 @@ _snap() { ENABLE_SNAPPER=yes validate_config | grep -c '@snapshots' || true; }
 assert_eq "snapper bez @snapshots: błąd walidacji"  "1" "$(BTRFS_SUBVOLUMES="" _snap)"
 assert_eq "snapper z domyślnym układem: bez błędu"  "0" \
     "$(BTRFS_SUBVOLUMES="${BTRFS_DEFAULT_SUBVOLUMES}" _snap)"
+
+# ---------------------------------------------------------------------------
+echo "=== Dysk: czekanie na węzły przy dwóch zapisach tablicy ==="
+
+# Dual-boot ze zmniejszaniem partycji pisze tablicę DWA razy: najpierw
+# zmniejsza cudzą partycję, potem dopisuje nową. Czekanie po pierwszym zapisie
+# szukało partycji, której jeszcze nie ma, i przerywało instalację w połowie.
+_shrink_run() {
+    (
+        TARGET_DISK=/dev/nieistnieje PARTITION_SCHEME=dual-boot DUALBOOT_CREATE_ROOT=0 _DUALBOOT_RESOLVE_ROOT=0
+        ESP_PARTITION=/dev/nieistnieje1 BOOT_PARTITION="" SWAP_PARTITION="" ROOT_PARTITION=/dev/mapper/cryptroot LUKS_PARTITION=/dev/nieistnieje4
+        DISK_ACTIONS=() DISK_STDIN=()
+        STEPS="${TEST_TMPDIR}/steps"; : > "${STEPS}"
+        try() { case "$*" in *sfdisk*) echo sfdisk ;; *) echo inne ;; esac >> "${STEPS}"; }
+        cleanup_target_disk() { :; }
+        _reread_partition_table() { :; }
+        wait_for_block_device() { echo "czekaj:$1" >> "${STEPS}"; }
+        sleep() { :; }
+        sfdisk() { :; }
+        disk_plan_add_stdin "Resize partition" ",100M" sfdisk -N 3 /dev/nieistnieje
+        disk_plan_add "Re-read partition table" true
+        disk_plan_add_stdin "Create root" "type=L" sfdisk --append /dev/nieistnieje
+        disk_plan_add "Format root" true
+        DRY_RUN=0
+        disk_execute_plan >/dev/null 2>&1
+        paste -sd' ' "${STEPS}" | cut -d' ' -f1-6
+    )
+}
+assert_eq "dual-boot ze zmniejszaniem: czekanie dopiero po ostatnim sfdisk" \
+    "sfdisk inne sfdisk czekaj:/dev/nieistnieje1 czekaj:/dev/nieistnieje4 inne" "$(_shrink_run)"
 
 # ---------------------------------------------------------------------------
 echo "=== GRUB: rootflags dopisane, parametry LUKS zostają ==="

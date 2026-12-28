@@ -685,6 +685,15 @@ _wait_for_planned_partitions() {
     done
 }
 
+# _sfdisk_ahead — does the plan write the partition table again from action $1 on?
+_sfdisk_ahead() {
+    local j
+    for (( j = $1; j < ${#DISK_ACTIONS[@]}; j++ )); do
+        if [[ "${DISK_ACTIONS[j]#*|||}" == *sfdisk* ]]; then return 0; fi
+    done
+    return 1
+}
+
 # disk_execute_plan — Execute all planned disk operations
 disk_execute_plan() {
     if [[ ${#DISK_ACTIONS[@]} -eq 0 ]]; then
@@ -735,7 +744,11 @@ disk_execute_plan() {
         # doing, arrives after the formatting it was meant to protect.
         if [[ "${DRY_RUN}" != "1" && "${cmd}" == *sfdisk* ]]; then
             _reread_partition_table
-            _wait_for_planned_partitions
+            # Only after the LAST table write: when a partition is shrunk
+            # first, the one appended next does not exist yet.
+            if ! _sfdisk_ahead "$(( i + 1 ))"; then
+                _wait_for_planned_partitions
+            fi
         fi
     done
 
@@ -799,6 +812,13 @@ mount_filesystems() {
     fi
 
     mkdir -p "${MOUNTPOINT}"
+
+    # Never chosen (unset) means the default, the same as in config_load; only
+    # an explicitly empty layout means no subvolumes.
+    if [[ "${FILESYSTEM:-}" == "btrfs" ]]; then
+        BTRFS_SUBVOLUMES="${BTRFS_SUBVOLUMES-${BTRFS_DEFAULT_SUBVOLUMES}}"
+        export BTRFS_SUBVOLUMES
+    fi
 
     local fs="${FILESYSTEM:-ext4}"
 
