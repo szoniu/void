@@ -719,11 +719,12 @@ bash tests/test_hybrid_gpu.sh    # GPU classification, hybrid setups, NVIDIA gen
 bash tests/test_peripherals.sh   # Peripheral opt-ins, resume recovery, Flatpak wiring
 bash tests/test_system.sh        # Service enablement, sudo drop-in, chroot leftovers
 bash tests/test_live_iso.sh       # Live ISO xbps/tools, gum preselection (real gum in a pty)
+bash tests/test_secrets.sh        # Password hashes: not in the log, not in argv; log and preset 0600
 bash tests/test_preset_wizard.sh  # Preset skip, way back, package list, GECOS, btrfs layouts, GRUB rootflags
 bash tests/shellcheck.sh         # Static analysis / lint (needs shellcheck)
 ```
 
-All tests are standalone — they do not require root or hardware. They use `DRY_RUN=1` and `NON_INTERACTIVE=1`. The full suite is 19 functional files (888 assertions) + `shellcheck.sh` (lints all 67 `.sh` files; needs `shellcheck` installed).
+All tests are standalone — they do not require root or hardware. They use `DRY_RUN=1` and `NON_INTERACTIVE=1`. The full suite is 20 functional files (897 assertions) + `shellcheck.sh` (lints all 68 `.sh` files; needs `shellcheck` installed).
 
 ## Known patterns and pitfalls
 
@@ -869,7 +870,7 @@ All tests are standalone — they do not require root or hardware. They use `DRY
 - **Phantom ESC in gum**: gum/termenv sends OSC 11 (background color query) and CPR. `COLORFGBG="15;0"` suppresses OSC 11. `EPOCHREALTIME` with 150ms threshold detects phantom ESC from terminal responses vs real user ESC.
 - **ESP mount path**: ESP is mounted at `/boot/efi` consistently (disk.sh, bootloader.sh, system.sh fstab).
 - **`ROOTFS_FILE` unbound on resume**: When the `rootfs_download` checkpoint survived but the phase is skipped, `ROOTFS_FILE` is not set. `rootfs_verify()`/`rootfs_extract()` use `_find_rootfs_file()` for fallback — searches for `void-x86_64-ROOTFS-*.tar.xz` on `MOUNTPOINT`.
-- **Passwords/hashes NEVER in command arguments**: `openssl passwd -6 "${password}"` and `usermod -p "${hash}"` are visible in `ps aux`. Use: `openssl passwd -6 -stdin <<< "${password}"` and `bash -c 'echo "user:$1" | chpasswd -e' -- "${hash}"`.
+- **Passwords/hashes NEVER in command arguments**: `openssl passwd -6 "${password}"` and `usermod -p "${hash}"` are visible in `ps aux`. Use: `openssl passwd -6 -stdin <<< "${password}"` and `_set_password_hash` (`lib/system.sh`), which passes the hash through the environment. A positional argument is not enough: `ps` shows it, and `try()` writes the whole command to `/var/log/void-installer.log` (real leak, 30.10.2026). The log and exported presets are 0600.
 - **`eval echo "~${user}"` leads to injection**: Use `getent passwd "${user}" | cut -d: -f6` instead.
 - **`xbps-reconfigure -fa` at finalize**: This reconfigures ALL installed packages, triggering post-install hooks (initramfs generation, locale generation, etc.). This is the Void equivalent of Gentoo's `dispatch-conf` + `env-update`. Must run at the very end.
 - **elogind vs ConsoleKit**: KDE on Void requires elogind (or systemd-logind). ConsoleKit is deprecated and does not work with modern KDE. Always install `elogind` with KDE and enable the runit service.

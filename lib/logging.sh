@@ -68,6 +68,10 @@ die_trace() {
 # Initialize log file
 init_logging() {
     mkdir -p "$(dirname "${LOG_FILE}")"
+    # Command output ends up here, and the file stays on the installed system.
+    # chmod as well: a log from an earlier attempt may already be 0644.
+    ( umask 077; : >> "${LOG_FILE}" )
+    chmod 600 "${LOG_FILE}" 2>/dev/null || true
     if [[ "${LOG_APPEND:-0}" == "1" && -f "${LOG_FILE}" ]]; then
         # --resume must not truncate the previous attempt's log — that is
         # exactly the log a post-mortem needs. Mark a new session instead.
