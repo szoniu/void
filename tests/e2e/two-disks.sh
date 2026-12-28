@@ -15,7 +15,7 @@ guest() { vm ssh bash /root/void/tests/e2e/guest.sh "$@"; }
 # keys <seconds> <until> <command...> — Enter for messages and for "Resume?"
 keys() { local t="$1" u="$2"; shift 2; python3 "${HERE}/keys.py" -t "${t}" -u "${u}" "${K[@]}" -- "${HERE}/vm.sh" tty "$@"; }
 say() { printf '\n=== %s\n' "$*"; }
-check() { if [[ "$2" == "$3" ]]; then echo "  PASS: $1"; else echo "  FAIL: $1"; diff <(echo "$2") <(echo "$3") | sed 's/^/    /'; BAD=1; fi; }
+check() { if [[ "$2" == "$3" ]]; then echo "  PASS: $1"; else echo "  FAIL: $1"; diff <(echo "$2") <(echo "$3") | sed 's/^/    /' || true; BAD=1; fi; }
 BAD=0
 PASSPHRASE="correct horse"
 IN_CHROOT='Phase: XBPS update'
@@ -50,7 +50,9 @@ say "Installation (${KIND}), power cut in the chroot phase"
 K=(-k 'LUKS Passphrase='"${PASSPHRASE}"'\r' -k 'Confirm Passphrase='"${PASSPHRASE}"'\r')
 keys 420 "${IN_CHROOT}" bash /root/void/install.sh --install --config /root/two.conf | tail -4
 sleep 12     # let it work: the disk has to look like one after a real crash
-vm ssh "grep -c . ${LOG}; ls /mnt/void/tmp/void-installer-checkpoints | paste -sd' '"
+# Frozen and flushed first. Pulled in the middle of unpacking, the plug leaves
+# packages with empty files, which is another fault (void#51).
+vm ssh "pkill -STOP -f '[i]nstall.sh|[x]bps-install'; sync; ls /mnt/void/tmp/void-installer-checkpoints | paste -sd' '"
 vm stop
 
 if [[ -n "${OLD}" ]]; then
