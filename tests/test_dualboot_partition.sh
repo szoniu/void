@@ -227,6 +227,8 @@ _wizard() {
         # Left over from an earlier pass over another disk
         LUKS_PARTITION=/dev/other8 SWAP_PARTITION=/dev/other9
         SHRINK_PARTITION=/dev/other7 SHRINK_PARTITION_FSTYPE=ntfs SHRINK_NEW_SIZE_MIB=100
+        checkpoint_reached() { [[ "$1" == "${REACHED:-}" ]]; }
+        _resume_target_has_system() { [[ -n "${HAS_SYSTEM:-}" ]]; }
         screen_disk_select >/dev/null 2>&1 || true
         rc=0; screen_disk_select >/dev/null 2>&1 || rc=$?
         left=""
@@ -243,8 +245,16 @@ assert_eq "an existing partition confirmed with ERASE is kept" "rc=0 ROOT_PARTIT
     "$(_wizard /dev/dysk dual-boot existing /dev/dysk2 no /dev/dysk dual-boot existing /dev/dysk2 ERASE)"
 assert_eq "dual-boot, then the whole disk: nothing left over" "rc=0" \
     "$(_wizard /dev/dysk dual-boot existing /dev/dysk2 ERASE /dev/dysk auto ERASE)"
-assert_eq "--resume: goes on where the earlier run was found" "rc=0 ROOT_PARTITION=/dev/found2 LUKS_PARTITION=/dev/other8 SWAP_PARTITION=/dev/other9" \
-    "$(RESUME_FOUND_PARTITION=/dev/found2 _wizard /dev/dysk dual-boot new /dev/dysk dual-boot new)"
+_new=(/dev/dysk dual-boot new /dev/dysk dual-boot new)
+_kept="rc=0 ROOT_PARTITION=/dev/found2 LUKS_PARTITION=/dev/other8 SWAP_PARTITION=/dev/other9"
+assert_eq "--resume after the disks phase: goes on with that partition" "${_kept}" \
+    "$(RESUME_FOUND_PARTITION=/dev/found2 REACHED=disks _wizard "${_new[@]}")"
+assert_eq "--resume onto an installed system: goes on with that partition" "${_kept}" \
+    "$(RESUME_FOUND_PARTITION=/dev/found2 HAS_SYSTEM=1 _wizard "${_new[@]}")"
+# A run started from an installed Linux and stopped early leaves its checkpoints
+# in that system's /tmp. Finding them there does not make the partition ours.
+assert_eq "--resume, only early checkpoints: 'new' does not mean that partition" "rc=0" \
+    "$(RESUME_FOUND_PARTITION=/dev/found2 REACHED=preflight _wizard "${_new[@]}")"
 
 echo ""
 echo "=== Results ==="
