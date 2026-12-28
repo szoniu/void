@@ -147,6 +147,9 @@ rc=0; try_resume_from_disk >/dev/null 2>&1 || rc=$?
 assert_eq "config and checkpoints: code 0" "0 /dev/sda2" "${rc} ${RESUME_FOUND_PARTITION}"
 assert_eq "checkpoints are copied" "disks,preflight,rootfs_extract" "$(_cps)"
 assert_eq "the config is only for its owner" "rw-------" "$(command ls -l "${CONFIG_FILE}" | cut -c2-10)"
+echo "somebody's" > "${T}/elsewhere"; rm -f "${CONFIG_FILE}"; ln -s "${T}/elsewhere" "${CONFIG_FILE}"
+_resume >/dev/null
+assert_eq "a link waiting under its name is replaced, not followed" "somebody's" "$(cat "${T}/elsewhere")"
 config_load "${CONFIG_FILE}" 2>/dev/null
 assert_eq "…and it loads" "from-disk" "${HOSTNAME}"
 

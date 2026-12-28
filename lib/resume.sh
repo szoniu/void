@@ -93,9 +93,10 @@ _copy_resume_data() {
     RESUME_FSTAB=$(cat "${root}/etc/fstab" 2>/dev/null) || RESUME_FSTAB=""
     RESUME_HAS_CONFIG=0
     if [[ -f "${root}${CONFIG_ON_TARGET}" ]]; then
-        # The file carries password hashes; chmod covers a pre-existing one
+        # It carries password hashes. A new file, never one that is already there:
+        # that could belong to somebody else, or be a link to another place.
+        rm -f "${CONFIG_FILE}"
         ( umask 077; cp "${root}${CONFIG_ON_TARGET}" "${CONFIG_FILE}" ) || return 1
-        chmod 600 "${CONFIG_FILE}"
         RESUME_HAS_CONFIG=1
     fi
     return 0

@@ -142,6 +142,23 @@ assert_contains "\\n still breaks the line" $'erased:\n\n  x' "${out}"
 assert_contains "Polish letters stay" "Łódź" "${out}"
 unset -f gum
 
+echo "=== The LUKS key goes only where it belongs ==="
+source "${LIB_DIR}/chroot.sh"
+# _key_copied <LUKS_ENABLED> <partition the staged key opens> — installing on /dev/new2
+_key_copied() {
+    (
+        MOUNTPOINT="${T}/keytarget"; rm -rf "${MOUNTPOINT}"; mkdir -p "${MOUNTPOINT}${T}"
+        LUKS_ENABLED="$1" LUKS_PARTITION=/dev/new2 FITS="$2"
+        LUKS_KEYFILE_STAGE="${T}/key"; echo secret > "${LUKS_KEYFILE_STAGE}"
+        cryptsetup() { [[ "$1 $2" == "open --test-passphrase" && "${*: -1}" == "${FITS}" ]]; }
+        copy_installer_to_chroot >/dev/null 2>&1
+        if [[ -e "${MOUNTPOINT}${LUKS_KEYFILE_STAGE}" ]]; then echo copied; else echo no; fi
+    )
+}
+assert_eq "encrypted installation, its own key" "copied" "$(_key_copied yes /dev/new2)"
+assert_eq "key left by an attempt on another disk" "no" "$(_key_copied yes /dev/old2)"
+assert_eq "installation without encryption" "no" "$(_key_copied no /dev/old2)"
+
 echo "=== The network name does not choose the file ==="
 ( NM_PROFILE_DIR="${T}/nm"; nmcli() { :; }; ensure_dns() { :; }; has_network() { return 0; }
   _wifi_connect_nm "../../escaped" "abc" 0 ) >/dev/null 2>&1

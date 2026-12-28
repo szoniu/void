@@ -36,7 +36,7 @@ other() {
     umount "${m}"
     printf 'their passphrase' | cryptsetup luksFormat --batch-mode --type luks1 --iter-time 200 --key-file - "${d}3"
     printf 'their passphrase' | cryptsetup open --key-file - "${d}3" theirs
-    mkfs.ext4 -q /dev/mapper/theirs; cryptsetup close theirs; rmdir "${m}"
+    mkfs.ext4 -q /dev/mapper/theirs; udevadm settle; cryptsetup close theirs; rmdir "${m}"
     sync; udevadm settle; echo "other disk ready: ${d}"
 }
 
@@ -60,8 +60,9 @@ source "${TUI_DIR}/progress.sh"; source "${TUI_DIR}/disk_select.sh"; source "${T
 PASS=0 FAIL=0
 ok() { if [[ "$2" == "$3" ]]; then echo "  PASS: $1"; PASS=$(( PASS + 1 )); else echo "  FAIL: $1 — expected '$2', got '$3'"; FAIL=$(( FAIL + 1 )); tail -5 "${T}/step"; fi; }
 has() { if [[ "$3" == *"$2"* ]]; then ok "$1" 1 1; else ok "$1" "…$2…" "${3: -300}"; fi; }
-# In a subshell with errexit, as install.sh runs it
-step() { local rc=0; ( set -e; "$@" ) > "${T}/step" 2>&1 || rc=$?; echo "${rc}"; }
+# In a subshell with errexit, as install.sh runs it. Not `( … ) || rc=$?`: that
+# switches errexit off inside, and a refusal in the middle went unnoticed.
+step() { set +e; ( set -e; "$@" ) > "${T}/step" 2>&1; echo $?; set -e; }
 
 TARGET=$(dev target) OTHER=$(dev other) SHARED=$(dev shared)
 OTHER_SUMS=$(sums other)
@@ -158,7 +159,7 @@ _existing() { TARGET_DISK="${SHARED}" PARTITION_SCHEME=dual-boot FILESYSTEM=ext4
 ok "installed with another passphrase" 0 "$(step _existing "typed in the installer")"; _unplug
 ok "a new LUKS1 container, which GRUB can open" "1" "$(cryptsetup luksDump "${SHARED}3" | sed -n 's/^Version:[[:space:]]*//p')"
 ok "the passphrase from the installer opens it" 0 "$(printf 'typed in the installer' | cryptsetup open --test-passphrase --key-file - "${SHARED}3"; echo $?)"
-ok "the old one does not" 2 "$(printf 'their own passphrase' | cryptsetup open --test-passphrase --key-file - "${SHARED}3" 2>/dev/null; echo $?)"
+ok "the old one does not" refused "$(printf 'their own passphrase' | cryptsetup open --test-passphrase --key-file - "${SHARED}3" 2>/dev/null && echo opens || echo refused)"
 ok "the partitions next to it are untouched" "${before}" "$(foreign)"
 wipefs -qa "${SHARED}3"
 

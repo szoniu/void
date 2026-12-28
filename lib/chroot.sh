@@ -171,9 +171,12 @@ copy_installer_to_chroot() {
     chmod +x "${dest}/install.sh" "${dest}/configure.sh"
 
     # Carry the staged LUKS keyfile into the chroot's /tmp; lib/luks.sh moves
-    # it onto the encrypted root and shreds this copy.
+    # it onto the encrypted root and shreds this copy. Only the key of THIS
+    # container: one left by an earlier attempt on another disk would end up on an
+    # unencrypted system in the clear, or in a crypttab it does not fit.
     local luks_stage="${LUKS_KEYFILE_STAGE:-/tmp/void-installer-luks.key}"
-    if [[ -f "${luks_stage}" ]]; then
+    if [[ "${LUKS_ENABLED:-no}" == "yes" && -f "${luks_stage}" ]] && \
+       cryptsetup open --test-passphrase --key-file "${luks_stage}" "${LUKS_PARTITION:-}" 2>/dev/null; then
         mkdir -p "${MOUNTPOINT}/tmp"
         install -m 000 "${luks_stage}" "${MOUNTPOINT}${luks_stage}" 2>/dev/null \
             || ewarn "Could not stage LUKS keyfile inside chroot"
