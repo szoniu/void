@@ -3,6 +3,9 @@
 source "${LIB_DIR}/protection.sh"
 
 screen_preset_load() {
+    # Consent from an earlier visit must not skip a configuration started fresh
+    unset _PRESET_SKIP_TO_USER
+
     local choice
     choice=$(dialog_menu "Load Preset" \
         "skip"   "Start fresh configuration" \

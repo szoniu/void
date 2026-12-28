@@ -192,7 +192,7 @@ validate_config() {
     _validate_phase_pending "${mode}" "system_config" && required+=(HOSTNAME TIMEZONE LOCALE)
     _validate_phase_pending "${mode}" "kernel"        && required+=(KERNEL_TYPE)
     _validate_phase_pending "${mode}" "desktop"       && required+=(GPU_VENDOR)
-    _validate_phase_pending "${mode}" "users"         && required+=(USERNAME ROOT_PASSWORD_HASH USER_PASSWORD_HASH)
+    _validate_phase_pending "${mode}" "users"         && required+=("${ACCOUNT_VARS[@]}")
     local var
     for var in "${required[@]}"; do
         if [[ -z "${!var:-}" ]]; then
@@ -231,6 +231,13 @@ validate_config() {
 
     if [[ "${ENABLE_SNAPPER:-no}" == "yes" && "${FILESYSTEM:-}" != "btrfs" ]]; then
         errors+=("ENABLE_SNAPPER=yes requires FILESYSTEM=btrfs (got '${FILESYSTEM:-unset}')")
+    fi
+
+    # /.snapshots has to be its own subvolume (see _screen_snapshots_prompt).
+    # An unset layout is fine: config_load fills in the default, which has it.
+    if [[ "${ENABLE_SNAPPER:-no}" == "yes" && "${FILESYSTEM:-}" == "btrfs" ]] && \
+       [[ "${BTRFS_SUBVOLUMES-${BTRFS_DEFAULT_SUBVOLUMES}}" != *"@snapshots"* ]]; then
+        errors+=("ENABLE_SNAPPER=yes requires a @snapshots subvolume in BTRFS_SUBVOLUMES")
     fi
 
     if [[ "${WAYLAND_ONLY:-no}" != "no" && "${WAYLAND_ONLY:-no}" != "yes" ]]; then
@@ -293,6 +300,11 @@ validate_config() {
     if [[ -n "${HOSTNAME:-}" ]] && \
        [[ ! "${HOSTNAME}" =~ ^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$ ]]; then
         errors+=("HOSTNAME='${HOSTNAME}' — invalid (RFC 1123: alphanumeric + hyphens, 1-63 chars)")
+    fi
+
+    # A colon separates /etc/passwd fields, so useradd rejects it
+    if [[ "${USER_FULLNAME:-}" == *[:$'\n']* ]]; then
+        errors+=("USER_FULLNAME — cannot contain a colon or a line break")
     fi
 
     # Locale: xx_XX.UTF-8

@@ -28,6 +28,11 @@ preset_export() {
     dir="$(dirname "${file}")"
     mkdir -p "${dir}"
 
+    # The preset carries password hashes. chmod as well as umask: the file may
+    # exist already, and then umask does not apply.
+    ( umask 077; : >> "${file}" )
+    chmod 600 "${file}" 2>/dev/null || true
+
     {
         echo "#!/usr/bin/env bash"
         echo "# Void TUI Installer Preset"

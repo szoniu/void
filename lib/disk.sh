@@ -84,6 +84,10 @@ disk_plan_auto() {
 
     disk_plan_reset
 
+    # Leftovers from manual mode or an earlier config are not in this plan
+    SWAP_PARTITION=""
+    LUKS_PARTITION=""
+
     # Build sfdisk script — single atomic operation for all partitions
     local sfdisk_script="label: gpt"$'\n'
     sfdisk_script+="start=1MiB, size=${ESP_SIZE_MIB}MiB, type=${GPT_TYPE_EFI}, name=ESP"$'\n'
@@ -685,6 +689,15 @@ _wait_for_planned_partitions() {
     done
 }
 
+# _sfdisk_ahead — does the plan write the partition table again from action $1 on?
+_sfdisk_ahead() {
+    local j
+    for (( j = $1; j < ${#DISK_ACTIONS[@]}; j++ )); do
+        if [[ "${DISK_ACTIONS[j]#*|||}" == *sfdisk* ]]; then return 0; fi
+    done
+    return 1
+}
+
 # disk_execute_plan — Execute all planned disk operations
 disk_execute_plan() {
     if [[ ${#DISK_ACTIONS[@]} -eq 0 ]]; then
@@ -735,7 +748,11 @@ disk_execute_plan() {
         # doing, arrives after the formatting it was meant to protect.
         if [[ "${DRY_RUN}" != "1" && "${cmd}" == *sfdisk* ]]; then
             _reread_partition_table
-            _wait_for_planned_partitions
+            # Only after the LAST table write: when a partition is shrunk
+            # first, the one appended next does not exist yet.
+            if ! _sfdisk_ahead "$(( i + 1 ))"; then
+                _wait_for_planned_partitions
+            fi
         fi
     done
 
@@ -800,6 +817,19 @@ mount_filesystems() {
 
     mkdir -p "${MOUNTPOINT}"
 
+    # Never chosen (unset) means the default, the same as in config_load; only
+    # an explicitly empty layout means no subvolumes.
+    if [[ "${FILESYSTEM:-}" == "btrfs" ]]; then
+        BTRFS_SUBVOLUMES="${BTRFS_SUBVOLUMES-${BTRFS_DEFAULT_SUBVOLUMES}}"
+        # Root still mounted from an earlier run: the wizard's config file may
+        # say "no subvolumes" although that run found and mounted @.
+        if [[ -z "${BTRFS_SUBVOLUMES}" ]] && mountpoint -q "${MOUNTPOINT}" 2>/dev/null && \
+           findmnt -no OPTIONS "${MOUNTPOINT}" 2>/dev/null | grep -E 'subvol=/@(,|$)' >/dev/null; then
+            BTRFS_SUBVOLUMES="@:/"
+        fi
+        export BTRFS_SUBVOLUMES
+    fi
+
     local fs="${FILESYSTEM:-ext4}"
 
     if [[ "${fs}" == "btrfs" ]]; then
@@ -824,11 +854,25 @@ mount_filesystems() {
                 done
             fi
 
-            # Unmount the top level and remount @ as root
+            # An explicitly empty layout means "create nothing", not "there is
+            # no @": in manual mode the user may have made one. Record it, so
+            # fstab, GRUB and the Secure Boot stub all describe the same root.
+            if [[ -z "${BTRFS_SUBVOLUMES:-}" ]] && \
+               btrfs subvolume list "${MOUNTPOINT}" 2>/dev/null | grep ' @$' >/dev/null; then
+                BTRFS_SUBVOLUMES="@:/"
+                export BTRFS_SUBVOLUMES
+                einfo "Found an existing @ subvolume — using it as root"
+            fi
+
+            # Unmount the top level and remount the actual root. Without
+            # subvolumes that is the top level itself — asking for subvol=@
+            # there failed right after mkfs (void#35).
             umount "${MOUNTPOINT}"
 
-            try "Mounting @ subvolume" \
-                mount -o subvol=@,compress=zstd,noatime "${ROOT_PARTITION}" "${MOUNTPOINT}"
+            local root_opts="compress=zstd,noatime"
+            [[ -n "${BTRFS_SUBVOLUMES:-}" ]] && root_opts="subvol=@,${root_opts}"
+            try "Mounting btrfs root (${root_opts})" \
+                mount -o "${root_opts}" "${ROOT_PARTITION}" "${MOUNTPOINT}"
         fi
 
         # Mount the non-@ subvolumes ALWAYS — including the --resume path where

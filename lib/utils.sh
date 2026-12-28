@@ -2,6 +2,14 @@
 # utils.sh — Utility functions: try (interactive recovery), countdown, dependency checks
 source "${LIB_DIR}/protection.sh"
 
+# btrfs_root_on_subvolume — is the root filesystem the @ subvolume?
+#
+# Only an explicitly empty layout means "no subvolumes"; an unset one was never
+# chosen and gets the default (config_load), which has @.
+btrfs_root_on_subvolume() {
+    [[ "${FILESYSTEM:-}" == "btrfs" && -n "${BTRFS_SUBVOLUMES-@}" ]]
+}
+
 # try — Execute a command with interactive recovery on failure
 # Usage: try "description" command [args...]
 try() {
@@ -595,6 +603,13 @@ _infer_from_fstab() {
                             else
                                 BTRFS_SUBVOLUMES="${BTRFS_SUBVOLUMES}:${_subvol}:${_mpt}"
                             fi
+                            export BTRFS_SUBVOLUMES
+                        else
+                            # Installed without subvolumes. Left unset, the
+                            # default layout would be filled in on the next
+                            # config_load and fstab rewritten for a @ that is
+                            # not there.
+                            BTRFS_SUBVOLUMES=""
                             export BTRFS_SUBVOLUMES
                         fi
                         ;;

@@ -67,7 +67,7 @@ screen_summary() {
     [[ "${ENABLE_IPTSD:-no}" == "yes" ]] && summary+="Surface tools: iptsd touchscreen\n"
     [[ "${ENABLE_SECUREBOOT:-no}" == "yes" ]] && summary+="Secure Boot:  MOK signing enabled\n"
     summary+="\n"
-    summary+="Username:     ${USERNAME:-user}\n"
+    summary+="Username:     ${USERNAME:-user}${USER_FULLNAME:+ (${USER_FULLNAME})}\n"
     if [[ "${DESKTOP_TYPE:-kde}" == "gnome" ]]; then
         if [[ "${WAYLAND_ONLY:-no}" == "yes" ]]; then
             summary+="Desktop:      GNOME + greetd (Wayland-only) + PipeWire\n"

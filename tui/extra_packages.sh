@@ -2,9 +2,23 @@
 # tui/extra_packages.sh — Additional packages + nonfree repo + peripheral tools
 source "${LIB_DIR}/protection.sh"
 
+# _extra_pkg_state — "on"/"off" for a checklist package. A list that already
+# exists (preset, or an earlier pass through this screen) decides; the default
+# only applies when nobody has chosen yet.
+_extra_pkg_state() {
+    local pkg="$1" default="$2"
+    if [[ -z "${EXTRA_PACKAGES+x}" ]]; then
+        echo "${default}"
+    elif [[ " ${EXTRA_PACKAGES} " == *" ${pkg} "* ]]; then
+        echo "on"
+    else
+        echo "off"
+    fi
+}
+
 screen_extra_packages() {
     # Step 1: Build checklist — base items + conditional hardware items
-    local -a checklist_args=(
+    local -a base_packages=(
         "fastfetch"    "System info tool (like neofetch)"        "on"
         "btop"         "Resource monitor (top/htop alternative)" "on"
         "kitty"        "GPU-accelerated terminal emulator"       "on"
@@ -17,6 +31,21 @@ screen_extra_packages() {
         "flatpak"      "Flatpak application manager"             "off"
         "v4l-utils"    "Video4Linux webcam/capture utilities"    "off"
     )
+    local -a checklist_args=()
+    local offered=" " i
+    for (( i = 0; i < ${#base_packages[@]}; i += 3 )); do
+        checklist_args+=("${base_packages[i]}" "${base_packages[i+1]}" \
+            "$(_extra_pkg_state "${base_packages[i]}" "${base_packages[i+2]}")")
+        offered+="${base_packages[i]} "
+    done
+
+    # Chosen packages the checklist does not offer go to the free-form field
+    local -a chosen=() typed=()
+    local pkg
+    read -ra chosen <<< "${EXTRA_PACKAGES:-}"
+    for pkg in "${chosen[@]}"; do
+        [[ "${offered}" == *" ${pkg} "* ]] || typed+=("${pkg}")
+    done
 
     # Conditional: ASUS ROG tools (only shown when ROG hardware detected)
     if [[ "${ASUS_ROG_DETECTED:-0}" == "1" ]]; then
@@ -153,7 +182,7 @@ screen_extra_packages() {
         "Enter any additional packages (space-separated).\n\n\
 Examples: nano lsof curl git\n\n\
 Leave empty to skip:" \
-        "") || return "${TUI_BACK}"
+        "${typed[*]}") || return "${TUI_BACK}"
 
     # Combine checklist + free-form packages
     local all_pkgs="${pkgs[*]}"

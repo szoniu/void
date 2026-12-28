@@ -91,6 +91,9 @@ Each screen is a `screen_*()` function that returns:
 
 `run_wizard()` in `lib/dialog.sh` manages the screen index based on return code. Cancel in any dialog is treated as `TUI_BACK`.
 
+A screen must not lose a value it was given: preselect from the variable, not from a constant (`_extra_pkg_state` in
+`tui/extra_packages.sh` is the pattern). Otherwise Enter-Enter-Enter through a loaded preset silently resets it.
+
 ### Configuration variables
 
 All config variables are defined in `CONFIG_VARS[]` in `lib/constants.sh`:
@@ -100,7 +103,7 @@ All config variables are defined in `CONFIG_VARS[]` in `lib/constants.sh`:
 | `TARGET_DISK` | /dev/sda, /dev/nvme0n1, ... | Target disk device |
 | `PARTITION_SCHEME` | auto/dual-boot/manual | Partitioning strategy |
 | `FILESYSTEM` | ext4/btrfs/xfs | Root filesystem type |
-| `BTRFS_SUBVOLUMES` | colon-separated pairs | e.g. `@:/:@home:/home:@var:/var` |
+| `BTRFS_SUBVOLUMES` | colon-separated pairs | e.g. `@:/:@home:/home:@var:/var`; unset = default layout, explicitly empty = no subvolumes |
 | `ENABLE_SNAPPER` | yes/no | Btrfs snapshots: snapper + grub-btrfs (btrfs only) |
 | `SWAP_TYPE` | zram/partition/file/none | Swap configuration method |
 | `SWAP_SIZE_MIB` | integer | Size for partition or file swap |
@@ -120,6 +123,7 @@ All config variables are defined in `CONFIG_VARS[]` in `lib/constants.sh`:
 | `DESKTOP_EXTRAS` | space-separated | KDE apps: firefox, thunderbird, etc. |
 | `ROOT_PASSWORD_HASH` | SHA-512 hash | Root password (never plaintext) |
 | `USERNAME` | string | Regular user login |
+| `USER_FULLNAME` | string | Full name (GECOS), optional — shown by SDDM instead of the login |
 | `USER_PASSWORD_HASH` | SHA-512 hash | User password (never plaintext) |
 | `USER_GROUPS` | comma-separated | e.g. `wheel,audio,video,input,storage,network` |
 | `EXTRA_PACKAGES` | space-separated | Additional XBPS packages |
@@ -286,6 +290,19 @@ gdy użytkownik wybrał flatpak) dokłada trzy brakujące części:
 
 `remote-add` pobiera `.flatpakrepo` (z kluczem GPG), więc wymaga sieci; porażka
 nie jest fatalna — komenda do powtórzenia ląduje w `POST-INSTALL-FLATPAK.txt`.
+
+#### Preset skip and btrfs without subvolumes (void#35)
+
+- **Skip after `disk_select` stops at `screen_user_config`** when any of `ACCOUNT_VARS` (`lib/constants.sh`) is empty,
+  then goes to the summary. `validate_config` requires the same list, so the skip cannot jump past something the summary
+  rejects. Back from the password screen ends the skip.
+- **Back never lands on `screen_preset_save`** (`run_wizard`): there "No" returned to the summary and its errors. Do not
+  rely on ESC alone for a way back — whiptail 0.52.24 ignores it. gum's ESC is 128, dialog's 255, "No" is 1.
+- **`btrfs_root_on_subvolume()`** (`lib/utils.sh`) is the only question to ask about the root layout: `BTRFS_SUBVOLUMES`
+  unset = default, explicitly empty = top level. `mount_filesystems` records an existing `@` in manual mode as `@:/`.
+- **The chroot gets `config_save` output, not a copy of `CONFIG_FILE`** — the wizard writes that file before partitioning.
+- **`rootflags` safety net appends a line** to `/etc/default/grub` instead of replacing `GRUB_CMDLINE_LINUX`, which
+  carries the LUKS parameters.
 
 #### Btrfs snapshots — snapper + grub-btrfs (issue #8)
 
@@ -702,10 +719,12 @@ bash tests/test_hybrid_gpu.sh    # GPU classification, hybrid setups, NVIDIA gen
 bash tests/test_peripherals.sh   # Peripheral opt-ins, resume recovery, Flatpak wiring
 bash tests/test_system.sh        # Service enablement, sudo drop-in, chroot leftovers
 bash tests/test_live_iso.sh       # Live ISO xbps/tools, gum preselection (real gum in a pty)
+bash tests/test_secrets.sh        # Password hashes: not in the log, not in argv; log and preset 0600
+bash tests/test_preset_wizard.sh  # Preset skip, way back, package list, GECOS, btrfs layouts, GRUB rootflags
 bash tests/shellcheck.sh         # Static analysis / lint (needs shellcheck)
 ```
 
-All tests are standalone — they do not require root or hardware. They use `DRY_RUN=1` and `NON_INTERACTIVE=1`. The full suite is 18 functional files (837 assertions) + `shellcheck.sh` (lints all 66 `.sh` files; needs `shellcheck` installed).
+All tests are standalone — they do not require root or hardware. They use `DRY_RUN=1` and `NON_INTERACTIVE=1`. The full suite is 20 functional files (902 assertions) + `shellcheck.sh` (lints all 68 `.sh` files; needs `shellcheck` installed).
 
 ## Known patterns and pitfalls
 
@@ -851,7 +870,7 @@ All tests are standalone — they do not require root or hardware. They use `DRY
 - **Phantom ESC in gum**: gum/termenv sends OSC 11 (background color query) and CPR. `COLORFGBG="15;0"` suppresses OSC 11. `EPOCHREALTIME` with 150ms threshold detects phantom ESC from terminal responses vs real user ESC.
 - **ESP mount path**: ESP is mounted at `/boot/efi` consistently (disk.sh, bootloader.sh, system.sh fstab).
 - **`ROOTFS_FILE` unbound on resume**: When the `rootfs_download` checkpoint survived but the phase is skipped, `ROOTFS_FILE` is not set. `rootfs_verify()`/`rootfs_extract()` use `_find_rootfs_file()` for fallback — searches for `void-x86_64-ROOTFS-*.tar.xz` on `MOUNTPOINT`.
-- **Passwords/hashes NEVER in command arguments**: `openssl passwd -6 "${password}"` and `usermod -p "${hash}"` are visible in `ps aux`. Use: `openssl passwd -6 -stdin <<< "${password}"` and `bash -c 'echo "user:$1" | chpasswd -e' -- "${hash}"`.
+- **Passwords/hashes NEVER in command arguments**: `openssl passwd -6 "${password}"` and `usermod -p "${hash}"` are visible in `ps aux`. Use: `openssl passwd -6 -stdin <<< "${password}"` and `_set_password_hash` (`lib/system.sh`), which passes the hash through the environment. A positional argument is not enough: `ps` shows it, and `try()` writes the whole command to `/var/log/void-installer.log` (real leak, 30.10.2026). The log and exported presets are 0600.
 - **`eval echo "~${user}"` leads to injection**: Use `getent passwd "${user}" | cut -d: -f6` instead.
 - **`xbps-reconfigure -fa` at finalize**: This reconfigures ALL installed packages, triggering post-install hooks (initramfs generation, locale generation, etc.). This is the Void equivalent of Gentoo's `dispatch-conf` + `env-update`. Must run at the very end.
 - **elogind vs ConsoleKit**: KDE on Void requires elogind (or systemd-logind). ConsoleKit is deprecated and does not work with modern KDE. Always install `elogind` with KDE and enable the runit service.

@@ -119,6 +119,27 @@ PICK
             timeout 20 script -qec "bash '${TEST_TMPDIR}/pick.sh' $(printf '%q ' "$@")" \
             /dev/null > /dev/null 2>&1 || true
     }
+    # _yesno_key <plik> <klawisz> — kod dialog_yesno w gumie po klawiszu.
+    # Stdout nie jest terminalem, inaczej gum style pyta o kolor tła i czeka na
+    # odpowiedź, której potok nie da.
+    cat > "${TEST_TMPDIR}/yesno.sh" <<'YESNO'
+#!/usr/bin/env bash
+source "${LIB_DIR}/constants.sh"; source "${LIB_DIR}/logging.sh"
+source "${LIB_DIR}/utils.sh"; source "${LIB_DIR}/dialog.sh"
+export DIALOG_CMD=gum
+rc=0; dialog_yesno "Test" "Zapisać?" > /dev/null || rc=$?
+echo "${rc}" > "${YESNO_OUT}"
+YESNO
+    _yesno_key() {
+        export YESNO_OUT="${TEST_TMPDIR}/$1"
+        ( for _ in {1..15}; do sleep 1; [[ -s "${YESNO_OUT}" ]] && break; printf '%b' "$2"; done ) | \
+            PATH="${TEST_TMPDIR}/gumbin:${PATH}" TERM=xterm-256color COLORFGBG="15;0" \
+            timeout 20 script -qec "bash '${TEST_TMPDIR}/yesno.sh'" \
+            /dev/null > /dev/null 2>&1 || true
+    }
+    # Ekran zapisu presetu odróżnia Esc (wstecz) od „No” (dalej) po tym kodzie.
+    _yesno_key yn_esc '\e' &
+    _yesno_key yn_no '\e[B\r' &
     _pick check dialog_checklist "Test" \
         "plain"  "Bez przecinka"            "on" \
         "niri"   "niri (Waybar, fuzzel...)" "on" \
@@ -128,6 +149,8 @@ PICK
         "a" "Pierwsza"             "off" \
         "b" "Druga (domyślna, z przecinkiem)" "on" &
     wait
+    assert_eq "yesno: Esc to 128" "128" "$(cat "${TEST_TMPDIR}/yn_esc" 2>/dev/null)"
+    assert_eq "yesno: No to 1" "1" "$(cat "${TEST_TMPDIR}/yn_no" 2>/dev/null)"
     assert_eq "checklist: Enter zachowuje wszystkie zaznaczenia" "plain niri hypr" \
         "$(cat "${TEST_TMPDIR}/check" 2>/dev/null)"
     assert_eq "radiolist: Enter zostawia domyślną" "b" \

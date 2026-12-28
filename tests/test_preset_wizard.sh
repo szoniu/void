@@ -1,0 +1,432 @@
+#!/usr/bin/env bash
+# tests/test_preset_wizard.sh — kreator po wczytaniu presetu (void#35).
+#
+# Usterki, które wychodziły dopiero przy klawiaturze: przeskok mijał ekran
+# haseł, zapis presetu zapętlał się z podsumowaniem, samo przejście przez
+# ekran pakietów kasowało listę z presetu, a btrfs bez subwolumenów padał
+# zaraz po mkfs. Ekrany i run_wizard są prawdziwe; zaślepione są tylko okna
+# dialogowe i polecenia dyskowe.
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+export _VOID_INSTALLER=1
+export SCRIPT_DIR
+export LIB_DIR="${SCRIPT_DIR}/lib"
+export TUI_DIR="${SCRIPT_DIR}/tui"
+export DATA_DIR="${SCRIPT_DIR}/data"
+export NON_INTERACTIVE=1
+TEST_TMPDIR="$(mktemp -d)"
+trap 'rm -rf "${TEST_TMPDIR}"' EXIT
+export LOG_FILE="${TEST_TMPDIR}/test.log"
+export SKIPPED_LOG="${TEST_TMPDIR}/skipped.log"
+export CHECKPOINT_DIR="${TEST_TMPDIR}/checkpoints"
+export DRY_RUN=1
+: > "${LOG_FILE}"
+
+source "${LIB_DIR}/constants.sh"
+source "${LIB_DIR}/logging.sh"
+source "${LIB_DIR}/utils.sh"
+source "${LIB_DIR}/dialog.sh"
+source "${LIB_DIR}/config.sh"
+source "${LIB_DIR}/disk.sh"
+source "${LIB_DIR}/system.sh"
+source "${LIB_DIR}/bootloader.sh"
+source "${LIB_DIR}/secureboot.sh"
+source "${LIB_DIR}/chroot.sh"
+source "${LIB_DIR}/preset.sh"
+source "${TUI_DIR}/preset_load.sh"
+source "${TUI_DIR}/preset_save.sh"
+source "${TUI_DIR}/extra_packages.sh"
+source "${TUI_DIR}/user_config.sh"
+
+PASS=0
+FAIL=0
+
+assert_eq() {
+    local desc="$1" expected="$2" actual="$3"
+    if [[ "${expected}" == "${actual}" ]]; then
+        echo "  PASS: ${desc}"; (( PASS++ )) || true
+    else
+        echo "  FAIL: ${desc} — expected '${expected}', got '${actual}'"; (( FAIL++ )) || true
+    fi
+}
+
+_sorted() { tr ' ' '\n' <<< "$1" | sed '/^$/d' | sort | paste -sd' ' -; }
+
+# ---------------------------------------------------------------------------
+echo "=== Przeskok presetu: ekran haseł, gdy brakuje konta ==="
+
+# _walk <kolejne kody ekranów "ekran=kod"...> — prawdziwy run_wizard na
+# atrapach ekranów z listy z install.sh. Wypisuje odwiedzone ekrany.
+_walk() {
+    (
+        local -a order
+        read -ra order <<< "$(sed -n '/register_wizard_screens \\/,/screen_summary/p' \
+            "${SCRIPT_DIR}/install.sh" | tr -d '\\' | tr '\n' ' ' | sed 's/register_wizard_screens//')"
+        declare -A RC=()
+        local pair s
+        for pair in "$@"; do RC["${pair%%=*}"]="${pair#*=}"; done
+        _visit() {
+            VISITED+=("${1#screen_}")
+            # Kod jednorazowy: drugi raz ten sam ekran idzie dalej.
+            local rc="${RC[$1]:-0}"
+            RC["$1"]=0
+            return "${rc}"
+        }
+        VISITED=()
+        for s in "${order[@]}"; do eval "${s}() { _visit ${s}; }"; done
+        register_wizard_screens "${order[@]}"
+        run_wizard >/dev/null 2>&1
+        # Do disk_select włącznie droga jest zawsze ta sama — liczy się reszta.
+        local out="${VISITED[*]}"
+        echo "${out#*disk_select}"
+    )
+}
+
+export _PRESET_SKIP_TO_USER=1
+export USERNAME="maciej" ROOT_PASSWORD_HASH='$6$a$b' USER_PASSWORD_HASH='$6$c$d'
+assert_eq "komplet w presecie: prosto na podsumowanie" " summary" "$(_walk)"
+
+for _missing in USERNAME ROOT_PASSWORD_HASH USER_PASSWORD_HASH; do
+    assert_eq "brak ${_missing}: hasła, potem podsumowanie" " user_config summary" \
+        "$(unset "${_missing}"; _walk)"
+done
+
+assert_eq "Wstecz z ekranu haseł: dalej już przegląd, bez przeskoku" \
+    " user_config desktop_config user_config extra_packages preset_save summary" \
+    "$(unset ROOT_PASSWORD_HASH; _walk screen_user_config=1)"
+
+# Droga wstecz nie może zależeć od Esc na ekranie zapisu presetu: whiptail go
+# nie obsługuje, a „No” prowadziło z powrotem na te same błędy.
+assert_eq 'Wstecz z podsumowania omija zapis presetu' \
+    " summary extra_packages preset_save summary" "$(_walk screen_summary=1)"
+
+assert_eq "bez przeskoku kreator idzie przez wszystkie ekrany" "filesystem_select" \
+    "$(unset _PRESET_SKIP_TO_USER; _walk | awk '{print $1}')"
+
+# Zgoda na przeskok, powrót do ekranu presetu i „zacznij od nowa”: stara flaga
+# nie może przeskoczyć świeżej konfiguracji.
+dialog_menu() { echo "skip"; }
+_PRESET_SKIP_TO_USER=1
+screen_preset_load >/dev/null 2>&1 || true
+assert_eq '„Start fresh” kasuje wcześniejszą zgodę na przeskok' "0" "${_PRESET_SKIP_TO_USER:-0}"
+unset -f dialog_menu
+unset _PRESET_SKIP_TO_USER
+
+# ---------------------------------------------------------------------------
+echo '=== Zapis presetu: Esc cofa, „No” idzie dalej ==='
+
+dialog_msgbox() { :; }
+preset_export() { EXPORTED+=("[$1]"); }
+
+# _save <kod dialog_yesno> <kod inputbox> <ścieżka> — kod ekranu i zapisane pliki
+_save() {
+    local yn="$1" in_rc="$2" path="$3" rc=0
+    EXPORTED=()
+    dialog_yesno() { return "${yn}"; }
+    dialog_inputbox() { [[ "${in_rc}" -eq 0 ]] || return "${in_rc}"; echo "${path}"; }
+    screen_preset_save >/dev/null 2>&1 || rc=$?
+    echo "${rc}:${EXPORTED[*]:-}"
+}
+assert_eq "No: dalej, bez zapisu"               "${TUI_NEXT}:"       "$(_save 1 0 /x)"
+assert_eq "Esc w gumie (128): wstecz"           "${TUI_BACK}:"       "$(_save 128 0 /x)"
+assert_eq "Esc w dialog/whiptail (255): wstecz" "${TUI_BACK}:"       "$(_save 255 0 /x)"
+assert_eq "Esc w polu ścieżki: wstecz"          "${TUI_BACK}:"       "$(_save 0 1 /x)"
+assert_eq "pusta ścieżka: dalej, bez zapisu"    "${TUI_NEXT}:"       "$(_save 0 0 "")"
+assert_eq "Yes i ścieżka: zapis i dalej"        "${TUI_NEXT}:[/x.conf]" "$(_save 0 0 /x.conf)"
+
+# ---------------------------------------------------------------------------
+echo "=== Pakiety: samo przejście przez ekran niczego nie gubi ==="
+
+# Użytkownik wciska tylko Enter: checklista oddaje to, co było zaznaczone,
+# a pole tekstowe swoją podpowiedź.
+dialog_checklist() {
+    shift
+    local -a on=()
+    while [[ $# -gt 0 ]]; do [[ "$3" == "on" ]] && on+=("$1"); shift 3; done
+    echo "${on[*]:-}"
+}
+dialog_radiolist() {
+    shift
+    while [[ $# -gt 0 ]]; do [[ "$3" == "on" ]] && echo "$1"; shift 3; done
+    return 0
+}
+dialog_inputbox() { echo "${3:-}"; }
+
+unset EXTRA_PACKAGES
+screen_extra_packages >/dev/null 2>&1
+assert_eq "bez presetu: domyślna trójka" "btop fastfetch kitty" "$(_sorted "${EXTRA_PACKAGES}")"
+
+EXTRA_PACKAGES="fastfetch neovim lsof iotop"
+screen_extra_packages >/dev/null 2>&1
+assert_eq "preset: ta sama lista, bez domyślnych dokładek" \
+    "fastfetch iotop lsof neovim" "$(_sorted "${EXTRA_PACKAGES}")"
+screen_extra_packages >/dev/null 2>&1
+assert_eq "drugie przejście nie dubluje pakietów" \
+    "fastfetch iotop lsof neovim" "$(_sorted "${EXTRA_PACKAGES}")"
+
+EXTRA_PACKAGES=""
+screen_extra_packages >/dev/null 2>&1
+assert_eq "preset z jawnie pustą listą zostaje pusty" "" "${EXTRA_PACKAGES}"
+
+EXTRA_PACKAGES="lsof"
+dialog_inputbox() { return 1; }
+_rc=0; screen_extra_packages >/dev/null 2>&1 || _rc=$?
+assert_eq "Esc w polu pakietów cofa" "${TUI_BACK}" "${_rc}"
+assert_eq "Esc w polu pakietów nie rusza listy" "lsof" "${EXTRA_PACKAGES}"
+
+# ---------------------------------------------------------------------------
+echo "=== Konto: grupy z presetu i pełne imię ==="
+
+dialog_passwordbox() { echo "tajne"; }
+generate_password_hash() { echo '$6$x$y'; }
+dialog_inputbox() { echo "${3:-}"; }
+
+USERNAME="maciej" USER_GROUPS="wheel,plugdev" USER_FULLNAME="Maciej Szostak"
+screen_user_config >/dev/null 2>&1
+assert_eq "grupy z presetu przechodzą przez ekran" "wheel,plugdev" "${USER_GROUPS}"
+assert_eq "pełne imię z presetu przechodzi przez ekran" "Maciej Szostak" "${USER_FULLNAME:-}"
+
+unset USER_GROUPS USER_FULLNAME
+screen_user_config >/dev/null 2>&1
+assert_eq "bez presetu: domyślne grupy" "wheel,audio,video,input,storage,network" "${USER_GROUPS}"
+assert_eq "pełne imię jest opcjonalne" "" "${USER_FULLNAME:-}"
+
+# Dwukropek rozdziela pola /etc/passwd; useradd go odrzuca, więc ekran pyta
+# ponownie, a walidacja łapie ręcznie pisany preset.
+echo 0 > "${TEST_TMPDIR}/asked"
+dialog_inputbox() {
+    [[ "$1" == "Full Name" ]] || { echo "${3:-}"; return 0; }
+    local n; n=$(<"${TEST_TMPDIR}/asked"); echo $(( n + 1 )) > "${TEST_TMPDIR}/asked"
+    [[ "${n}" -eq 0 ]] && echo "Jan:root" || echo "Jan Kowalski"
+}
+screen_user_config >/dev/null 2>&1
+assert_eq "dwukropek w pełnym imieniu: pytanie wraca" "Jan Kowalski" "${USER_FULLNAME:-}"
+assert_eq "USER_FULLNAME zapisuje się w konfiguracji" "1" \
+    "$(printf '%s\n' "${CONFIG_VARS[@]}" | grep -cx USER_FULLNAME)"
+assert_eq "walidacja odrzuca dwukropek" "1" \
+    "$(USER_FULLNAME='a:b' validate_config | grep -c USER_FULLNAME || true)"
+assert_eq "walidacja przyjmuje polskie znaki" "0" \
+    "$(USER_FULLNAME='Żaneta Łoś' validate_config | grep -c USER_FULLNAME || true)"
+
+# _account <czy konto istnieje 0/1> — polecenia, którymi powstaje konto
+_account() {
+    (
+        CALLS="${TEST_TMPDIR}/acct"; : > "${CALLS}"
+        local exists="$1"
+        id() { [[ "${exists}" -eq 1 ]]; }
+        getent() { :; }
+        useradd() { printf '[%s]' useradd "$@" >> "${CALLS}"; }
+        usermod() { printf '[%s]' usermod "$@" >> "${CALLS}"; }
+        bash() { :; }
+        try() { shift; "$@"; }
+        xbps-install() { :; }
+        _configure_sudo_wheel() { :; }
+        USER_GROUPS="wheel"
+        system_create_users >/dev/null 2>&1
+        cat "${CALLS}"
+    )
+}
+USERNAME="maciej" USER_FULLNAME="Maciej Szostak"
+assert_eq "useradd dostaje pełne imię jako jeden argument" \
+    "[useradd][-m][-G][wheel][-s][/bin/bash][-c][Maciej Szostak][maciej]" "$(_account 0)"
+assert_eq "konto z przerwanej instalacji dostaje imię przez usermod" \
+    "[usermod][-c][Maciej Szostak][maciej]" "$(_account 1)"
+USER_FULLNAME=""
+assert_eq "bez pełnego imienia: useradd bez -c" \
+    "[useradd][-m][-G][wheel][-s][/bin/bash][maciej]" "$(_account 0)"
+
+# ---------------------------------------------------------------------------
+echo "=== btrfs: z układem i bez subwolumenów ==="
+
+# _btrfs_mounts <czy @ jest już na dysku 0/1> — prawdziwy mount_filesystems
+# z zaślepkami zamiast mount/umount/btrfs. Wypisuje montowania i układ.
+_btrfs_mounts() {
+    (
+        local has_at="$1"
+        CALLS="${TEST_TMPDIR}/mnt"; : > "${CALLS}"
+        MOUNTPOINT="${TEST_TMPDIR}/target"; rm -rf "${MOUNTPOINT}"
+        DRY_RUN=0 FILESYSTEM=btrfs ROOT_PARTITION=/dev/fake2 ESP_PARTITION=/dev/fake1 SWAP_TYPE=zram
+        mountpoint() { return 1; }
+        # mount_filesystems ma lokalne IFS=":", które widać też tutaj.
+        mount() { local IFS=" "; echo "mount ${*//${MOUNTPOINT}/T}" >> "${CALLS}"; }
+        umount() { echo "umount" >> "${CALLS}"; }
+        btrfs() {
+            case "$1 $2" in
+                "subvolume list")   [[ "${has_at}" -eq 1 ]] && echo "ID 256 gen 9 top level 5 path @"; return 0 ;;
+                "subvolume create") echo "create ${3##*/}" >> "${CALLS}" ;;
+            esac
+        }
+        try() { shift; "$@"; }
+        mount_filesystems >/dev/null 2>&1
+        grep -v '/dev/fake1' "${CALLS}" | paste -sd'|' -
+        echo "układ=[${BTRFS_SUBVOLUMES-unset}]"
+    )
+}
+
+BTRFS_SUBVOLUMES="@:/:@home:/home"
+assert_eq "układ @/@home: utworzony i zamontowany" \
+    "mount /dev/fake2 T|create @|create @home|umount|mount -o subvol=@,compress=zstd,noatime /dev/fake2 T|mount -o subvol=@home,compress=zstd,noatime /dev/fake2 T/home
+układ=[@:/:@home:/home]" "$(_btrfs_mounts 0)"
+
+# Zmienna nieustawiona znaczy to samo co w config_load i fstab: układ domyślny.
+_unset_mount() {
+    unset BTRFS_SUBVOLUMES
+    _btrfs_mounts 0 | tail -1
+    grep -o 'subvol=@,' "${TEST_TMPDIR}/mnt" || echo "root bez @"
+}
+assert_eq "nieustawiony układ: domyślny, z rootem na @" "układ=[${BTRFS_DEFAULT_SUBVOLUMES}]
+subvol=@," "$(_unset_mount)"
+
+BTRFS_SUBVOLUMES=""
+assert_eq "pusty układ: root bez subvol=, nic nie powstaje" \
+    "mount /dev/fake2 T|umount|mount -o compress=zstd,noatime /dev/fake2 T
+układ=[]" "$(_btrfs_mounts 0)"
+assert_eq "pusty układ, ale @ przygotował użytkownik: montowane @ i zapisane w układzie" \
+    "mount /dev/fake2 T|umount|mount -o subvol=@,compress=zstd,noatime /dev/fake2 T
+układ=[@:/]" "$(_btrfs_mounts 1)"
+
+# Drugi przebieg w tej samej sesji: root jest już zamontowany, a plik
+# konfiguracji kreatora nadal mówi o pustym układzie.
+_remounted() {
+    (
+        MOUNTPOINT="${TEST_TMPDIR}/target"; mkdir -p "${MOUNTPOINT}"
+        DRY_RUN=0 FILESYSTEM=btrfs ROOT_PARTITION=/dev/fake2 ESP_PARTITION=/dev/fake1 SWAP_TYPE=zram
+        BTRFS_SUBVOLUMES=""
+        mountpoint() { return 0; }
+        eval "findmnt() { echo 'rw,noatime,subvolid=256,subvol=$1'; }"
+        mount() { :; }
+        mount_filesystems >/dev/null 2>&1
+        echo "[${BTRFS_SUBVOLUMES}]"
+    )
+}
+assert_eq "root już zamontowany z @: układ to mówi"       "[@:/]" "$(_remounted /@)"
+assert_eq "root już zamontowany bez subwolumenu: pusty"   "[]"    "$(_remounted /)"
+
+# Reszta instalatora pyta o to jedną funkcją. Brak zmiennej = nikt nie
+# wybierał = domyślny układ; tylko jawnie pusta oznacza brak subwolumenów.
+_on_at() { btrfs_root_on_subvolume && echo tak || echo nie; }
+FILESYSTEM=btrfs BTRFS_SUBVOLUMES="@:/:@home:/home"
+assert_eq "root na @: układ z @"        "tak" "$(_on_at)"
+assert_eq "root na @: brak zmiennej"    "tak" "$(unset BTRFS_SUBVOLUMES; _on_at)"
+assert_eq "root na @: pusty układ"      "nie" "$(BTRFS_SUBVOLUMES="" _on_at)"
+assert_eq "root na @: ext4"             "nie" "$(FILESYSTEM=ext4 _on_at)"
+
+# Kreator zapisuje konfigurację PRZED partycjonowaniem. Chroot musi dostać stan
+# po montowaniu, inaczej config_load cofnie rozpoznane @ do pustego układu.
+_chroot_layout() {
+    (
+        CONFIG_FILE="${TEST_TMPDIR}/wizard.conf"
+        BTRFS_SUBVOLUMES=""; config_save "${CONFIG_FILE}" >/dev/null 2>&1
+        BTRFS_SUBVOLUMES="@:/"
+        SCRIPT_DIR="${TEST_TMPDIR}/src"; mkdir -p "${SCRIPT_DIR}"
+        touch "${SCRIPT_DIR}/install.sh" "${SCRIPT_DIR}/configure.sh"
+        MOUNTPOINT="${TEST_TMPDIR}/chroot"; mkdir -p "${MOUNTPOINT}"
+        DRY_RUN=0
+        copy_installer_to_chroot >/dev/null 2>&1
+        unset BTRFS_SUBVOLUMES
+        config_load "${MOUNTPOINT}${CHROOT_INSTALLER_DIR}/wizard.conf" >/dev/null 2>&1
+        echo "${BTRFS_SUBVOLUMES}"
+    )
+}
+assert_eq "układ rozpoznany przy montowaniu dociera do chroota" "@:/" "$(_chroot_layout)"
+
+get_uuid() { echo "aaaa-bbbb"; }
+LUKS_ENABLED=no ROOT_PARTITION=/dev/fake2 BTRFS_SUBVOLUMES=""
+_write_grub_redirect_stub "${TEST_TMPDIR}/stub.cfg"
+assert_eq "stub GRUB-a bez subwolumenów szuka /boot/grub" "configfile (\$root)/boot/grub/grub.cfg" \
+    "$(grep '^configfile' "${TEST_TMPDIR}/stub.cfg")"
+
+# fstab: tylko linie btrfs, "punkt montowania opcje"
+_fstab() {
+    (
+        export FSTAB_ROOT="${TEST_TMPDIR}/root"; mkdir -p "${FSTAB_ROOT}/etc"
+        SWAP_TYPE=zram ESP_PARTITION=""
+        generate_fstab >/dev/null 2>&1
+        awk '$3 == "btrfs" { print $2, $4 }' "${FSTAB_ROOT}/etc/fstab" | paste -sd'|' -
+    )
+}
+assert_eq "fstab bez subwolumenów: root bez subvol=" \
+    "/ compress=zstd,noatime,defaults" "$(_fstab)"
+assert_eq "fstab z układem: każdy subwolumin" \
+    "/ subvol=@,compress=zstd,noatime,defaults|/home subvol=@home,compress=zstd,noatime,defaults" \
+    "$(BTRFS_SUBVOLUMES="@:/:@home:/home"; _fstab)"
+
+_snap() { ENABLE_SNAPPER=yes validate_config | grep -c '@snapshots' || true; }
+assert_eq "snapper bez @snapshots: błąd walidacji"  "1" "$(BTRFS_SUBVOLUMES="" _snap)"
+assert_eq "snapper z domyślnym układem: bez błędu"  "0" \
+    "$(BTRFS_SUBVOLUMES="${BTRFS_DEFAULT_SUBVOLUMES}" _snap)"
+
+# ---------------------------------------------------------------------------
+echo "=== Dysk: czekanie na węzły przy dwóch zapisach tablicy ==="
+
+# Dual-boot ze zmniejszaniem partycji pisze tablicę DWA razy: najpierw
+# zmniejsza cudzą partycję, potem dopisuje nową. Czekanie po pierwszym zapisie
+# szukało partycji, której jeszcze nie ma, i przerywało instalację w połowie.
+_shrink_run() {
+    (
+        TARGET_DISK=/dev/nieistnieje PARTITION_SCHEME=dual-boot DUALBOOT_CREATE_ROOT=0 _DUALBOOT_RESOLVE_ROOT=0
+        ESP_PARTITION=/dev/nieistnieje1 BOOT_PARTITION="" SWAP_PARTITION="" ROOT_PARTITION=/dev/mapper/cryptroot LUKS_PARTITION=/dev/nieistnieje4
+        DISK_ACTIONS=() DISK_STDIN=()
+        STEPS="${TEST_TMPDIR}/steps"; : > "${STEPS}"
+        try() { case "$*" in *sfdisk*) echo sfdisk ;; *) echo inne ;; esac >> "${STEPS}"; }
+        cleanup_target_disk() { :; }
+        _reread_partition_table() { :; }
+        wait_for_block_device() { echo "czekaj:$1" >> "${STEPS}"; }
+        sleep() { :; }
+        sfdisk() { :; }
+        disk_plan_add_stdin "Resize partition" ",100M" sfdisk -N 3 /dev/nieistnieje
+        disk_plan_add "Re-read partition table" true
+        disk_plan_add_stdin "Create root" "type=L" sfdisk --append /dev/nieistnieje
+        disk_plan_add "Format root" true
+        DRY_RUN=0
+        disk_execute_plan >/dev/null 2>&1
+        paste -sd' ' "${STEPS}" | cut -d' ' -f1-6
+    )
+}
+assert_eq "dual-boot ze zmniejszaniem: czekanie dopiero po ostatnim sfdisk" \
+    "sfdisk inne sfdisk czekaj:/dev/nieistnieje1 czekaj:/dev/nieistnieje4 inne" "$(_shrink_run)"
+
+# Partycja wymiany podana wcześniej w trybie manual nie należy do planu auto:
+# czekanie na nią przerywało instalację już po zapisaniu nowej tablicy.
+_stale_plan() {
+    (
+        TARGET_DISK=/dev/nieistnieje FILESYSTEM=ext4 SWAP_TYPE=zram PARTITION_SCHEME=auto
+        LUKS_ENABLED=no ENCRYPTION=none
+        SWAP_PARTITION=/dev/stary5 LUKS_PARTITION=/dev/stary6
+        disk_plan_auto >/dev/null 2>&1
+        echo "swap=[${SWAP_PARTITION}] luks=[${LUKS_PARTITION}]"
+    )
+}
+assert_eq "plan auto nie dziedziczy starych partycji" "swap=[] luks=[]" "$(_stale_plan)"
+
+# ---------------------------------------------------------------------------
+echo "=== GRUB: rootflags dopisane, parametry LUKS zostają ==="
+
+# grub-mkconfig wczytuje ten plik jak skrypt powłoki, więc test robi to samo.
+_cmdline() { ( unset GRUB_CMDLINE_LINUX; source "$1"; echo "${GRUB_CMDLINE_LINUX:-}" ); }
+_gd="${TEST_TMPDIR}/grub-default"
+
+printf '%s\n' 'GRUB_TIMEOUT=5' \
+    'GRUB_CMDLINE_LINUX="rd.luks.uuid=aaaa rd.luks.key=/boot/k.key:UUID=bbbb rd.luks.allow-discards"' \
+    'GRUB_ENABLE_CRYPTODISK=y' > "${_gd}"
+_grub_add_btrfs_rootflags "${_gd}"
+assert_eq "parametry LUKS przeżywają siatkę bezpieczeństwa" \
+    "rd.luks.uuid=aaaa rd.luks.key=/boot/k.key:UUID=bbbb rd.luks.allow-discards rootflags=subvol=@" \
+    "$(_cmdline "${_gd}")"
+assert_eq "reszta pliku bez zmian" "y" "$(source "${_gd}"; echo "${GRUB_ENABLE_CRYPTODISK:-}")"
+_grub_add_btrfs_rootflags "${_gd}"
+assert_eq "drugie wywołanie nie dubluje rootflags" "1" \
+    "$(_cmdline "${_gd}" | grep -o 'rootflags=' | wc -l | tr -d ' ')"
+
+printf 'GRUB_TIMEOUT=5\n' > "${_gd}"
+_grub_add_btrfs_rootflags "${_gd}"
+assert_eq "plik bez GRUB_CMDLINE_LINUX" "rootflags=subvol=@" "$(_cmdline "${_gd}")"
+
+echo ""
+echo "=== Results ==="
+echo "Passed: ${PASS}"
+echo "Failed: ${FAIL}"
+
+[[ ${FAIL} -eq 0 ]] && exit 0 || exit 1

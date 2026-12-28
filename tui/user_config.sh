@@ -37,6 +37,18 @@ screen_user_config() {
     USERNAME="${username}"
     export USERNAME
 
+    # Full name (GECOS) — optional. Without it SDDM greets you by login name.
+    local fullname
+    while true; do
+        fullname=$(dialog_inputbox "Full Name" \
+            "Full name of ${USERNAME} (optional, shown on the login screen):" \
+            "${USER_FULLNAME:-}") || return "${TUI_BACK}"
+        [[ "${fullname}" != *:* ]] && break
+        dialog_msgbox "Error" "The full name cannot contain a colon (:)."
+    done
+    USER_FULLNAME="${fullname}"
+    export USER_FULLNAME
+
     # User password
     local user_pass1 user_pass2
     while true; do
@@ -63,7 +75,7 @@ screen_user_config() {
     export USER_PASSWORD_HASH
 
     # Groups (Void Linux defaults)
-    USER_GROUPS="wheel,audio,video,input,storage,network"
+    USER_GROUPS="${USER_GROUPS:-wheel,audio,video,input,storage,network}"
     local groups
     groups=$(dialog_inputbox "User Groups" \
         "Additional groups for ${USERNAME}:" \

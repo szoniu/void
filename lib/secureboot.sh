@@ -176,7 +176,7 @@ _write_grub_redirect_stub() {
 
     root_uuid=$(get_uuid "${ROOT_PARTITION}")
 
-    if [[ "${FILESYSTEM:-}" == "btrfs" ]]; then
+    if btrfs_root_on_subvolume; then
         grub_dir="/@/boot/grub"
     else
         grub_dir="/boot/grub"

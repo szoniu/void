@@ -80,6 +80,12 @@ readonly -a CHECKPOINTS=(
     "finalize"
 )
 
+# What screen_user_config collects and a preset may lack. Read by
+# validate_config (required) and by the preset skip in run_wizard (which
+# stops at the password screen when any of these is empty) — one list, so the
+# skip cannot jump past something the summary then rejects.
+readonly -a ACCOUNT_VARS=(USERNAME ROOT_PASSWORD_HASH USER_PASSWORD_HASH)
+
 # Configuration variable names (for save/load)
 readonly -a CONFIG_VARS=(
     TARGET_DISK
@@ -107,6 +113,7 @@ readonly -a CONFIG_VARS=(
     ROOT_PASSWORD_HASH
     USERNAME
     USER_PASSWORD_HASH
+    USER_FULLNAME
     USER_GROUPS
     EXTRA_PACKAGES
     ENABLE_NONFREE
