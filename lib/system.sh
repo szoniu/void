@@ -180,7 +180,8 @@ system_set_console_font() {
 generate_fstab() {
     einfo "Generating /etc/fstab..."
 
-    local fstab="/etc/fstab"
+    # FSTAB_ROOT is empty in production; tests write elsewhere
+    local fstab="${FSTAB_ROOT:-}/etc/fstab"
 
     {
         echo "# /etc/fstab"
@@ -206,7 +207,9 @@ generate_fstab() {
                     echo "UUID=${root_uuid}   ${mpoint}          btrfs   subvol=${subvol},compress=zstd,noatime,defaults  0 ${pass}"
                 done
             else
-                echo "UUID=${root_uuid}   /             ${FILESYSTEM}    noatime,defaults        0 1"
+                local root_opts="noatime,defaults"
+                [[ "${FILESYSTEM}" == "btrfs" ]] && root_opts="compress=zstd,${root_opts}"
+                echo "UUID=${root_uuid}   /             ${FILESYSTEM}    ${root_opts}        0 1"
             fi
         else
             echo "${ROOT_PARTITION}              /             ${FILESYSTEM:-ext4}     noatime,defaults        0 1"
@@ -301,9 +304,13 @@ system_create_users() {
         groups="${valid_groups:-wheel}"
 
         einfo "Creating user: ${USERNAME}"
+        local -a gecos=()
+        [[ -n "${USER_FULLNAME:-}" ]] && gecos=(-c "${USER_FULLNAME}")
         if ! id "${USERNAME}" &>/dev/null; then
             try "Creating user ${USERNAME}" \
-                useradd -m -G "${groups}" -s /bin/bash "${USERNAME}"
+                useradd -m -G "${groups}" -s /bin/bash "${gecos[@]}" "${USERNAME}"
+        elif [[ ${#gecos[@]} -gt 0 ]]; then
+            try "Setting full name of ${USERNAME}" usermod "${gecos[@]}" "${USERNAME}"
         fi
 
         if [[ -n "${USER_PASSWORD_HASH:-}" ]]; then

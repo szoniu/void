@@ -142,6 +142,13 @@ assert_eq "Return code 0 (sufficient)" "0" "${rc}"
 assert_eq "FILESYSTEM btrfs" "btrfs" "${FILESYSTEM:-}"
 assert_eq "BTRFS_SUBVOLUMES" "@:/:@home:/home" "${BTRFS_SUBVOLUMES:-}"
 
+# Instalacja bez subwolumenów: układ ma być jawnie pusty, bo nieustawiony
+# config_load uzupełniłby domyślnym i fstab wskazałby @, którego nie ma.
+sed -i.bak -e 's/,subvol=@  /  /' -e '/@home/d' "${local_root}/etc/fstab"
+unset BTRFS_SUBVOLUMES
+infer_config_from_partition "/dev/sda2" "btrfs" || true
+assert_eq "fstab bez subvol=: układ jawnie pusty" "pusty" "${BTRFS_SUBVOLUMES-nieustawiony}${BTRFS_SUBVOLUMES+pusty}"
+
 rm -rf "${_RESUME_TEST_DIR}"
 
 # ================================================================

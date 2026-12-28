@@ -71,7 +71,8 @@ Use these defaults?" || {
             local custom
             custom=$(dialog_inputbox "Custom Subvolumes" \
                 "Enter subvolumes (format: name:mountpoint pairs, colon-separated):\n\
-Example: @:/:@home:/home:@var-log:/var/log" \
+Example: @:/:@home:/home:@var-log:/var/log\n\n\
+Leave empty to install without subvolumes (no snapshots)." \
                 "${BTRFS_SUBVOLUMES}") || return "${TUI_BACK}"
             BTRFS_SUBVOLUMES="${custom}"
         }

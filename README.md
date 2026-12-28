@@ -192,7 +192,7 @@ Logi instalacji zostają na dysku: `/var/log/void-installer.log` (faza chroot),
 | 11 | Secure Boot | Opcjonalne podpisanie kernela i GRUB-a (MOK/shim). Tylko na EFI. |
 | 12 | GPU | Auto-wykryty sterownik + hybrid GPU (PRIME offload) + NVIDIA open |
 | 13 | Desktop | KDE/GNOME + tryb **Wayland-only** (bez xorg-server) + wybór aplikacji |
-| 14 | Użytkownicy | Hasło root, konto użytkownika, grupy |
+| 14 | Użytkownicy | Hasło root, konto użytkownika, pełne imię (opcjonalnie), grupy |
 | 15 | Pakiety | Dodatkowe pakiety + wykryte peryferiale (Bluetooth, fingerprint, Thunderbolt, IIO sensors, webcam, WWAN) + ASUS ROG/TUF tools + Surface tools (iptsd) + **niri** + **mango** + Hyprland + Noctalia Shell |
 | 16 | Preset save | Opcjonalny eksport konfiguracji na przyszłość |
 | 17 | Podsumowanie | Pełny przegląd + potwierdzenie "YES" + countdown |
@@ -334,7 +334,11 @@ Przykładowy preset w `presets/example.conf`.
 
 Presety są **przenośne między maszynami** — wartości sprzętowe (CPU, GPU, dysk, peryferiale) są automatycznie re-wykrywane przy imporcie. Konfigurujesz raz, instalujesz na wielu komputerach.
 
-Możesz wyeksportować własny preset w ekranie 14 wizarda.
+Możesz wyeksportować własny preset w ekranie 16 wizarda.
+
+Po wczytaniu presetu installer proponuje przeskok do podsumowania. Gdy w presecie nie ma użytkownika albo haseł (tak jest w `presets/example.conf`), po wyborze dysku zapyta najpierw o nie.
+
+Btrfs w presecie: bez `BTRFS_SUBVOLUMES` powstaje układ domyślny, a jawnie puste `BTRFS_SUBVOLUMES=''` oznacza instalację bez subwolumenów (i bez snapshotów).
 
 ## Co jeśli coś pójdzie nie tak
 

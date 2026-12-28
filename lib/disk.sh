@@ -824,11 +824,25 @@ mount_filesystems() {
                 done
             fi
 
-            # Unmount the top level and remount @ as root
+            # An explicitly empty layout means "create nothing", not "there is
+            # no @": in manual mode the user may have made one. Record it, so
+            # fstab, GRUB and the Secure Boot stub all describe the same root.
+            if [[ -z "${BTRFS_SUBVOLUMES:-}" ]] && \
+               btrfs subvolume list "${MOUNTPOINT}" 2>/dev/null | grep ' @$' >/dev/null; then
+                BTRFS_SUBVOLUMES="@:/"
+                export BTRFS_SUBVOLUMES
+                einfo "Found an existing @ subvolume — using it as root"
+            fi
+
+            # Unmount the top level and remount the actual root. Without
+            # subvolumes that is the top level itself — asking for subvol=@
+            # there failed right after mkfs (void#35).
             umount "${MOUNTPOINT}"
 
-            try "Mounting @ subvolume" \
-                mount -o subvol=@,compress=zstd,noatime "${ROOT_PARTITION}" "${MOUNTPOINT}"
+            local root_opts="compress=zstd,noatime"
+            [[ -n "${BTRFS_SUBVOLUMES:-}" ]] && root_opts="subvol=@,${root_opts}"
+            try "Mounting btrfs root (${root_opts})" \
+                mount -o "${root_opts}" "${ROOT_PARTITION}" "${MOUNTPOINT}"
         fi
 
         # Mount the non-@ subvolumes ALWAYS — including the --resume path where
