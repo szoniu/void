@@ -55,18 +55,6 @@ assert_true "system_create_users warns when ROOT_PASSWORD_HASH is empty" \
     grep -q "ROOT_PASSWORD_HASH is empty" "${SCRIPT_DIR}/lib/system.sh"
 
 echo ""
-echo "=== Resume never blind-reformats a disk holding a system ==="
-
-assert_true "_resume_target_has_system exists" \
-    grep -q "^_resume_target_has_system()" "${SCRIPT_DIR}/lib/utils.sh"
-assert_true "disks phase consults it" \
-    grep -q "_resume_target_has_system" "${SCRIPT_DIR}/tui/progress.sh"
-assert_true "probe mounts read-only" \
-    grep -q 'mount -o "${opt}"' "${SCRIPT_DIR}/lib/utils.sh"
-assert_true "probe tries subvol=@ first" \
-    grep -q '"ro,subvol=@" "ro"' "${SCRIPT_DIR}/lib/utils.sh"
-
-echo ""
 echo "=== btrfs subvolumes mount on the resume path too ==="
 
 # The @home mount must NOT sit inside the "root was not yet mounted" branch:
@@ -101,7 +89,7 @@ assert_true "try() records skipped steps" \
 assert_true "chroot phase logs to /var/log" \
     grep -q '/var/log/void-installer.log' "${SCRIPT_DIR}/install.sh"
 assert_true "post-install surfaces skipped steps" \
-    grep -q "Installation Incomplete" "${SCRIPT_DIR}/install.sh"
+    grep -q 'show_installation_result "${skipped_report}"' "${SCRIPT_DIR}/install.sh"
 
 echo ""
 echo "=== GPU classification is vendor-based, not PCI-bus-based ==="

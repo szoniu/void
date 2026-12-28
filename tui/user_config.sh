@@ -25,8 +25,9 @@ screen_user_config() {
         break
     done
 
+    # Not exported, like the other one below: the chroot gets it through the config
+    # file, and no other child process has any business seeing it.
     ROOT_PASSWORD_HASH=$(generate_password_hash "${root_pass1}")
-    export ROOT_PASSWORD_HASH
 
     # Regular user
     local username
@@ -72,7 +73,6 @@ screen_user_config() {
     done
 
     USER_PASSWORD_HASH=$(generate_password_hash "${user_pass1}")
-    export USER_PASSWORD_HASH
 
     # Groups (Void Linux defaults)
     USER_GROUPS="${USER_GROUPS:-wheel,audio,video,input,storage,network}"

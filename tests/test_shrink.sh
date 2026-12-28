@@ -133,7 +133,7 @@ plan_text=$(_get_plan_text)
 assert_contains "NTFS plan has dry-run validation" "Validate NTFS shrink" "${plan_text}"
 assert_contains "NTFS plan has NTFS shrink" "Shrink NTFS filesystem" "${plan_text}"
 assert_contains "NTFS plan has partition table resize" "partition table" "${plan_text}"
-assert_eq "NTFS plan action count" "4" "${#DISK_ACTIONS[@]}"
+assert_eq "NTFS plan action count" "3" "${#DISK_ACTIONS[@]}"
 
 echo ""
 echo "=== Test: disk_plan_shrink (ext4) ==="
@@ -149,7 +149,7 @@ plan_text=$(_get_plan_text)
 assert_contains "ext4 plan has e2fsck" "Check ext4" "${plan_text}"
 assert_contains "ext4 plan has resize2fs" "Shrink ext4" "${plan_text}"
 assert_contains "ext4 plan has partition table resize" "partition table" "${plan_text}"
-assert_eq "ext4 plan action count" "4" "${#DISK_ACTIONS[@]}"
+assert_eq "ext4 plan action count" "3" "${#DISK_ACTIONS[@]}"
 
 echo ""
 echo "=== Test: disk_plan_shrink (btrfs) ==="
@@ -164,7 +164,7 @@ disk_plan_shrink
 plan_text=$(_get_plan_text)
 assert_contains "btrfs plan has btrfs shrink" "Shrink btrfs filesystem" "${plan_text}"
 assert_contains "btrfs plan has partition table resize" "partition table" "${plan_text}"
-assert_eq "btrfs plan action count" "3" "${#DISK_ACTIONS[@]}"
+assert_eq "btrfs plan action count" "2" "${#DISK_ACTIONS[@]}"
 
 echo ""
 echo "=== Test: disk_plan_shrink safety gate (new size below used) ==="

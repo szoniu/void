@@ -372,7 +372,7 @@ _run_progress_with_stubs() {
 
         mount_filesystems()        { echo "mount" >> "${TRACE}"; return 0; }
         luks_open_for_resume()     { echo "luks" >> "${TRACE}"; return 0; }
-        _resume_target_has_system(){ return 1; }
+        _require_kept_disk()       { :; }
         mountpoint()               { return 1; }
         checkpoint_reached()       {
             [[ "${_TEST_USERS_DONE:-0}" == "1" && "$1" == "users" ]]
@@ -482,6 +482,23 @@ assert_contains "…by calling detect_gpu" "called" "$(cat "${GPU_TRACE}")"
 rm -f "${GPU_TRACE}"
 unset -f detect_gpu
 unset NON_INTERACTIVE MODE
+
+echo ""
+echo "=== A target that cannot be erased is refused ==="
+clear_config
+set_valid_config
+_blk=$(lsblk -dnpo NAME 2>/dev/null | head -1) || true
+if [[ -b "${_blk:-}" ]]; then
+    for _p in "" "is not a whole disk"; do
+        rc=0
+        output=$(DRY_RUN=0 TARGET_DISK="${_blk}" PARTITION_SCHEME=auto
+            eval "disk_problem() { echo '${_p}'; }"; validate_config) || rc=$?
+        assert_eq "disk_problem says '${_p}'" "$([[ -n "${_p}" ]] && echo 1 || echo 0)" "${rc}"
+    done
+    assert_contains "…and the reason is passed on" "${_blk}' is not a whole disk" "${output}"
+else
+    echo "  SKIP: no block device on this machine"
+fi
 
 echo ""
 echo "=== Relaxation keys on the phase, not on MODE ==="

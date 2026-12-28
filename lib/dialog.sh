@@ -4,36 +4,33 @@ source "${LIB_DIR}/protection.sh"
 
 # --- Gum bundled backend ---
 
+# Private directory with the unpacked gum, empty until it is needed
+_GUM_DIR=""
+
 # Extract gum binary from bundled tarball in data/gum.tar.gz
+#
+# Into a new directory of this run. A fixed name under /tmp, run when it already
+# exists, let any local user plant a program that root would start (void#47).
 _extract_bundled_gum() {
-    # Already extracted and working?
-    if [[ -x "${GUM_CACHE_DIR}/gum" ]]; then
+    local tarball="${DATA_DIR}/gum.tar.gz"
+    [[ -f "${tarball}" ]] || return 1
+
+    _GUM_DIR=$(mktemp -d "${TMPDIR:-/tmp}/void-installer-gum.XXXXXX") || return 1
+    if tar xzf "${tarball}" -C "${_GUM_DIR}" --strip-components=1 \
+           "gum_${GUM_VERSION}_Linux_x86_64/gum" 2>/dev/null && \
+       "${_GUM_DIR}/gum" --version &>/dev/null; then
         return 0
     fi
+    remove_bundled_gum
+    return 1
+}
 
-    local tarball="${DATA_DIR}/gum.tar.gz"
-    if [[ ! -f "${tarball}" ]]; then
-        return 1
+# remove_bundled_gum — Called when the installer exits
+remove_bundled_gum() {
+    if [[ -n "${_GUM_DIR:-}" ]]; then
+        rm -rf "${_GUM_DIR}"
+        _GUM_DIR=""
     fi
-
-    mkdir -p "${GUM_CACHE_DIR}"
-    if ! tar xzf "${tarball}" -C "${GUM_CACHE_DIR}" \
-        "gum_${GUM_VERSION}_Linux_x86_64/gum" 2>/dev/null; then
-        return 1
-    fi
-
-    # Move binary from subdirectory to cache root
-    mv "${GUM_CACHE_DIR}/gum_${GUM_VERSION}_Linux_x86_64/gum" \
-       "${GUM_CACHE_DIR}/gum" 2>/dev/null || true
-    rmdir "${GUM_CACHE_DIR}/gum_${GUM_VERSION}_Linux_x86_64" 2>/dev/null || true
-    chmod +x "${GUM_CACHE_DIR}/gum"
-
-    # Verify it runs
-    if ! "${GUM_CACHE_DIR}/gum" --version &>/dev/null; then
-        rm -f "${GUM_CACHE_DIR}/gum"
-        return 1
-    fi
-    return 0
 }
 
 # Try to enable gum backend. Returns 0 if gum is available, 1 otherwise.
@@ -43,27 +40,16 @@ _try_gum_backend() {
         return 1
     fi
 
-    # System gum?
+    # System gum, or one unpacked earlier in this run
     if command -v gum &>/dev/null; then
         GUM_CMD="$(command -v gum)"
         return 0
     fi
 
-    # Cached from previous extraction?
-    if [[ -x "${GUM_CACHE_DIR}/gum" ]]; then
-        GUM_CMD="${GUM_CACHE_DIR}/gum"
-        export PATH="${GUM_CACHE_DIR}:${PATH}"
-        return 0
-    fi
-
-    # Extract from bundled tarball
-    if _extract_bundled_gum; then
-        GUM_CMD="${GUM_CACHE_DIR}/gum"
-        export PATH="${GUM_CACHE_DIR}:${PATH}"
-        return 0
-    fi
-
-    return 1
+    _extract_bundled_gum || return 1
+    GUM_CMD="${_GUM_DIR}/gum"
+    export PATH="${_GUM_DIR}:${PATH}"
+    return 0
 }
 
 # Set gum theme env vars to match existing dialogrc dark theme
@@ -186,7 +172,7 @@ _gum_backtitle() {
 _gum_style_box() {
     local title="$1" text="$2"
     local body
-    body=$(echo -e "${text}")
+    body=$(dialog_text "${text}")
     local content
     content=$(printf '%s\n\n%s' "$(gum style --bold --foreground 6 "${title}")" "${body}")
     gum style --border rounded --border-foreground 6 \

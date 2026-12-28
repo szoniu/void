@@ -1,0 +1,219 @@
+#!/usr/bin/env bash
+# tests/e2e/guest.sh — tries on real disks INSIDE the test machine (root, live ISO)
+#
+#   guest.sh other         fill the disk "other" with somebody else's system
+#   guest.sh sums <disk>   checksum of every partition of a disk and of its table
+#   guest.sh steps         void#44-#48 step by step, on "target", "other", "shared"
+#
+# Disks are found by the serial number vm.sh gives them, never by /dev/vdX. No real
+# disk has such a number.
+set -Eeuo pipefail
+shopt -s inherit_errexit
+
+[[ $(id -u) -eq 0 ]] || { echo "only as root in the test machine" >&2; exit 2; }
+dev() {
+    local s
+    for s in /sys/block/vd*/serial; do
+        if [[ "$(cat "${s}")" == "VOID-TEST-$1" ]]; then echo "/dev/$(basename "$(dirname "${s}")")"; return 0; fi
+    done
+    echo "no test disk '$1' in this machine" >&2; exit 2
+}
+sums() {
+    local d p; d=$(dev "$1")
+    echo "table $(sfdisk --dump "${d}" | sed "s|${d}||g" | grep -v '^device' | cksum | cut -d' ' -f1)"
+    for p in "${d}"?*; do echo "${p#"${d}"} $(cksum < "${p}" | cut -d" " -f1)"; done
+}
+# Same layout as the installer makes, so names from another boot fit it perfectly
+other() {
+    local d m; d=$(dev other); m=$(mktemp -d)
+    wipefs -qa "${d}"
+    printf 'label: gpt\nstart=1MiB, size=300MiB, type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B\nsize=1500MiB\nsize=500MiB\n' | sfdisk -q "${d}"
+    udevadm settle
+    mkfs.vfat -F 32 "${d}1" >/dev/null; mkfs.ext4 -q "${d}2"
+    mount "${d}2" "${m}"; mkdir -p "${m}/etc" "${m}/home/jan"
+    printf 'ID=debian\nPRETTY_NAME="Debian of Jan"\n' > "${m}/etc/os-release"
+    dd if=/dev/urandom of="${m}/home/jan/photos" bs=1M count=200 status=none
+    umount "${m}"
+    printf 'their passphrase' | cryptsetup luksFormat --batch-mode --type luks1 --iter-time 200 --key-file - "${d}3"
+    printf 'their passphrase' | cryptsetup open --key-file - "${d}3" theirs
+    mkfs.ext4 -q /dev/mapper/theirs; udevadm settle; cryptsetup close theirs; rmdir "${m}"
+    sync; udevadm settle; echo "other disk ready: ${d}"
+}
+
+case "${1:-}" in
+    other) other; exit ;;
+    sums)  sums "$2"; exit ;;
+    steps) ;;
+    *)     sed -n '4,6p' "$0" >&2; exit 2 ;;
+esac
+
+# --- steps -------------------------------------------------------------------
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+T=$(mktemp -d)
+export _VOID_INSTALLER=1 SCRIPT_DIR LIB_DIR="${SCRIPT_DIR}/lib" TUI_DIR="${SCRIPT_DIR}/tui" DATA_DIR="${SCRIPT_DIR}/data"
+export LOG_FILE="${T}/log" SKIPPED_LOG="${T}/skipped" CONFIG_FILE="${T}/conf" CHECKPOINT_DIR="${T}/cp" MOUNTPOINT=/mnt/void
+export DRY_RUN=0 NON_INTERACTIVE=1 LUKS_KEYFILE_STAGE="${T}/key"
+: > "${LOG_FILE}"
+for m in constants logging utils resume dialog config hardware disk luks swap system chroot; do source "${LIB_DIR}/${m}.sh"; done
+source "${TUI_DIR}/progress.sh"; source "${TUI_DIR}/disk_select.sh"; source "${TUI_DIR}/summary.sh"
+
+PASS=0 FAIL=0
+ok() { if [[ "$2" == "$3" ]]; then echo "  PASS: $1"; PASS=$(( PASS + 1 )); else echo "  FAIL: $1 — expected '$2', got '$3'"; FAIL=$(( FAIL + 1 )); tail -5 "${T}/step"; fi; }
+has() { if [[ "$3" == *"$2"* ]]; then ok "$1" 1 1; else ok "$1" "…$2…" "${3: -300}"; fi; }
+# In a subshell with errexit, as install.sh runs it. Not `( … ) || rc=$?`: that
+# switches errexit off inside, and a refusal in the middle went unnoticed.
+step() { set +e; ( set -e; "$@" ) > "${T}/step" 2>&1; echo $?; set -e; }
+
+TARGET=$(dev target) OTHER=$(dev other) SHARED=$(dev shared)
+OTHER_SUMS=$(sums other)
+untouched() { ok "the other disk is untouched" "${OTHER_SUMS}" "$(sums other)"; }
+
+HOSTNAME=e2e TIMEZONE=UTC LOCALE=en_US.UTF-8 USERNAME=jan ROOT_PASSWORD_HASH=x USER_PASSWORD_HASH=x KERNEL_TYPE=mainline GPU_VENDOR=none
+SWAP_TYPE=zram LUKS_ALLOW_DISCARDS=no ESP_REUSE=no
+# What the disks phase does; the state is left on the disk, not in this shell
+_disks() {
+    disk_plan_reset; rm -rf "${CHECKPOINT_DIR}"
+    disk_execute_plan; mount_filesystems; checkpoint_set preflight; checkpoint_migrate_to_target; _save_config_to_target; checkpoint_set disks
+}
+_auto() { TARGET_DISK="$1" PARTITION_SCHEME=auto FILESYSTEM="$2" ROOT_PARTITION="" LUKS_PARTITION=""
+          _LUKS_PASSPHRASE="${3:-}"; if [[ -n "${3:-}" ]]; then LUKS_ENABLED=yes; else LUKS_ENABLED=no; fi; _disks; }
+_unplug() {   # what a reboot forgets
+    umount -R "${MOUNTPOINT}" 2>/dev/null || true
+    local m; for m in $(lsblk -nrpo NAME,TYPE | awk '$2 == "crypt" { print $1 }' | sort -u); do cryptsetup close "${m##*/}" || true; done
+    rm -rf "${CONFIG_FILE}" "${CHECKPOINT_DIR}"; _LUKS_PASSPHRASE=""
+}
+_passphrase() { eval "dialog_passwordbox() { echo '$1'; }"; }
+# --resume up to the point where the phases would start
+_resume() {
+    NON_INTERACTIVE=0; try_resume_from_disk || return $(( 10 + $? ))
+    config_load "${CONFIG_FILE}"; rebase_on_found_partition; MODE=resume
+    if [[ "${LUKS_ENABLED:-no}" == yes ]]; then luks_open_for_resume; fi
+    mount_filesystems; _require_kept_disk
+    echo "RESUMED ${TARGET_DISK} esp=${ESP_PARTITION} root=${ROOT_PARTITION} luks=${LUKS_PARTITION:-}"
+}
+_said() { grep -o 'RESUMED.*' "${T}/step" || true; }
+
+echo "=== btrfs, then --resume ==="
+ok "installed" 0 "$(step _auto "${TARGET}" btrfs)"; _unplug
+ok "found inside @" 0 "$(step _resume)"
+ok "with the names of this boot" "RESUMED ${TARGET} esp=${TARGET}1 root=${TARGET}2 luks=" "$(_said)"; _unplug
+
+echo "=== LUKS twice on the same disk, with different passphrases (void#45) ==="
+ok "first" 0 "$(step _auto "${TARGET}" ext4 "first passphrase")"; _unplug
+ok "second: the old header does not matter" 0 "$(step _auto "${TARGET}" ext4 "second passphrase")"
+ok "once more without cleaning up after it" 0 "$(step _auto "${TARGET}" ext4 "second passphrase")"; _unplug
+before=$(sums target)
+_passphrase "first passphrase"
+ok "--resume with a wrong passphrase: code 3" 13 "$(step _resume)"
+ok "…and the target is as it was" "${before}" "$(sums target)"
+_passphrase "second passphrase"
+ok "--resume with the right one" 0 "$(step _resume)"
+ok "…root on the mapping" "RESUMED ${TARGET} esp=${TARGET}1 root=/dev/mapper/cryptroot luks=${TARGET}2" "$(_said)"; _unplug
+untouched
+
+echo "=== Swap file switched on inside the chroot ==="
+_swapfile() {
+    _auto "${TARGET}" ext4 "second passphrase"
+    # Just enough of a system to run swapon in: the live one's /usr
+    mkdir -p "${MOUNTPOINT}/usr" "${MOUNTPOINT}/var"; mount --bind /usr "${MOUNTPOINT}/usr"
+    ln -s usr/bin "${MOUNTPOINT}/bin"; ln -s usr/lib "${MOUNTPOINT}/lib"; ln -s usr/lib "${MOUNTPOINT}/lib64"
+    dd if=/dev/zero of="${MOUNTPOINT}/var/swapfile" bs=1M count=32 status=none; chmod 600 "${MOUNTPOINT}/var/swapfile"
+    mkswap "${MOUNTPOINT}/var/swapfile" >/dev/null
+    chroot "${MOUNTPOINT}" /usr/bin/swapon /var/swapfile
+    echo "SEEN $(awk 'NR > 1 { print $1 }' /proc/swaps)"
+    unmount_filesystems
+}
+ok "installed, switched on, unmounted" 0 "$(step _swapfile)"
+has "…from outside it is under the mount point" "SEEN ${MOUNTPOINT}/var/swapfile" "$(cat "${T}/step")"
+ok "…it is off again, nothing is mounted, the container is closed" "0 none closed" \
+    "$(awk 'NR > 1' /proc/swaps | wc -l) $(findmnt -nro SOURCE "${MOUNTPOINT}" || echo none) $([[ -e /dev/mapper/cryptroot ]] && echo open || echo closed)"
+_unplug
+
+echo "=== 'cryptroot' is open on the other disk (void#46) ==="
+printf 'their passphrase' | cryptsetup open --key-file - "${OTHER}3" cryptroot
+before=$(sums target)
+ok "new installation stops" 1 "$(step _auto "${TARGET}" ext4 "second passphrase")"
+has "…and says why" "in use by another disk (${OTHER}3)" "$(cat "${T}/step")"
+ok "…before the first write" "${before}" "$(sums target)"
+cryptsetup close cryptroot; _unplug; untouched
+
+echo "=== Something else holds the disk ==="
+if command -v dmsetup >/dev/null; then
+    echo "0 2048 linear ${TARGET}2 0" | dmsetup create holder
+    ok "stops" 1 "$(step _auto "${TARGET}" ext4)"
+    has "…naming it" "/dev/mapper/holder" "$(cat "${T}/step")"
+    ok "…before the first write" "${before}" "$(sums target)"
+    dmsetup remove holder
+fi
+
+echo "=== A program still uses a partition of the disk ==="
+ok "an installation without encryption" 0 "$(step _auto "${TARGET}" ext4)"; _unplug
+mkdir -p /mnt/busy; mount -o ro "${TARGET}2" /mnt/busy; ( cd /mnt/busy && exec sleep 300 ) & busy=$!
+sleep 1; before=$(sums target)
+ok "stops" 1 "$(step _auto "${TARGET}" ext4)"
+has "…with a reason" "still using a partition" "$(cat "${T}/step")"
+ok "…before the first write" "${before}" "$(sums target)"
+kill "${busy}"; wait "${busy}" 2>/dev/null || true; umount /mnt/busy 2>/dev/null || true
+ok "…and once the program is gone it goes through" 0 "$(step _auto "${TARGET}" ext4)"; _unplug
+
+echo "=== Dual-boot next to a foreign encrypted system, ESP on the other disk ==="
+wipefs -qa "${SHARED}"
+printf 'label: gpt\nstart=1MiB, size=1GiB\nsize=500MiB\nsize=100MiB\nsize=300MiB\n' | sfdisk -q "${SHARED}"; sfdisk -q --delete "${SHARED}" 3
+udevadm settle; mkfs.ext4 -q "${SHARED}1"
+printf 'their passphrase' | cryptsetup luksFormat --batch-mode --type luks1 --iter-time 200 --key-file - "${SHARED}2"
+printf 'their passphrase' | cryptsetup open --key-file - "${SHARED}2" theirs; mkfs.ext4 -q /dev/mapper/theirs; mkfs.ext4 -q "${SHARED}4"
+mkdir -p /mnt/theirs; mount /dev/mapper/theirs /mnt/theirs; echo hello > /mnt/theirs/file; sync
+_dual() { TARGET_DISK="${SHARED}" PARTITION_SCHEME=dual-boot FILESYSTEM=ext4 ESP_PARTITION="${OTHER}1" ESP_REUSE=yes
+          ROOT_PARTITION="" LUKS_PARTITION="" SHRINK_PARTITION=""; _LUKS_PASSPHRASE="${1:-}"
+          if [[ -n "${1:-}" ]]; then LUKS_ENABLED=yes; else LUKS_ENABLED=no; fi; _disks; }
+foreign() { sums shared | grep -E '^(1|4) '; }
+before=$(foreign)
+ok "installed into the free space while their system is in use" 0 "$(step _dual)"
+ok "…on the partition that was created" "${SHARED}3" "$(findmnt -nro SOURCE "${MOUNTPOINT}")"
+ok "their container stays open and mounted" "/dev/mapper/theirs hello" "$(findmnt -nro SOURCE /mnt/theirs) $(cat /mnt/theirs/file)"
+ok "their partitions are untouched" "${before}" "$(foreign)"
+umount /mnt/theirs; _unplug
+_resume_shared() { dialog_menu() { printf '%s\n' "$@" > "${T}/menu"; echo "${SHARED}3"; }; _resume; }
+ok "--resume, with another interrupted installation on the target disk" 0 "$(step _resume_shared)"
+has "…asks which" "${TARGET}2" "$(cat "${T}/menu")"
+ok "…with the ESP of the other disk" "RESUMED ${SHARED} esp=${OTHER}1 root=${SHARED}3 luks=" "$(_said)"; _unplug
+wipefs -qa "${TARGET}2"
+mount "${SHARED}3" /mnt/theirs; sed -i '/^ESP_UUID/d' /mnt/theirs/tmp/void-installer.conf; umount /mnt/theirs
+ok "a config without the UUID, no fstab yet: stops" 1 "$(step _resume)"
+has "…with a reason" "was on another disk" "$(cat "${T}/step")"; _unplug
+
+echo "=== Dual-boot on an existing partition that already holds a container (void#45) ==="
+# Somebody has prepared it by hand: LUKS2, their own passphrase, a file inside
+printf 'their own passphrase' | cryptsetup luksFormat --batch-mode --type luks2 --pbkdf-memory 32768 --iter-time 200 --key-file - "${SHARED}3"
+_existing() { TARGET_DISK="${SHARED}" PARTITION_SCHEME=dual-boot FILESYSTEM=ext4 ESP_PARTITION="${OTHER}1" ESP_REUSE=yes
+              ROOT_PARTITION="${SHARED}3" LUKS_PARTITION="" SHRINK_PARTITION="" LUKS_ENABLED=yes; _LUKS_PASSPHRASE="$1"; _disks; }
+ok "installed with another passphrase" 0 "$(step _existing "typed in the installer")"; _unplug
+ok "a new LUKS1 container, which GRUB can open" "1" "$(cryptsetup luksDump "${SHARED}3" | sed -n 's/^Version:[[:space:]]*//p')"
+ok "the passphrase from the installer opens it" 0 "$(printf 'typed in the installer' | cryptsetup open --test-passphrase --key-file - "${SHARED}3"; echo $?)"
+ok "the old one does not" refused "$(printf 'their own passphrase' | cryptsetup open --test-passphrase --key-file - "${SHARED}3" 2>/dev/null && echo opens || echo refused)"
+ok "the partitions next to it are untouched" "${before}" "$(foreign)"
+wipefs -qa "${SHARED}3"
+
+echo "=== Another disk chosen in the wizard of --resume (void#48) ==="
+ok "an interrupted installation on the target disk" 0 "$(step _auto "${TARGET}" ext4 "second passphrase")"; _unplug
+_passphrase "second passphrase"
+_other_disk() {
+    _resume; AVAILABLE_DISKS=("${SHARED##*/}|24G|x|virtio" "${TARGET##*/}|12G|x|virtio") ESP_PARTITIONS=("${OTHER}1") LINUX_DETECTED=1
+    declare -gA DETECTED_OSES=()
+    dialog_menu() { case "$1" in *Disk*) echo "${SHARED}" ;; *Scheme*) echo dual-boot ;; *ESP*) echo "${OTHER}1" ;; *Select*) echo "${SHARED}3" ;; *) echo existing ;; esac; }
+    dialog_yesno() { return 0; }; dialog_msgbox() { :; }; dialog_inputbox() { echo ERASE; }
+    resume_remember; screen_disk_select; resuming_in_wizard && return 9
+    LUKS_ENABLED=no; resume_abandon
+    [[ -z "$(findmnt -nro SOURCE "${MOUNTPOINT}")" && ! -e /dev/mapper/cryptroot ]] || return 8
+    NON_INTERACTIVE=1 _disks; echo "MODE ${MODE} on $(findmnt -nro SOURCE "${MOUNTPOINT}")"
+}
+ok "goes to the other disk" 0 "$(step _other_disk)"
+has "…as a new installation" "MODE full on ${SHARED}3" "$(cat "${T}/step")"; _unplug
+wipefs -qa "${SHARED}3"
+ok "and the first one can still be resumed" 0 "$(step _resume)"
+ok "…where it was" "RESUMED ${TARGET} esp=${TARGET}1 root=/dev/mapper/cryptroot luks=${TARGET}2" "$(_said)"; _unplug
+ok "their partitions are untouched" "${before}" "$(foreign)"
+# The ESP was mounted for writing on purpose; everything else may not change
+ok "the other disk is untouched except its ESP" "$(grep -v '^1 ' <<< "${OTHER_SUMS}")" "$(sums other | grep -v '^1 ')"
+
+echo ""; echo "Passed: ${PASS}"; echo "Failed: ${FAIL}"; [[ ${FAIL} -eq 0 ]]

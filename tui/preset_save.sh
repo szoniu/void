@@ -26,7 +26,11 @@ No = continue without saving, ESC = go back." || yn_rc=$?
         return "${TUI_NEXT}"
     fi
 
-    preset_export "${file}"
+    if ! preset_export "${file}"; then
+        dialog_msgbox "Preset Not Saved" \
+            "Could not write ${file}.\n\nThe installation goes on without a preset." || true
+        return "${TUI_NEXT}"
+    fi
 
     dialog_msgbox "Preset Saved" \
         "Configuration preset saved to:\n  ${file}\n\n\

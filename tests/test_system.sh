@@ -658,6 +658,7 @@ _swap_cmds() {
         swapon() { [[ "${active}" == active ]] && echo /dev/testdisk2; return 0; }
         blkid() { [[ "${signature}" == - ]] && return 2; echo "${signature}"; }
         mountpoint() { return 0; }
+        findmnt() { echo "${ROOT_PARTITION}"; }
         try() { shift; echo "$*"; }
         einfo() { :; }; ewarn() { :; }
         source "${LIB_DIR}/disk.sh"

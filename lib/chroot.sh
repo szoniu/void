@@ -2,6 +2,9 @@
 # chroot.sh — Enter/exit chroot, bind mounts, cleanup
 source "${LIB_DIR}/protection.sh"
 
+# 1 = the bind mounts are this process's own, so its exit trap may remove them
+_CHROOT_MOUNTED=0
+
 # chroot_setup — Prepare chroot environment with bind mounts
 chroot_setup() {
     einfo "Setting up chroot environment..."
@@ -10,6 +13,8 @@ chroot_setup() {
         einfo "[DRY-RUN] Would set up chroot"
         return 0
     fi
+
+    _CHROOT_MOUNTED=1
 
     # Bind mount /proc
     if ! mountpoint -q "${MOUNTPOINT}/proc" 2>/dev/null; then
@@ -67,6 +72,7 @@ chroot_teardown() {
         umount -l "${mnt}" 2>/dev/null || true
     done
 
+    _CHROOT_MOUNTED=0
     einfo "Chroot teardown complete"
 }
 
@@ -165,9 +171,12 @@ copy_installer_to_chroot() {
     chmod +x "${dest}/install.sh" "${dest}/configure.sh"
 
     # Carry the staged LUKS keyfile into the chroot's /tmp; lib/luks.sh moves
-    # it onto the encrypted root and shreds this copy.
+    # it onto the encrypted root and shreds this copy. Only the key of THIS
+    # container: one left by an earlier attempt on another disk would end up on an
+    # unencrypted system in the clear, or in a crypttab it does not fit.
     local luks_stage="${LUKS_KEYFILE_STAGE:-/tmp/void-installer-luks.key}"
-    if [[ -f "${luks_stage}" ]]; then
+    if [[ "${LUKS_ENABLED:-no}" == "yes" && -f "${luks_stage}" ]] && \
+       cryptsetup open --test-passphrase --key-file "${luks_stage}" "${LUKS_PARTITION:-}" 2>/dev/null; then
         mkdir -p "${MOUNTPOINT}/tmp"
         install -m 000 "${luks_stage}" "${MOUNTPOINT}${luks_stage}" 2>/dev/null \
             || ewarn "Could not stage LUKS keyfile inside chroot"

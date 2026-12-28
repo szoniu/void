@@ -23,6 +23,7 @@ export NON_INTERACTIVE=1
 source "${LIB_DIR}/constants.sh"
 source "${LIB_DIR}/logging.sh"
 source "${LIB_DIR}/utils.sh"
+source "${LIB_DIR}/resume.sh"
 source "${LIB_DIR}/dialog.sh"
 source "${LIB_DIR}/config.sh"
 source "${LIB_DIR}/disk.sh"
@@ -72,6 +73,26 @@ STUB
 chmod +x "${STUBS}"/*
 export PATH="${STUBS}:${PATH}"
 
+# The kernel learns the new table from partprobe — unless a scenario says that
+# something keeps the disk busy.
+export SYSFS_BLOCK="${TEST_TMPDIR}/sys"
+cat > "${STUBS}/partprobe" <<STUB
+#!/usr/bin/env bash
+[[ -z "\${KERNEL_BUSY:-}" ]] || exit 1
+rm -rf "${SYSFS_BLOCK}"
+echo "\$(basename "\$0")" >> "${TEST_TMPDIR}/reread"
+"${SFDISK}" --dump "\${!#}" | sed -n 's|^\([^ ]*\) *: *start= *\([0-9]*\), *size= *\([0-9]*\).*|\1 \2 \3|p' | \
+while read -r part start size; do
+    mkdir -p "${SYSFS_BLOCK}/\${part##*/}"
+    echo "\${start}" > "${SYSFS_BLOCK}/\${part##*/}/start"
+    echo "\${size}" > "${SYSFS_BLOCK}/\${part##*/}/size"
+done
+STUB
+# partx does the same, for the case when partprobe refuses because the ESP is mounted
+sed 's|^\[\[ -z.*|[[ -z "\${KERNEL_BUSY:-}" ]] \|\| exit 1|' "${STUBS}/partprobe" > "${STUBS}/partx"
+sed -i 's|^\[\[ -z.*|[[ -z "\${KERNEL_BUSY:-}\${ESP_MOUNTED:-}" ]] \|\| exit 1|' "${STUBS}/partprobe"
+printf '#!/bin/sh\n[ "$1" = --getss ] && { echo 512; exit 0; }\n[ -z "${KERNEL_BUSY:-}${ESP_MOUNTED:-}" ] || { echo "blockdev: ioctl error on BLKRRPART: Device or resource busy" >&2; exit 1; }\n' > "${STUBS}/blockdev"
+chmod +x "${STUBS}"/*
 cleanup_target_disk() { :; }
 wait_for_block_device() { return 0; }
 sleep() { :; }
@@ -81,6 +102,7 @@ blkid() { [[ -n "${STALE_SIGNATURE:-}" ]] && echo "${STALE_SIGNATURE}"; return 0
 # The kernel's view. udev re-reads the table on its own, and for a moment some
 # partitions are missing: the first list here lacks the last one.
 lsblk() {
+    if [[ "$1" == -nsrpo ]]; then echo "${WHOLE_DISK:-${TARGET_DISK}} disk"; return 0; fi
     local table
     table="$("${SFDISK}" --dump "${TARGET_DISK}" \
         | awk -v i="${TARGET_DISK}" 'index($1, i) == 1 { print $1, "part" }')"
@@ -189,6 +211,19 @@ assert_eq "... with a reason" "said why, partitions: 3" "$(_refused "refusing to
 assert_eq "unknown filesystem: abort before changing the table" "ABORTED" "$(FS=reiserfs _run hole)"
 assert_eq "... with a reason" "said why, partitions: 3" "$(_refused "Unsupported FILESYSTEM")"
 
+# A partition node proves nothing: it may be the one from the OLD table
+assert_eq "the kernel keeps the old table: abort, nothing formatted" "ABORTED" "$(KERNEL_BUSY=1 _run hole)"
+assert_eq "... with a reason" "said why, partitions: 4" "$(_refused "still uses the old one")"
+
+# The shared ESP is usually mounted, and then the table cannot be re-read as a whole
+assert_eq "a mounted ESP does not stop it: partx adds the partition" \
+    "mkfs.ext4 dysk3|ROOT=dysk3 LUKS=" "$(ESP_MOUNTED=1 _run hole)"
+assert_eq "... nor shrinking, which writes the table twice" \
+    "mkfs.ext4 dysk2|ROOT=dysk2 LUKS=" "$(ESP_MOUNTED=1 _run full)"
+# The number of the partition goes to sfdisk together with TARGET_DISK
+assert_eq "partition to shrink on another disk: abort" "ABORTED" "$(WHOLE_DISK=/dev/other _run full)"
+assert_eq "... before anything is changed" "said why, partitions: 2" "$(_refused "is not on")"
+
 # ---------------------------------------------------------------------------
 echo "=== Dual-boot: the plan never names a guessed partition ==="
 
@@ -228,8 +263,11 @@ _wizard() {
         # Left over from an earlier pass over another disk
         LUKS_PARTITION=/dev/other8 SWAP_PARTITION=/dev/other9
         SHRINK_PARTITION=/dev/other7 SHRINK_PARTITION_FSTYPE=ntfs SHRINK_NEW_SIZE_MIB=100
-        checkpoint_reached() { [[ "$1" == "${REACHED:-}" ]]; }
-        _resume_target_has_system() { [[ -n "${HAS_SYSTEM:-}" ]]; }
+        _LUKS_PASSPHRASE="${UNLOCKED_WITH:-}"
+        # The disk under a partition
+        lsblk() { if [[ "$1" == -nsrpo ]]; then echo "$(_partition_to_disk "${*: -1}") disk"; fi; }
+        resume_remember
+        SWAP_PARTITION=/dev/preset9 PARTITION_SCHEME=manual    # what a preset may bring in
         screen_disk_select >/dev/null 2>&1 || true
         rc=0; screen_disk_select >/dev/null 2>&1 || rc=$?
         left=""
@@ -237,7 +275,7 @@ _wizard() {
                    SHRINK_NEW_SIZE_MIB; do
             left+="${!var:+ ${var}=${!var}}"
         done
-        echo "rc=${rc}${left}"
+        echo "rc=${rc}${left}${_LUKS_PASSPHRASE:+ passphrase}"
     )
 }
 assert_eq "ERASE refused, then 'new': nothing left over" "rc=0" \
@@ -246,18 +284,87 @@ assert_eq "an existing partition confirmed with ERASE is kept" "rc=0 ROOT_PARTIT
     "$(_wizard /dev/dysk dual-boot existing /dev/dysk2 no /dev/dysk dual-boot existing /dev/dysk2 ERASE)"
 assert_eq "dual-boot, then the whole disk: nothing left over" "rc=0" \
     "$(_wizard /dev/dysk dual-boot existing /dev/dysk2 ERASE /dev/dysk auto ERASE)"
-_new=(/dev/dysk dual-boot new /dev/dysk dual-boot new)
+
+# An existing container used to be opened, so a wrong passphrase saved it by luck.
+# Now it is formatted like anything else — after typing ERASE.
+_dangerous() {
+    (
+        lsblk() { printf '%s\n' "dysk 60G" "dysk1 1G vfat" "dysk2 20G crypto_LUKS" "dysk3 20G ext4 dane"; }
+        declare -A DETECTED_OSES=(); declare -a part_items=()
+        _get_partition_info_for_dialog /dev/dysk /dev/dysk1
+        echo "${!DANGEROUS_PARTITIONS[*]}"
+    )
+}
+assert_eq "an encrypted partition takes typing ERASE" "/dev/dysk2" "$(_dangerous)"
+
+# ---------------------------------------------------------------------------
+echo "=== Wizard opened by --resume (void#48) ==="
+
+# The disk is the only question: its partitions are there already. Each pass reads
+# one answer, so a scheme question would take "/dev/dysk" for a scheme.
 _kept="rc=0 ROOT_PARTITION=/dev/dysk5 LUKS_PARTITION=/dev/other8 SWAP_PARTITION=/dev/other9"
-assert_eq "--resume after the disks phase: goes on with that partition" "${_kept}" \
-    "$(RESUME_FOUND_PARTITION=/dev/dysk5 REACHED=disks _wizard "${_new[@]}")"
-assert_eq "--resume onto an installed system: goes on with that partition" "${_kept}" \
-    "$(RESUME_FOUND_PARTITION=/dev/dysk5 HAS_SYSTEM=1 _wizard "${_new[@]}")"
+assert_eq "the disk it was found on: goes on with that partition, asks for no scheme" "${_kept}" \
+    "$(RESUME_FOUND_PARTITION=/dev/dysk5 _wizard /dev/dysk /dev/dysk)"
 assert_eq "... and does not ask to shrink anything" "${_kept}" \
-    "$(RESUME_FOUND_PARTITION=/dev/dysk5 REACHED=disks FREE=0 _wizard "${_new[@]}")"
-# A run started from an installed Linux and stopped early leaves its checkpoints
-# in that system's /tmp. Finding them there does not make the partition ours.
-assert_eq "--resume, only early checkpoints: 'new' does not mean that partition" "rc=0" \
-    "$(RESUME_FOUND_PARTITION=/dev/dysk5 REACHED=preflight _wizard "${_new[@]}")"
+    "$(RESUME_FOUND_PARTITION=/dev/dysk5 FREE=0 _wizard /dev/dysk /dev/dysk)"
+assert_eq "another disk: nothing of the old installation is left" "rc=0" \
+    "$(RESUME_FOUND_PARTITION=/dev/stary5 _wizard /dev/dysk dual-boot new /dev/dysk dual-boot new)"
+assert_eq "... nor the passphrase it was unlocked with" "rc=0" \
+    "$(RESUME_FOUND_PARTITION=/dev/stary5 UNLOCKED_WITH=old _wizard /dev/dysk dual-boot new /dev/dysk dual-boot new)"
+assert_eq "another disk by mistake, then the right one: still resumes" "${_kept}" \
+    "$(RESUME_FOUND_PARTITION=/dev/dysk5 _wizard /dev/inny auto /dev/dysk)"
+
+# _screen <answers...> — one pass; prints the questions, then the result
+_screen() {
+    (
+        ANSWERS="${TEST_TMPDIR}/answers"; printf '%s\n' "$@" > "${ANSWERS}"; : > "${TEST_TMPDIR}/said"
+        _next() { head -1 "${ANSWERS}"; sed -i 1d "${ANSWERS}"; }
+        dialog_menu() { echo "menu:$1" >> "${TEST_TMPDIR}/said"; [[ "$1" != *ESP* ]] || printf '%s\n' "${@:2}" > "${TEST_TMPDIR}/esps"; _next; }
+        dialog_inputbox() { echo "type:$1" >> "${TEST_TMPDIR}/said"; _next; }
+        dialog_msgbox() { echo "box:$1" >> "${TEST_TMPDIR}/said"; }
+        dialog_yesno() { echo "ask:$1" >> "${TEST_TMPDIR}/said"; }
+        lsblk() {
+            case "$*" in
+                -nsrpo*) case "${*: -1}" in /dev/mapper/*) echo "/dev/dysk disk" ;; *) echo "$(_partition_to_disk "${*: -1}") disk" ;; esac ;;
+                "-lnpo PATH,FSTYPE "*) printf '%b' "${FSTYPES:-}" ;;
+            esac
+        }
+        AVAILABLE_DISKS=("dysk|60G|test|sata") LINUX_DETECTED=1 RESUME_FSTAB="${FSTAB:-}"
+        declare -gA DETECTED_OSES=(); if [[ -n "${OS_ON:-}" ]]; then DETECTED_OSES["${OS_ON}"]="Void Linux"; fi
+        read -ra ESP_PARTITIONS <<< "${ESPS:-}"; unset ESP_PARTITION PARTITION_SCHEME ESP_REUSE
+        disk_get_free_space_mib() { echo 999999; }
+        resume_remember
+        rc=0; screen_disk_select >/dev/null 2>&1 || rc=$?
+        echo "$(paste -sd'|' "${TEST_TMPDIR}/said") => rc=${rc} ${PARTITION_SCHEME:-} esp=${ESP_PARTITION:-} root=${ROOT_PARTITION:-}"
+    )
+}
+echo "=== Erasing a whole disk: ERASE for what cannot be looked into ==="
+_erase="menu:Select Target Disk|menu:Partition Scheme|box:WARNING: Existing Operating Systems|type:Confirm Destruction => rc=0 auto esp= root="
+assert_eq "a closed container" "${_erase}" "$(FSTYPES='/dev/dysk1 vfat\n/dev/dysk2 crypto_LUKS\n' _screen /dev/dysk auto ERASE)"
+assert_eq "a system in an open one" "${_erase}" "$(OS_ON=/dev/mapper/cryptroot _screen /dev/dysk auto ERASE)"
+assert_eq "LVM" "${_erase}" "$(FSTYPES='/dev/dysk2 LVM2_member\n' _screen /dev/dysk auto ERASE)"
+_plain="menu:Select Target Disk|menu:Partition Scheme|ask:WARNING: Data Destruction => rc=0 auto esp= root="
+assert_eq "a system on another disk is not an obstacle" "${_plain}" "$(OS_ON=/dev/dyska2 _screen /dev/dysk auto)"
+assert_eq "dual-boot without any ESP: auto, with the question of auto" \
+    "menu:Select Target Disk|menu:Partition Scheme|box:No ESP Found|box:WARNING: Existing Operating Systems|type:Confirm Destruction => rc=0 auto esp= root=" \
+    "$(OS_ON=/dev/dysk2 _screen /dev/dysk dual-boot ERASE)"
+
+echo "=== The ESP of an installation being continued, and of one being left ==="
+assert_eq "the only ESP of the disk is taken when nothing says which" \
+    "menu:Select Target Disk|box:Resuming => rc=0 auto esp=/dev/dysk1 root=/dev/dysk5" \
+    "$(RESUME_FOUND_PARTITION=/dev/dysk5 ESPS="/dev/dysk1 /dev/inny1" _screen /dev/dysk)"
+assert_eq "fstab names one that is not connected: not replaced by another" \
+    "menu:Select Target Disk|box:ESP Not Connected => rc=1  esp= root=/dev/dysk5" \
+    "$(RESUME_FOUND_PARTITION=/dev/dysk5 ESPS=/dev/dysk1 FSTAB='UUID=GONE /boot/efi vfat x 0 2' _screen /dev/dysk)"
+assert_eq "an ESP on another disk means dual-boot" \
+    "menu:Select Target Disk|menu:Which ESP Does This Installation Use? => rc=0 dual-boot esp=/dev/inny1 root=/dev/dysk5" \
+    "$(RESUME_FOUND_PARTITION=/dev/dysk5 ESPS=/dev/inny1 _screen /dev/dysk /dev/inny1 | sed 's/|box:Resuming//')"
+# The old disk was promised to stay as it is, so its ESP is never taken silently
+out=$(RESUME_FOUND_PARTITION=/dev/stary5 WINDOWS_ESP=/dev/stary1 ESPS="/dev/stary1 /dev/dysk1" _screen /dev/dysk dual-boot /dev/dysk1 new)
+assert_eq "another disk chosen, Windows ESP on the old one: asks which" "1" "$(grep -c 'menu:Select ESP' <<< "${out}" || true)"
+assert_eq "... and says what would happen" "1" "$(grep -c 'INTERRUPTED installation will be replaced' "${TEST_TMPDIR}/esps" || true)"
+assert_eq "Windows ESP elsewhere is still taken without a question" "0" \
+    "$(grep -c 'menu:Select ESP' <<< "$(WINDOWS_ESP=/dev/dysk1 ESPS=/dev/dysk1 _screen /dev/dysk dual-boot new)" || true)"
 
 echo ""
 echo "=== Results ==="

@@ -22,7 +22,8 @@ lib/                    — Library modules (NEVER execute directly)
 ├── protection.sh       — Guard: checks $_VOID_INSTALLER
 ├── constants.sh        — Global constants, paths, CONFIG_VARS[], CHECKPOINTS[]
 ├── logging.sh          — elog/einfo/ewarn/eerror/die/die_trace, colors, log to file
-├── utils.sh            — try (interactive recovery, text fallback without dialog, LIVE_OUTPUT via tee), checkpoint_set/reached/validate/migrate_to_target, is_root/is_efi/has_network/ensure_dns, generate_password_hash, try_resume_from_disk, infer_config_from_partition
+├── utils.sh            — try (interactive recovery, text fallback without dialog, LIVE_OUTPUT via tee), checkpoint_set/reached/validate/migrate_to_target, is_root/is_efi/has_network/ensure_dns, generate_password_hash, infer_config_from_partition, whole_disk_of/same_device/luks_backing_device/disk_problem
+├── resume.sh           — --resume: try_resume_from_disk (also closed LUKS containers), rebase_on_found_partition (device names of this boot), the wizard opened by --resume (resume_abandon, resume_keep_layout)
 ├── dialog.sh           — Wrapper gum/dialog/whiptail, primitives (msgbox/yesno/menu/radiolist/checklist/gauge/infobox/inputbox/passwordbox), wizard runner (register_wizard_screens + run_wizard), bundled gum extraction
 ├── config.sh           — config_save/load/set/get/dump/diff (${VAR@Q} quoting), validate_config()
 ├── hardware.sh         — detect_cpu/gpu(multi-GPU/hybrid)/disks/esp/installed_oses, detect_asus_rog, detect_surface, detect_bluetooth/fingerprint/thunderbolt/sensors/webcam/wwan, serialize/deserialize_detected_oses, get_hardware_summary
@@ -157,6 +158,7 @@ All config variables are defined in `CONFIG_VARS[]` in `lib/constants.sh`:
 | `SURFACE_MODEL` | string | Surface model name (e.g. "Surface Laptop Go 3") |
 | `ENABLE_IPTSD` | yes/no | iptsd touchscreen daemon enabled (Surface, opt-in) |
 | `ENABLE_SECUREBOOT` | yes/no | Secure Boot MOK signing enabled (opt-in) |
+| `ROOT_UUID`, `ESP_UUID`, `SWAP_UUID` | UUID | Recorded after partitioning; whose config this is, and how `--resume` recognises an ESP or swap on another disk |
 | `SHRINK_PARTITION` | /dev/sdXN | Partition to shrink (dual-boot) |
 | `SHRINK_PARTITION_FSTYPE` | ntfs/ext4/btrfs | Filesystem of partition to shrink |
 | `SHRINK_NEW_SIZE_MIB` | integer | New size after shrink (MiB) |
@@ -387,9 +389,14 @@ docelowy okablowuje `lib/luks.sh` (faza chroot, po kernelu a przed bootloaderem)
 - **Hasła NIE ma w `CONFIG_VARS`** — `config_save` zapisałby je na dysk, co
   przekreśla sens szyfrowania. Skutek: `--resume` i `--install` z presetu pytają
   o nie ponownie (`luks_prompt_passphrase`).
-- **Idempotencja pod resume:** gdy `blkid` widzi `crypto_LUKS`, plan tylko otwiera
-  kontener — żadnego `luksFormat` (skasowałby dane) i żadnego `luksAddKey`
-  (paliłby nowy slot przy każdej próbie).
+- **Plan zawsze zakłada NOWY kontener** (void#45). Po nim i tak idzie `mkfs`, a nagłówek
+  poprzedniego systemu pod tym samym adresem był otwierany nowym hasłem i instalacja padała
+  po zapisaniu tablicy partycji. Istniejącej instalacji pilnuje nie plan, tylko `--resume`,
+  które do planu nie dochodzi. Partycja `crypto_LUKS` albo LVM wymaga `ERASE`, także przy kasowaniu całego dysku.
+- **Nazwa `/dev/mapper/cryptroot` niczego nie dowodzi** (void#46): może na niej leżeć inny dysk.
+  `_refuse_busy_mapping` przerywa przed pierwszym zapisem, a `luks_open_for_resume` przyjmuje
+  otwarte mapowanie tylko wtedy, gdy leży na `LUKS_PARTITION`. Inna nazwa: `LUKS_NAME=… ./install.sh`.
+  Nazwa i ścieżki idą do `bash -c` jako argumenty, nazwa z cudzego `crypttab` przez `is_dm_name`.
 - **Keyfile w initramfs** usuwa drugie pytanie o hasło (GRUB pyta, żeby odczytać
   `/boot`, initramfs pytałby ponownie o roota). Jest bezpieczny **tylko** dlatego,
   że initramfs leży na zaszyfrowanym roocie — `_luks_keyfile_is_safe()` odmawia,
@@ -598,7 +605,14 @@ Partitioning uses `sfdisk` (util-linux) — atomic stdin script instead of seque
 
 Resume after crash: `screen_progress()` checks for existing checkpoints and asks the user whether to resume. `checkpoint_validate()` verifies phase artifacts (e.g. whether ROOTFS is extracted, whether kernel is installed) — invalid checkpoints are removed.
 
-**`--resume` mode**: `try_resume_from_disk()` in `lib/utils.sh` scans partitions (ext4/xfs/btrfs) looking for checkpoints and config. Returns: 0 = config + checkpoints, 1 = only checkpoints, 2 = nothing found. `_save_config_to_target()` in `tui/progress.sh` saves config to the target disk after the partitioning phase — so `--resume` can recover it.
+**`--resume` mode** (`lib/resume.sh`): `try_resume_from_disk()` scans partitions (ext4/xfs/btrfs, for btrfs `subvol=@` first) looking for checkpoints and config; when nothing is found it asks for the passphrase of closed LUKS containers and looks inside; with several interrupted installations it asks which. Returns: 0 = config + checkpoints, 1 = only checkpoints, 2 = nothing found, 3 = no answer, the reason in `RESUME_PROBLEM` (a container stayed locked, its name is taken, nothing was chosen). 2 and 3 end with a message and never open the wizard. What is copied off the disk lives in a private directory (`_RESUME_DIR`) deleted on exit: under the usual names in `/tmp` it outlived a refused resume, and the next run took it for its own progress. `_save_config_to_target()` in `tui/progress.sh` saves config to the target disk after the partitioning phase.
+
+**`--resume` never partitions or formats** (void#44). `_KEEP_DISK=1` makes the disks phase mount only; a disk that cannot be unlocked or mounted ends the run (`_require_kept_disk`) instead of invalidating the checkpoints. Outside `--resume` only an installation still mounted at `MOUNTPOINT` from this session counts, and only when it is on the partition or disk chosen now (`_adopt_mounted_progress`); one from another disk is neither asked about nor touched. Rules that go with it:
+
+- **Device names in the recovered config are from another boot.** `rebase_on_found_partition()` recomputes them from the partition the data was found on. Same disk: by partition number. Another disk (ESP or swap in dual-boot): only by UUID, from fstab or `ESP_UUID`/`SWAP_UUID`; no UUID, or two partitions with it, means stop, and so do a config and an fstab that name different ESPs. `ROOT_UUID` says whose config it is: found on another filesystem it is ignored, and a root under a new name (`/dev/md127`, a container opened by hand) is recognised by it.
+- **A finished installation keeps its checkpoints on disk** (`/tmp` there is hidden under tmpfs), so `chroot` or `finalize` among them means "not resumable". Neither is `preflight` alone, nor the partition mounted at `/`.
+- **The wizard opened by `--resume`** (config lost or incomplete): the same disk means going on, with no question about the scheme and with filesystem, subvolumes and LUKS read from the disk (`resume_keep_layout`); what was known before the first screen is remembered (`resume_remember`), so a preset cannot replace it. An ESP named in fstab but not connected is not replaced by another one. Another disk means a new installation (`resume_abandon`): `MODE=full`, the old root unmounted, its checkpoints left on the old disk (void#48).
+- **`mount_filesystems` refuses a foreign root** already mounted at `MOUNTPOINT`, and `disk_execute_plan` unmounts leftovers first (`release_mountpoint`).
 
 **Config inference (rc=1)**: When `--resume` finds checkpoints but no config, `infer_config_from_partition()` in `lib/utils.sh` reads configuration from files on the target partition:
 - `/etc/fstab` — partitions, filesystem, swap
@@ -612,7 +626,7 @@ Resume after crash: `screen_progress()` checks for existing checkpoints and asks
 - `/etc/sv/zramen`, `/var/service/zramen` — zram swap detection
 - `/var/swapfile` — swap file detection
 
-Returns 0 if sufficient (ROOT_PARTITION, ESP_PARTITION, FILESYSTEM, TARGET_DISK), 1 if not — then the wizard is launched with pre-filled values. Testing: `_RESUME_TEST_DIR` + `_INFER_UUID_MAP` (fake filesystem instead of real mount/blkid).
+Returns 0 if sufficient (ROOT_PARTITION, ESP_PARTITION, FILESYSTEM, TARGET_DISK), 1 if not — then the wizard is launched with pre-filled values. Tests stub commands (`mount`, `findmnt`, `lsblk`, `blkid`), never installer functions: a test branch in the code used to skip the mounting and hid void#36.
 
 ### Function `try`
 
@@ -628,7 +642,7 @@ When `dialog` is not available (e.g. inside fresh chroot), `try()` uses a simple
 
 Third TUI backend alongside `dialog` and `whiptail`. Static binary bundled in repo as `data/gum.tar.gz` (gum v0.17.0, ~4.5 MB). Zero network dependencies.
 
-- `_extract_bundled_gum()` extracts to `/tmp/void-installer-gum/gum`, verifies `gum --version`
+- `_extract_bundled_gum()` extracts to a new `mktemp -d` directory of this run, verifies `gum --version`; `remove_bundled_gum` deletes it on exit. Never a fixed path under `/tmp`: root would run what another user put there
 - Detection priority: gum > dialog > whiptail. Opt-out: `GUM_BACKEND=0`
 - Desc→tag mapping via parallel arrays (gum 0.17.0 `--label-delimiter` is broken)
 - Phantom ESC detection: `EPOCHREALTIME` with 150ms threshold, 3 retries then text fallback
@@ -706,7 +720,9 @@ bash tests/test_config.sh        # Config round-trip
 bash tests/test_hardware.sh      # GPU database
 bash tests/test_disk.sh          # Disk planning dry-run with sfdisk
 bash tests/test_checkpoint.sh    # Checkpoint validate + migrate
-bash tests/test_resume.sh        # Resume from disk scanning + recovery
+bash tests/test_resume.sh        # Resume: scan, LUKS, device names of this boot, wizard
+bash tests/test_progress.sh      # When the disk may be partitioned and when never
+bash tests/test_install.sh       # install.sh itself: traps, dry run, chroot arguments; void#47
 bash tests/test_multiboot.sh     # Multi-boot OS detection + serialization
 bash tests/test_infer_config.sh  # Config inference from installed system
 bash tests/test_validate.sh      # validate_config() — pre-install safety gate
@@ -726,7 +742,17 @@ bash tests/test_preset_wizard.sh  # Preset skip, way back, package list, GECOS, 
 bash tests/shellcheck.sh         # Static analysis / lint (needs shellcheck)
 ```
 
-All tests are standalone — they do not require root or hardware. They use `DRY_RUN=1` and `NON_INTERACTIVE=1`. The full suite is 21 functional files (941 assertions) + `shellcheck.sh` (lints all 69 `.sh` files; needs `shellcheck` installed).
+All tests are standalone — they do not require root or hardware. They use `DRY_RUN=1` and `NON_INTERACTIVE=1`. The full suite is 23 functional files (1176 assertions) + `shellcheck.sh` (lints all 75 `.sh` files; needs `shellcheck` installed).
+
+Real disks only in a virtual machine: `tests/e2e/vm.sh` (QEMU, live ISO, any number of disks; their order decides who is `/dev/vda`).
+
+```bash
+tests/e2e/vm.sh setup; for d in target:12 other:4 shared:14; do tests/e2e/vm.sh new ${d%:*} ${d#*:}; done
+tests/e2e/vm.sh live target other shared && tests/e2e/vm.sh upload
+tests/e2e/vm.sh ssh bash /root/void/tests/e2e/guest.sh other     # somebody else's system on "other"
+tests/e2e/vm.sh ssh bash /root/void/tests/e2e/guest.sh steps     # void#44-#48 step by step
+tests/e2e/two-disks.sh ext4      # whole installer, power cut, disks swapped, --resume (also: luks)
+```
 
 ## Known patterns and pitfalls
 
@@ -735,10 +761,8 @@ All tests are standalone — they do not require root or hardware. They use `DRY
 - **Resume must never blind-reformat.** A missing `disks` checkpoint does NOT mean
   an empty disk — checkpoint migration glitches, `checkpoint_validate` pruning or
   an aborted re-run can drop it while a complete install sits on the partition.
-  `_resume_target_has_system()` (`lib/utils.sh`) probes read-only (`ro,subvol=@`
-  then `ro`, looks for `/var/db/xbps` or `ID=void`); the `disks` phase in
-  `tui/progress.sh` refuses `disk_execute_plan` when it says yes in resume mode
-  and mounts instead. In Gentoo this nearly wiped a built system twice.
+  So `--resume` never runs `disk_execute_plan` at all (`_KEEP_DISK`, see
+  "Checkpoints"). In Gentoo this nearly wiped a built system twice.
 - **The rescue console needs a readable font.** `CONSOLE_FONT` (empty = unchanged) writes
   `FONT=` into `/etc/rc.conf` next to `KEYMAP`, installing `terminus-font` on demand.
   The stock VGA face is unreadable on a 4K/Retina panel — which is exactly the screen
@@ -862,13 +886,20 @@ All tests are standalone — they do not require root or hardware. They use `DRY
 - **stderr redirect and dialog UI**: When stderr is redirected to log file (`exec 2>>LOG`), `dialog` is invisible (it writes to stderr). `try()` must temporarily restore stderr (fd 4) to show the recovery menu. Pattern: `if { true >&4; } 2>/dev/null; then exec 2>&4; fi`.
 - **`dialog` missing in chroot**: Fresh ROOTFS may not have `dialog`. `try()` must have a text fallback (`read -r` from `/dev/tty`) instead of `dialog_menu`. Check: `command -v "${DIALOG_CMD:-dialog}"`.
 - **`set -euo pipefail` + `grep` in `$()`**: `grep` returns exit 1 on no match. With `pipefail` the entire pipeline fails. Effect: `var=$(cmd | grep pattern | head -1)` kills the script BEFORE reaching `if [[ -z "$var" ]]`. Solution: `|| true` at the end of `$()`.
-- **Partitions from previous installation block `sfdisk`**: On reinstallation, target disk partitions may still be mounted. `sfdisk` refuses to write if partitions are in use. Solution: `cleanup_target_disk()` unmounts all partitions and deactivates swap before `disk_execute_plan()`.
+- **Partitions from previous installation block `sfdisk`**: On reinstallation, target disk partitions may still be mounted. `sfdisk` refuses to write if partitions are in use. Solution: `cleanup_target_disk()` lets go of the disk first, including mounts from `/dev/mapper` and swap files, and stops while nothing is written if something (LVM, RAID, a program behind a lazy unmount) still holds it. All reasons to refuse are checked BEFORE the first `swapoff` and `umount`: `/` sorts last, so found on the way it was reported after `/home` had been taken from the running system. Mounts are read from `/proc/mounts` (`mounts_of`), not from `lsblk MOUNTPOINT`, which shows one btrfs mount out of many. In dual-boot it touches only the partitions being changed: the others may be a running system.
+- **A partition node proves nothing after `sfdisk`**: `/dev/sda2` may be the OLD second partition when something keeps the disk busy. `_reread_partition_table` compares the kernel's start and size (sysfs) with the table on the disk and dies on a mismatch. A mounted ESP makes `partprobe` and `blockdev --rereadpt` fail; `partx --update` is what works then.
+- **The ERASE question goes by `_systems_on_disk`**: LUKS and LVM partitions count as "possibly a whole system" (nothing can look inside), and an open container belongs to the disk under it, not to the one its name starts with.
+- **`config_save` replaces the file** (mktemp, sync, mv): the copy on the target is the only one, and a crash while writing left half of it.
 - **Hostname validation**: Hostname goes to `/etc/hostname` and `/etc/hosts`. Validate with RFC 1123 regex: `^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$`.
 - **`eval` on external data**: Do not use `eval "${line}"` on `blkid` output or config files. A malicious partition label can contain code. Parse via `case`/`read` or `declare`.
-- **`try_resume_from_disk()` returns 0/1/2, not boolean**: 0 = config + checkpoints, 1 = only checkpoints, 2 = nothing. Testing: `_RESUME_TEST_DIR` switches to fake directories instead of real mount. Do not use `if try_resume_from_disk` — always `rc=0; try_resume_from_disk || rc=$?; case ${rc}`.
+- **`try_resume_from_disk()` returns 0/1/2/3, not boolean** (see "Checkpoints"). Do not use `if try_resume_from_disk` — always `rc=0; try_resume_from_disk || rc=$?; case ${rc}`.
 - **DNS on Live ISO**: Live ISO may not have DNS configured. `ensure_dns()` in preflight automatically adds `8.8.8.8` if ping by IP works but by name does not.
 - **Dialog theme**: `data/dialogrc` loaded by `export DIALOGRC=` in `init_dialog()`. Whiptail ignores DIALOGRC. Gum uses `GUM_CHOOSE_*`/`GUM_INPUT_*` env vars.
-- **gum TUI backend**: `data/gum.tar.gz` extracted by `_extract_bundled_gum()` to `/tmp/void-installer-gum/`. Opt-out: `GUM_BACKEND=0`. Priority: gum > dialog > whiptail.
+- **Text in dialogs goes through `dialog_text`**, never `echo -e`: `lsblk` writes control characters of a disk label as `\x1b`, and `echo -e` turned them back into escapes that could clear the screen above the ERASE question.
+- **`die` during the phases restores stderr from fd 4**, otherwise the reason for stopping lands only in the log.
+- **Exit trap cleans up only this process's mounts** (`_CHROOT_MOUNTED`): judging by the mount point, a second `./install.sh --help` took `/proc` and `/dev` away from a running installation.
+- **A dry run works in a directory of its own** (`_DRY_DIR`: mount point, checkpoints, config) and does not run user hooks.
+- **gum TUI backend**: `data/gum.tar.gz` extracted by `_extract_bundled_gum()`. Opt-out: `GUM_BACKEND=0`. Priority: gum > dialog > whiptail.
 - **Phantom ESC in gum**: gum/termenv sends OSC 11 (background color query) and CPR. `COLORFGBG="15;0"` suppresses OSC 11. `EPOCHREALTIME` with 150ms threshold detects phantom ESC from terminal responses vs real user ESC.
 - **ESP mount path**: ESP is mounted at `/boot/efi` consistently (disk.sh, bootloader.sh, system.sh fstab).
 - **`ROOTFS_FILE` unbound on resume**: When the `rootfs_download` checkpoint survived but the phase is skipped, `ROOTFS_FILE` is not set. `rootfs_verify()`/`rootfs_extract()` use `_find_rootfs_file()` for fallback — searches for `void-x86_64-ROOTFS-*.tar.xz` on `MOUNTPOINT`.
@@ -881,7 +912,6 @@ All tests are standalone — they do not require root or hardware. They use `DRY
 - **btrfs swap file**: btrfs requires `btrfs filesystem mkswapfile` instead of `dd` + `mkswap`. Regular swap files on btrfs cause filesystem corruption. The installer checks `FILESYSTEM` before creating swap files.
 - **Killing `tee` can cascade-kill the current command**: When `try()` uses `| tee`, killing the `tee` process causes a broken pipe leading to SIGPIPE to the command. Effect: the command dies mid-work. Do NOT kill tee during ongoing operations — wait until it hangs (no activity in `top`).
 - **Exit code `0` on actual error in `try()`**: After `if cmd; then ...; fi` without `else`, bash sets `$?` to 0 regardless of the command's exit code ("if no condition tested true" implies exit 0). Effect: `try()` displays "Failed (exit 0)" despite an actual error. Cosmetic bug — error detection works correctly.
-- **`infer_config_from_partition` and testing**: When `_RESUME_TEST_DIR` is set, `infer_config_from_partition` uses `_RESUME_TEST_DIR/mnt/<part>` instead of real mount. UUID resolver (`_resolve_uuid`) reads from `_INFER_UUID_MAP` file instead of `blkid -U`.
 - **`_infer_kernel_type` checks `/var/db/xbps/`**: XBPS package database lives in `/var/db/xbps/`. Installed package plist files follow the pattern `.linux-lts-6.1.XXX_1.x86_64.plist`. The inference function uses `ls` patterns to detect kernel type.
 - **NVIDIA on Void requires nonfree repo**: The `nvidia` driver package is in the nonfree repository. If the user selects NVIDIA but didn't enable nonfree, `_install_nvidia_drivers()` auto-enables the nonfree repo to prevent a confusing install failure.
 - **Dual-boot root partition (Forgejo nixos#3)**: never compute the number of the partition `sfdisk --append` creates. It takes the first free one, so with partitions 1, 2, 4 it is 3, while "count + 1" and "last line of the dump" are both 4 — somebody else's data. `disk_plan_dualboot` plans only the append; `_disk_resolve_appended_root` compares the partition table from right before and after it (`sfdisk --dump`, not `lsblk`: udev re-reads the table and the kernel briefly loses partitions) and aborts unless exactly one is new; LUKS and mkfs are queued after that. `tests/test_dualboot_partition.sh` runs this with the real `sfdisk` on an image file.

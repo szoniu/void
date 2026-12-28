@@ -275,7 +275,7 @@ _verify_grub_config() {
     done
 
     ewarn "GRUB may not have detected all operating systems:"
-    ewarn "${missing_text}"
+    ewarn "$(dialog_text "${missing_text}")"
 
     # Interactive recovery menu
     if command -v "${DIALOG_CMD:-dialog}" &>/dev/null; then
@@ -303,7 +303,7 @@ _verify_grub_config() {
         # Text fallback for chroot without dialog
         echo ""
         echo "WARNING: Some operating systems may be missing from GRUB:"
-        echo -e "${missing_text}"
+        dialog_text "${missing_text}"; echo ""
         echo "(r)e-run grub-mkconfig | (c)ontinue | (s)hell"
         local reply
         read -r reply < /dev/tty 2>/dev/null || reply="c"
@@ -347,7 +347,7 @@ _verify_efi_entries() {
         return 0
     fi
 
-    elog "EFI boot entries:\n${efi_output}"
+    elog "EFI boot entries:"$'\n'"${efi_output}"
 
     # Check for Void entry
     if ! echo "${efi_output}" | grep -qi 'void'; then

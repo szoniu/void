@@ -1,0 +1,552 @@
+#!/usr/bin/env bash
+# resume.sh — Find an interrupted installation on the disks and tie its saved
+# configuration to the device names of THIS boot (void#44, void#48)
+source "${LIB_DIR}/protection.sh"
+
+# RESUME_FOUND_PARTITION — device holding the root of the interrupted installation
+RESUME_FOUND_PARTITION=""
+# RESUME_FOUND_FSTYPE — its filesystem
+RESUME_FOUND_FSTYPE=""
+# RESUME_HAS_CONFIG — was the config file there next to the checkpoints?
+RESUME_HAS_CONFIG=0
+# RESUME_FSTAB — /etc/fstab of that installation (empty before the fstab phase)
+RESUME_FSTAB=""
+# RESUME_PROBLEM — why the search ended without an answer (code 3)
+RESUME_PROBLEM=""
+
+# --- Looking at the disks (read-only) ---
+
+# _mount_installed_root — Mount the root of an installed system read-only
+#
+# btrfs: subvol=@ FIRST. Mounting the top level always succeeds, so trying it
+# first never got to @, and an installation living there was invisible (void#36).
+_mount_installed_root() {
+    local part="$1" fstype="$2" mp="$3"
+    if [[ "${fstype}" == "btrfs" ]] && mount -o ro,subvol=@ "${part}" "${mp}" 2>/dev/null; then
+        return 0
+    fi
+    mount -o ro "${part}" "${mp}" 2>/dev/null
+}
+
+# _existing_root_mount — Where the root of partition $1 is mounted already
+# A btrfs can be mounted several times: only its top level or @ counts, not @home
+# that a live desktop has opened.
+_existing_root_mount() {
+    local target fsroot
+    while read -r target fsroot; do
+        printf -v target '%b' "${target}"    # a space is written as \x20
+        case "${fsroot}" in
+            /@) echo "${target}"; return 0 ;;
+            /)  if [[ -d "${target}/@" && ! -d "${target}/tmp" ]]; then target+="/@"; fi
+                echo "${target}"; return 0 ;;
+        esac
+    done < <(findmnt -rn -o TARGET,FSROOT -S "$1" 2>/dev/null || true)
+    return 1
+}
+
+# with_installed_root — Run a function with the root directory of a partition
+# Usage: with_installed_root /dev/sdX2 btrfs function [args...]
+# The function gets the directory as its last argument. An existing mount is
+# used if there is one. Returns 1 when the partition cannot be mounted.
+with_installed_root() {
+    local part="$1" fstype="$2"
+    shift 2
+
+    local mp rc=0
+    if mp=$(_existing_root_mount "${part}"); then
+        "$@" "${mp}" || rc=$?
+        return "${rc}"
+    fi
+
+    mp=$(mktemp -d "${TMPDIR:-/tmp}/void-resume.XXXXXX") || return 1
+    if ! _mount_installed_root "${part}" "${fstype}" "${mp}"; then
+        rmdir "${mp}" 2>/dev/null || true
+        return 1
+    fi
+    "$@" "${mp}" || rc=$?
+    umount "${mp}" 2>/dev/null || umount -l "${mp}" 2>/dev/null || true
+    rmdir "${mp}" 2>/dev/null || true
+    return "${rc}"
+}
+
+# _is_resumable — does this root directory hold an UNFINISHED installation?
+#
+# Checkpoints alone are not enough. Every system this installer has finished
+# still carries them: they sit in /tmp on the disk, hidden under the tmpfs that
+# is mounted there at boot. Taking such a disk for an interrupted installation
+# would re-run the phases over somebody's daily system.
+# $1 — UUID of the filesystem, $2 — its root directory
+_is_resumable() {
+    local uuid="$1" root="$2" dir="$2${CHECKPOINT_DIR_SUFFIX}" f
+    # Only what root has written: /tmp of another system on this machine is open to
+    # all of its users, and what is read here steers the install.
+    [[ -d "${dir}" && ! -L "${dir}" && -O "${dir}" ]] || return 1
+    local conf="${root}${CONFIG_ON_TARGET}"
+    if [[ -e "${conf}" || -L "${conf}" ]]; then
+        [[ -f "${conf}" && ! -L "${conf}" && -O "${conf}" ]] || return 1
+        # A config that belongs to another filesystem: copies made by --resume used
+        # to stay in /tmp of the system it was run from
+        local owner
+        owner=$(sed -n "s/^ROOT_UUID='\\([^']*\\)'\$/\\1/p" "${conf}" | head -1)
+        [[ -z "${owner}" || "${owner}" == "${uuid}" ]] || return 1
+    fi
+    if [[ -e "${dir}/chroot" || -e "${dir}/finalize" ]]; then return 1; fi
+    # `preflight` alone means the run stopped before it touched any disk — such
+    # checkpoints lie in /tmp of the system the installer was started from.
+    for f in "${dir}"/*; do
+        if [[ -f "${f}" && "${f##*/}" != "preflight" ]]; then return 0; fi
+    done
+    return 1
+}
+
+# _copy_resume_data — Bring checkpoints, the config and fstab off the disk
+# $1 — UUID of the filesystem, $2 — its root directory
+_copy_resume_data() {
+    local root="$2"
+    # Asked again here: the scan has looked at an earlier mount of it
+    _is_resumable "$1" "${root}" || return 1
+
+    # A stale working set must not mix with the one from the disk
+    rm -rf "${CHECKPOINT_DIR}"
+    mkdir -p "${CHECKPOINT_DIR}"
+    cp -a "${root}${CHECKPOINT_DIR_SUFFIX}/." "${CHECKPOINT_DIR}/" || return 1
+
+    RESUME_FSTAB=$(cat "${root}/etc/fstab" 2>/dev/null) || RESUME_FSTAB=""
+    RESUME_HAS_CONFIG=0
+    # Half a file (a crash while it was written) is no config
+    if grep '^TARGET_DISK=' "${root}${CONFIG_ON_TARGET}" >/dev/null 2>&1; then
+        # It carries password hashes. A new file, never one that is already there:
+        # that could belong to somebody else, or be a link to another place.
+        rm -f "${CONFIG_FILE}"
+        ( umask 077; cp "${root}${CONFIG_ON_TARGET}" "${CONFIG_FILE}" ) || return 1
+        # TARGET_DISK comes first, so a file cut off further on still has it
+        if bash -n "${CONFIG_FILE}" 2>/dev/null; then
+            RESUME_HAS_CONFIG=1
+        else
+            ewarn "The config on the disk is damaged — working it out from the installed system"
+            rm -f "${CONFIG_FILE}"
+        fi
+    fi
+    return 0
+}
+
+# _scan_filesystems — Look at every filesystem the kernel can see right now
+# $1 — limit to this device (and what is on it)
+# Fills _RESUME_CANDIDATES with "partition fstype" and changes nothing else.
+_scan_filesystems() {
+    local part fstype
+    _RESUME_CANDIDATES=()
+    while IFS=' ' read -r part fstype; do
+        case "${fstype}" in
+            ext4|ext3|xfs|btrfs) ;;
+            *) continue ;;
+        esac
+        # Never the system this installer is running from
+        if findmnt -rn -o TARGET -S "${part}" 2>/dev/null | grep -x '/' >/dev/null; then continue; fi
+        if with_installed_root "${part}" "${fstype}" _is_resumable "$(get_uuid "${part}" || true)"; then
+            _RESUME_CANDIDATES+=("${part} ${fstype}")
+        fi
+    done < <(lsblk -lnpo PATH,FSTYPE "$@" 2>/dev/null || true)
+    [[ ${#_RESUME_CANDIDATES[@]} -gt 0 ]]
+}
+
+# _describe_installation — One line about an installation, for the menu
+_describe_installation() {
+    local host
+    host=$(sed -n "s/^HOSTNAME='\([^']*\)'\$/\1/p" "$1${CONFIG_ON_TARGET}" 2>/dev/null | head -1) || host=""
+    printf '%s, last step: %s' "${host:-no name}" "$(command ls -t "$1${CHECKPOINT_DIR_SUFFIX}" | head -1)"
+}
+
+# _take_candidate — Copy the data of the one installation there is, or ask which
+#
+# Two are not unusual: choosing another disk in the wizard of --resume leaves the
+# first one in place on purpose.
+_take_candidate() {
+    local entry="${_RESUME_CANDIDATES[0]}" part
+    if [[ ${#_RESUME_CANDIDATES[@]} -gt 1 ]]; then
+        if [[ "${NON_INTERACTIVE:-0}" == "1" ]]; then
+            RESUME_PROBLEM="Several interrupted installations were found: ${_RESUME_CANDIDATES[*]%% *}. Run --resume without --non-interactive to choose one."
+            return 1
+        fi
+        local -a items=()
+        for entry in "${_RESUME_CANDIDATES[@]}"; do
+            part="${entry%% *}"
+            items+=("${part}" "$(whole_disk_of "${part}"): $(with_installed_root "${part}" "${entry##* }" _describe_installation || true)")
+        done
+        if ! part=$(dialog_menu "Several Interrupted Installations" "${items[@]}"); then
+            RESUME_PROBLEM="No installation was chosen."
+            return 1
+        fi
+        for entry in "${_RESUME_CANDIDATES[@]}"; do
+            if [[ "${entry%% *}" == "${part}" ]]; then break; fi
+        done
+    fi
+    if ! with_installed_root "${entry%% *}" "${entry##* }" _copy_resume_data "$(get_uuid "${entry%% *}" || true)"; then
+        RESUME_PROBLEM="The installation on ${entry%% *} was found, but its data cannot be read."
+        return 1
+    fi
+    RESUME_FOUND_PARTITION="${entry%% *}"
+    RESUME_FOUND_FSTYPE="${entry##* }"
+}
+
+# _closed_luks_partitions — LUKS containers nobody has opened yet
+_closed_luks_partitions() {
+    local part fstype
+    while IFS=' ' read -r part fstype; do
+        [[ "${fstype}" == "crypto_LUKS" ]] || continue
+        if lsblk -nrpo TYPE "${part}" 2>/dev/null | grep -x 'crypt' >/dev/null; then continue; fi
+        echo "${part}"
+    done < <(lsblk -lnpo PATH,FSTYPE 2>/dev/null || true)
+}
+
+# _scan_encrypted — Unlock closed containers one by one and look inside
+#
+# A closed container is all a reboot leaves of an encrypted installation, and
+# without this --resume said "nothing found" and offered a new one. The answer
+# "not here" is given only for containers that were really opened; the others
+# end up in RESUME_PROBLEM.
+_scan_encrypted() {
+    local part locked="" name="${LUKS_NAME:-cryptroot}"
+    local -a parts=()
+    readarray -t parts < <(_closed_luks_partitions)
+    [[ -n "${parts[*]}" ]] || return 1
+
+    if [[ "${DRY_RUN:-0}" == "1" ]]; then
+        RESUME_PROBLEM="These partitions are encrypted and a dry run does not unlock them: ${parts[*]}."
+        return 1
+    fi
+    # Every passphrase would be "wrong" then, and the reason would be in the log
+    if [[ -e "/dev/mapper/${name}" ]]; then
+        RESUME_PROBLEM="/dev/mapper/${name} is in use by $(luks_backing_device "${name}"), so ${parts[*]} cannot be opened under that name. Close it (cryptsetup close ${name}) or run LUKS_NAME=voidroot ./install.sh --resume."
+        return 1
+    fi
+
+    for part in "${parts[@]}"; do
+        if ! _unlock_with_retries "${part}"; then
+            locked+="${locked:+ }${part}"
+            continue
+        fi
+        if _scan_filesystems "${part}"; then _SCAN_OPENED=1; return 0; fi
+        luks_close
+        _LUKS_PASSPHRASE=""
+    done
+    if [[ -n "${locked}" ]]; then
+        RESUME_PROBLEM="No interrupted installation on the unencrypted partitions, and these encrypted ones were not unlocked: ${locked}. Run --resume again with the passphrase."
+    fi
+    return 1
+}
+
+# _unlock_with_retries — Three tries at the passphrase, Cancel skips the partition
+_unlock_with_retries() {
+    local part="$1" try pass
+    [[ "${NON_INTERACTIVE:-0}" != "1" ]] || return 1
+    for try in 1 2 3; do
+        pass=$(dialog_passwordbox "Encrypted Partition" \
+            "${part} is encrypted. If the interrupted installation is on it,\nenter its passphrase (try ${try} of 3).\n\nCancel = leave it alone.") || return 1
+        _LUKS_PASSPHRASE="${pass}"
+        if LUKS_ENABLED=yes LUKS_PARTITION="${part}" luks_open_for_resume; then
+            # lsblk learns the filesystem inside from udev
+            udevadm settle --timeout=5 >/dev/null 2>&1 || true
+            return 0
+        fi
+        _LUKS_PASSPHRASE=""
+    done
+    return 1
+}
+
+# try_resume_from_disk — Scan all partitions for resume data (checkpoints + config)
+# Returns: 0 = config + checkpoints found, 1 = only checkpoints, 2 = nothing found,
+#          3 = no answer, the reason is in RESUME_PROBLEM
+try_resume_from_disk() {
+    RESUME_FOUND_PARTITION=""
+    RESUME_FOUND_FSTYPE=""
+    RESUME_HAS_CONFIG=0
+    RESUME_FSTAB=""
+    RESUME_PROBLEM=""
+
+    einfo "Scanning partitions for previous installation data..."
+
+    # 1 = a container is open only because the scan has opened it
+    _SCAN_OPENED=0
+    if _scan_filesystems || _scan_encrypted; then
+        if ! _take_candidate && [[ ${_SCAN_OPENED} -eq 1 ]]; then
+            luks_close
+            _LUKS_PASSPHRASE=""
+        fi
+    fi
+    export RESUME_FOUND_PARTITION RESUME_FOUND_FSTYPE RESUME_HAS_CONFIG
+
+    if [[ -z "${RESUME_FOUND_PARTITION}" ]]; then
+        if [[ -n "${RESUME_PROBLEM}" ]]; then return 3; fi
+        ewarn "No previous installation data found on any partition"
+        return 2
+    fi
+    if [[ ${RESUME_HAS_CONFIG} -eq 0 ]]; then
+        ewarn "Resume: checkpoints recovered from ${RESUME_FOUND_PARTITION}, but no config there"
+        return 1
+    fi
+    einfo "Resume: config and checkpoints recovered from ${RESUME_FOUND_PARTITION}"
+    return 0
+}
+
+# --- Device names of this boot ---
+
+# _fstab_uuid — UUID of the first fstab line whose field $1 equals $2
+_fstab_uuid() {
+    awk -v n="$1" -v v="$2" '$1 ~ /^UUID=/ && $n == v { sub(/^UUID=/, "", $1); print $1; exit }' \
+        <<< "${RESUME_FSTAB}"
+}
+
+# _devices_with_uuid — every device carrying this filesystem UUID
+_devices_with_uuid() {
+    local dev type
+    while read -r dev type; do
+        case "${type}" in rom|loop) continue ;; esac
+        if [[ "$(get_uuid "${dev}" || true)" == "$1" ]]; then echo "${dev}"; fi
+    done < <(lsblk -lnpo PATH,TYPE 2>/dev/null || true)
+}
+
+# _rebase_partition — Give config variable $1 the name its partition has now
+# Usage: _rebase_partition VAR "old disk" "new disk" "UUID or empty"
+#
+# On the disk the installation is on, the partition number is the identity. A
+# partition on ANOTHER disk (dual-boot with the ESP on the first drive) has none:
+# its old name may belong to a different disk by now, so only its UUID can tell.
+_rebase_partition() {
+    local var="$1" old_disk="$2" new_disk="$3" uuid="$4"
+    local cur="${!var:-}" new
+    [[ -n "${cur}" ]] || return 0
+
+    if [[ "$(_partition_to_disk "${cur}")" == "${old_disk}" ]]; then
+        new=$(_partition_path "${new_disk}" "${cur##*[!0-9]}")
+        if [[ -n "${uuid}" && "$(get_uuid "${new}" || true)" != "${uuid}" ]]; then
+            eerror "${var}: ${new} is not the partition the installation used (its UUID is not ${uuid})"
+            return 1
+        fi
+    elif [[ -z "${uuid}" ]]; then
+        eerror "${var}: '${cur}' was on another disk than the installation, and nothing says which one it is now"
+        return 1
+    else
+        new=$(_devices_with_uuid "${uuid}")
+        if [[ -z "${new}" || "${new}" == *$'\n'* ]]; then
+            eerror "${var}: expected one partition with UUID ${uuid}, found: ${new:-none}"
+            return 1
+        fi
+    fi
+
+    if [[ "${new}" != "${cur}" ]]; then ewarn "${var}: ${cur} is ${new} now"; fi
+    printf -v "${var}" '%s' "${new}"
+    # shellcheck disable=SC2163  # exports the variable NAMED by ${var}
+    export "${var}"
+}
+
+# _same_slot — can $1 (name in the config) and $2 (found now) be one partition?
+# Yes when it is one device under two names (/dev/vg0/root, /dev/disk/by-id/...),
+# or when only the disk part of the name differs. Names under /dev/mapper do not
+# depend on the order of disks, so there a different name is a different device.
+# A config with ROOT_UUID does not get here: it has said whose it is.
+_same_slot() {
+    [[ -n "$2" ]] || return 1
+    same_device "$1" "$2" && return 0
+    [[ "$2" != /dev/mapper/* && -n "${2##*[!0-9]}" && "${1##*[!0-9]}" == "${2##*[!0-9]}" ]]
+}
+
+# rebase_on_found_partition — Make the recovered config describe THIS boot
+#
+# The config names devices as they were when the installation started. After a
+# reboot with another disk or a USB stick plugged in, /dev/sda can be a different
+# disk — and every later step would work on it (void#44). The partition the data
+# was found on is the only reliable anchor: all names are recomputed from it.
+# Returns 1 when the config and the disks do not add up.
+rebase_on_found_partition() {
+    local found="${RESUME_FOUND_PARTITION:-}" old="${ROOT_PARTITION:-}"
+    [[ -n "${found}" ]] || return 1
+    local raw="${found}"
+
+    if [[ "${LUKS_ENABLED:-no}" == "yes" ]]; then
+        LUKS_NAME="${found#/dev/mapper/}"
+        if [[ "${found}" != /dev/mapper/* ]] || ! is_dm_name "${LUKS_NAME}"; then
+            eerror "The config says the root is encrypted, but ${found} is not"
+            return 1
+        fi
+        raw=$(luks_backing_device "${LUKS_NAME}")
+        old="${LUKS_PARTITION:-}"
+    fi
+
+    # With the UUID of the root recorded, the name does not matter at all: an array
+    # or a container opened by hand may be called differently today.
+    if [[ -z "${raw}" ]] || { [[ -z "${ROOT_UUID:-}" || "$(get_uuid "${found}" || true)" != "${ROOT_UUID}" ]] && \
+         ! _same_slot "${old}" "${raw}"; }; then
+        eerror "The config says the root is '${old:-unset}', but the installation is on '${raw:-unknown}'"
+        return 1
+    fi
+
+    local old_disk new_disk esp_uuid swap_uuid
+    old_disk=$(_partition_to_disk "${old}")
+    new_disk=$(_partition_to_disk "${raw}")
+    # fstab first; before the fstab phase only the config has them
+    esp_uuid=$(_fstab_uuid 2 /boot/efi)
+    swap_uuid=$(_fstab_uuid 3 swap)
+    if [[ -n "${esp_uuid}" && -n "${ESP_UUID:-}" && "${esp_uuid}" != "${ESP_UUID}" ]]; then
+        eerror "The config and fstab name two different ESPs (${ESP_UUID}, ${esp_uuid})"
+        return 1
+    fi
+
+    _rebase_partition ESP_PARTITION "${old_disk}" "${new_disk}" "${esp_uuid:-${ESP_UUID:-}}" || return 1
+    if [[ "${SWAP_TYPE:-}" == "partition" ]]; then
+        _rebase_partition SWAP_PARTITION "${old_disk}" "${new_disk}" "${swap_uuid:-${SWAP_UUID:-}}" || return 1
+    else
+        SWAP_PARTITION=""
+    fi
+
+    if [[ "${old_disk}" != "${new_disk}" ]]; then
+        ewarn "The disk is ${new_disk} now (it was ${old_disk} when the installation started)"
+    fi
+    if [[ "${LUKS_ENABLED:-no}" == "yes" ]]; then LUKS_PARTITION="${raw}"; fi
+    ROOT_PARTITION="${found}"
+    TARGET_DISK=$(whole_disk_of "${raw}")
+    # Shrinking was part of the disks phase, which is behind us
+    unset SHRINK_PARTITION SHRINK_PARTITION_FSTYPE SHRINK_NEW_SIZE_MIB
+    export LUKS_NAME LUKS_PARTITION ROOT_PARTITION SWAP_PARTITION TARGET_DISK
+}
+
+# refresh_detected_oses — Look for the other systems again
+#
+# The recovered list names partitions of the first boot. Only when there was
+# one: after the auto scheme it is empty on purpose.
+refresh_detected_oses() {
+    if [[ -n "${DETECTED_OSES_SERIALIZED:-}" ]]; then
+        WINDOWS_DETECTED=0
+        MACOS_DETECTED=0
+        detect_esp
+        detect_installed_oses
+        # The half-installed Void is not "another system"
+        unset "DETECTED_OSES[${RESUME_FOUND_PARTITION}]"
+        serialize_detected_oses
+        LINUX_DETECTED=0
+    fi
+    deserialize_detected_oses
+}
+
+# --- The wizard opened by --resume (void#48) ---
+
+# resume_disk — the disk the interrupted installation is on (empty: not resuming)
+resume_disk() {
+    [[ -n "${RESUME_FOUND_PARTITION:-}" ]] || return 0
+    whole_disk_of "${RESUME_FOUND_PARTITION}"
+}
+
+# resuming_in_wizard — is the installation being continued, not replaced?
+resuming_in_wizard() {
+    [[ -n "${RESUME_FOUND_PARTITION:-}" && "${ROOT_PARTITION:-}" == "${RESUME_FOUND_PARTITION}" ]]
+}
+
+# luks_from_mapping — Set LUKS_* when device $1 is an open container
+luks_from_mapping() {
+    local backing
+    [[ "$1" == /dev/mapper/* ]] || return 1
+    backing=$(luks_backing_device "${1#/dev/mapper/}")
+    [[ -n "${backing}" ]] || return 1
+    LUKS_ENABLED="yes"
+    LUKS_NAME="${1#/dev/mapper/}"
+    LUKS_PARTITION="${backing}"
+    export LUKS_ENABLED LUKS_NAME LUKS_PARTITION
+}
+
+# What was read from the installation, before any screen could change it
+declare -gA _RESUME_REMEMBERED=()
+
+# resume_remember — Called when --resume opens the wizard, before the first screen
+resume_remember() {
+    local var
+    _RESUME_REMEMBERED=()
+    for var in ESP_PARTITION ESP_REUSE SWAP_PARTITION LUKS_PARTITION PARTITION_SCHEME BTRFS_SUBVOLUMES \
+               LUKS_ALLOW_DISCARDS ENABLE_SNAPPER; do
+        if [[ -n "${!var+x}" ]]; then _RESUME_REMEMBERED["${var}"]="${!var}"; fi
+    done
+}
+
+# resume_recall — Put back the remembered values of the variables named
+resume_recall() {
+    local var
+    for var in "$@"; do
+        if [[ -n "${_RESUME_REMEMBERED[${var}]+x}" ]]; then
+            printf -v "${var}" '%s' "${_RESUME_REMEMBERED[${var}]}"
+            # shellcheck disable=SC2163  # exports the variable NAMED by ${var}
+            export "${var}"
+        else
+            unset "${var}"
+        fi
+    done
+}
+
+# _btrfs_layout_on_disk — Which subvolumes of the default layout partition $1 has
+_btrfs_layout_on_disk() {
+    local mp idx layout=""
+    local -a pairs
+    IFS=':' read -ra pairs <<< "${BTRFS_DEFAULT_SUBVOLUMES}"
+    mp=$(mktemp -d "${TMPDIR:-/tmp}/void-resume.XXXXXX") || return 1
+    if mount -o ro,subvolid=5 "$1" "${mp}" 2>/dev/null; then
+        for (( idx = 0; idx < ${#pairs[@]}; idx += 2 )); do
+            if [[ -d "${mp}/${pairs[idx]}" ]]; then layout+="${layout:+:}${pairs[idx]}:${pairs[idx + 1]}"; fi
+        done
+        umount "${mp}" 2>/dev/null || umount -l "${mp}" 2>/dev/null || true
+    else
+        # Not the same as "there are none"
+        rmdir "${mp}" 2>/dev/null || true
+        return 1
+    fi
+    rmdir "${mp}" 2>/dev/null || true
+    printf '%s' "${layout}"
+}
+
+# resume_keep_layout — What is on the disk decides, not what the wizard asked
+# The filesystem screens know nothing about an existing installation.
+resume_keep_layout() {
+    FILESYSTEM="${RESUME_FOUND_FSTYPE}"
+    LUKS_ENABLED="no"
+    LUKS_PARTITION=""
+    # Decided in the first run and read back from the installed system
+    LUKS_ALLOW_DISCARDS="${_RESUME_REMEMBERED[LUKS_ALLOW_DISCARDS]:-${LUKS_ALLOW_DISCARDS:-no}}"
+    ENABLE_SNAPPER="${_RESUME_REMEMBERED[ENABLE_SNAPPER]:-${ENABLE_SNAPPER:-no}}"
+    luks_from_mapping "${RESUME_FOUND_PARTITION}" || LUKS_ALLOW_DISCARDS="no"
+
+    if [[ "${FILESYSTEM}" == "btrfs" ]]; then
+        resume_recall BTRFS_SUBVOLUMES
+        if [[ -z "${BTRFS_SUBVOLUMES+x}" ]]; then
+            BTRFS_SUBVOLUMES=$(_btrfs_layout_on_disk "${RESUME_FOUND_PARTITION}") || \
+                die "Cannot read the subvolumes of ${RESUME_FOUND_PARTITION}. Nothing was changed."
+        fi
+    else
+        unset BTRFS_SUBVOLUMES
+    fi
+    # Answers that depend on the ones just replaced
+    if [[ "${FILESYSTEM}" != "btrfs" || "${BTRFS_SUBVOLUMES:-}" != *"@snapshots"* ]]; then ENABLE_SNAPPER="no"; fi
+    export FILESYSTEM LUKS_ENABLED LUKS_PARTITION LUKS_ALLOW_DISCARDS ENABLE_SNAPPER
+}
+
+# resume_abandon — Another disk was chosen: from here on a new installation
+#
+# The interrupted one stays exactly as it is, checkpoints included, so --resume
+# can still pick it up. Only this machine's copy goes, and the old root is let go
+# of — left mounted, it would be taken for the new one.
+resume_abandon() {
+    einfo "New installation on ${TARGET_DISK:-?}; the one on ${RESUME_FOUND_PARTITION:-?} is left as it is"
+    local mapping=""
+    if [[ "${RESUME_FOUND_PARTITION:-}" == /dev/mapper/* ]]; then
+        mapping="${RESUME_FOUND_PARTITION#/dev/mapper/}"
+        [[ -n "$(luks_backing_device "${mapping}")" ]] || mapping=""
+    fi
+    release_mountpoint
+    if [[ -n "${mapping}" ]]; then luks_close "${mapping}"; fi
+
+    # Back to the usual places, without what an earlier run may have left there
+    CHECKPOINT_DIR="${_PLAIN_CHECKPOINT_DIR:-${CHECKPOINT_DIR}}"
+    CONFIG_FILE="${_PLAIN_CONFIG_FILE:-${CONFIG_FILE}}"
+    rm -rf "${CHECKPOINT_DIR}"
+    export CHECKPOINT_DIR
+    MODE="full"
+    RESUME_FOUND_PARTITION=""
+    RESUME_FOUND_FSTYPE=""
+    export RESUME_FOUND_PARTITION RESUME_FOUND_FSTYPE
+}

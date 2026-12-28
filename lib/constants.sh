@@ -18,6 +18,9 @@ readonly INSTALLER_NAME="Void Linux TUI Installer"
 : "${CHECKPOINT_DIR:=/tmp/void-installer-checkpoints}"
 : "${CHECKPOINT_DIR_SUFFIX:=/tmp/void-installer-checkpoints}"
 : "${CONFIG_FILE:=/tmp/void-installer.conf}"
+# The copy on the disk being installed, for --resume. A fixed name: with
+# `--config my.conf` it was saved as my.conf and --resume never found it.
+: "${CONFIG_ON_TARGET:=/tmp/void-installer.conf}"
 
 # Void ROOTFS URLs
 readonly VOID_REPO_BASE="https://repo-default.voidlinux.org"
@@ -46,7 +49,6 @@ readonly DIALOG_TIMEOUT=0
 
 # Gum (bundled TUI backend)
 : "${GUM_VERSION:=0.17.0}"
-: "${GUM_CACHE_DIR:=/tmp/void-installer-gum}"
 
 # Exit codes for TUI screens
 readonly TUI_NEXT=0
@@ -122,6 +124,9 @@ readonly -a CONFIG_VARS=(
     ROOT_PARTITION
     SWAP_PARTITION
     BOOT_PARTITION  # reserved for future separate /boot support
+    ROOT_UUID       # recorded after partitioning: whose configuration this is,
+    ESP_UUID        # and how --resume knows an ESP or swap on another disk
+    SWAP_UUID       # after the device names changed
     HYBRID_GPU
     IGPU_VENDOR
     IGPU_DEVICE_NAME

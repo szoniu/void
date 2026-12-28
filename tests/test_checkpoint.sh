@@ -111,6 +111,20 @@ rm -rf "${TEST_TMPDIR}"
 rm -f "${LOG_FILE}"
 
 echo ""
+echo "=== Test: data goes to the disk before the checkpoint ==="
+# A checkpoint that survives a power cut without its data makes --resume skip a
+# phase whose files are empty
+out=$(
+    CHECKPOINT_DIR="$(mktemp -d)"; mkdir -p "${MOUNTPOINT}/boot/efi"
+    sync() { echo "sync $* $([[ -e "${CHECKPOINT_DIR}/rootfs_extract" ]] && echo after || echo before)"; }
+    checkpoint_set rootfs_extract 2>/dev/null
+    rm -rf "${CHECKPOINT_DIR}"
+)
+assert_eq "every sync comes before the checkpoint" "" "$(grep -v ' before$' <<< "${out}" || true)"
+assert_eq "…the first one of the filesystem it is on, not of the whole machine" "sync -f 0" "$(sed -n 1p <<< "${out}" | cut -d' ' -f1,2) $(sed -n 1p <<< "${out}" | grep -c 'boot/efi' || true)"
+assert_eq "…and the ESP is flushed as well" "1" "$(grep -c "${MOUNTPOINT}/boot/efi before" <<< "${out}" || true)"
+
+echo ""
 echo "=== Results ==="
 echo "Passed: ${PASS}"
 echo "Failed: ${FAIL}"

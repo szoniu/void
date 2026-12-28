@@ -34,6 +34,7 @@ export DATA_DIR="${SCRIPT_DIR}/data"
 source "${LIB_DIR}/constants.sh"
 source "${LIB_DIR}/logging.sh"
 source "${LIB_DIR}/utils.sh"
+source "${LIB_DIR}/resume.sh"
 source "${LIB_DIR}/dialog.sh"
 source "${LIB_DIR}/config.sh"
 source "${LIB_DIR}/hardware.sh"
@@ -86,6 +87,7 @@ cleanup() {
 
     # Restore terminal echo (gum backend may disable it)
     stty echo </dev/tty 2>/dev/null || true
+    remove_bundled_gum
 
     # Restore stderr if it was redirected to log file (fd 4 saved by screen_progress)
     if { true >&4; } 2>/dev/null; then
@@ -93,13 +95,14 @@ cleanup() {
         exec 4>&-
     fi
 
-    if [[ "${_IN_CHROOT:-0}" != "1" ]]; then
-        # Only do cleanup in outer process
-        if mountpoint -q "${MOUNTPOINT}/proc" 2>/dev/null; then
-            ewarn "Cleaning up mount points..."
-            chroot_teardown || true
-        fi
+    # Only mounts this process has made. Looking at the mount point alone, a second
+    # `./install.sh --help` took /proc and /dev away from a running installation.
+    if [[ "${_CHROOT_MOUNTED:-0}" == "1" ]]; then
+        ewarn "Cleaning up mount points..."
+        chroot_teardown || true
     fi
+    if [[ -n "${_DRY_DIR:-}" ]]; then rm -rf "${_DRY_DIR}"; fi
+    if [[ -n "${_RESUME_DIR:-}" ]]; then rm -rf "${_RESUME_DIR}"; fi
     if [[ ${rc} -ne 0 ]]; then
         eerror "Installer exited with code ${rc}"
         eerror "Log file: ${LOG_FILE}"
@@ -110,8 +113,15 @@ trap cleanup EXIT
 trap 'trap - EXIT; cleanup; exit 130' INT
 trap 'trap - EXIT; cleanup; exit 143' TERM
 
+# A dry run keeps everything it would write here
+_DRY_DIR=""
+# …and --resume what it has copied off the disk. Under the usual names in /tmp such
+# a copy outlived a refused resume, and the next run took it for its own progress.
+_RESUME_DIR=""
+
 # --- Parse arguments ---
 MODE="full"
+CONFIG_GIVEN=0
 DRY_RUN=0
 FORCE=0
 NON_INTERACTIVE=0
@@ -163,6 +173,7 @@ while [[ $# -gt 0 ]]; do
                 die "--config requires a file argument"
             fi
             CONFIG_FILE="$2"
+            CONFIG_GIVEN=1
             shift 2
             ;;
         --dry-run)
@@ -189,11 +200,17 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
+if [[ "${MODE}" == "resume" && ${CONFIG_GIVEN} -eq 1 ]]; then
+    # It would overwrite that file with the config it finds on the disk
+    die "--resume reads the configuration from the disk; it cannot be combined with --config"
+fi
+
 # --- Main functions ---
 
 # run_configuration_wizard — Launch all TUI screens
 run_configuration_wizard() {
     init_dialog
+    if [[ "${MODE}" == "resume" ]]; then resume_remember; fi
 
     register_wizard_screens \
         screen_welcome \
@@ -217,6 +234,13 @@ run_configuration_wizard() {
 
     run_wizard
 
+    # --resume may have opened this wizard to fill in what it could not read. It
+    # goes on with the installation it found only when that partition was kept;
+    # any other choice is a new installation.
+    if [[ "${MODE}" == "resume" ]] && ! resuming_in_wizard; then
+        resume_abandon
+    fi
+
     config_save "${CONFIG_FILE}"
     einfo "Configuration complete. Saved to ${CONFIG_FILE}"
 }
@@ -226,9 +250,12 @@ run_chroot_phase() {
     if [[ "${_IN_CHROOT:-0}" == "1" ]]; then
         _do_chroot_phases
     else
-        # Re-invoke ourselves inside chroot
-        chroot_exec "${CHROOT_INSTALLER_DIR}/install.sh" __chroot_phase \
-            --config "${CHROOT_INSTALLER_DIR}/$(basename "${CONFIG_FILE}")"
+        # Re-invoke ourselves inside chroot. The option has to go along as an
+        # argument: the new process resets the variable before it parses its
+        # command line, and an unattended run would stop at a question.
+        local -a args=(__chroot_phase --config "${CHROOT_INSTALLER_DIR}/$(basename "${CONFIG_FILE}")")
+        if [[ "${NON_INTERACTIVE:-0}" == "1" ]]; then args+=(--non-interactive); fi
+        chroot_exec "${CHROOT_INSTALLER_DIR}/install.sh" "${args[@]}"
     fi
 }
 
@@ -453,40 +480,32 @@ run_post_install() {
     # Copy bundled gum binary to target system (not in Void repos, needed for dotfiles wizard)
     _install_gum_to_target
 
-    # Steps the user chose to skip after a failure — the install may be
-    # incomplete and nothing else would say so.
-    local skipped_report=""
-    local target_skipped="${MOUNTPOINT}/var/log/void-installer-skipped.log"
-    if [[ -s "${target_skipped}" ]]; then
-        skipped_report=$(cut -f2 "${target_skipped}" 2>/dev/null | sort -u | sed 's/^/  - /') || true
-    fi
-
-    # The outer process (disks/ROOTFS/mount) logs to tmpfs — keep a copy on the
-    # installed system. Separate file so it cannot clobber the chroot log.
+    # Steps the user chose to skip after a failure. Two records: the outer process
+    # (disks, ROOTFS) and the chroot each keep their own. Both end up in one file
+    # on the installed system.
+    local skipped_report="" target_log="${MOUNTPOINT}/var/log"
+    local target_skipped="${target_log}/void-installer-skipped.log"
     if [[ "${DRY_RUN:-0}" != "1" ]] && mountpoint -q "${MOUNTPOINT}" 2>/dev/null; then
-        mkdir -p "${MOUNTPOINT}/var/log" 2>/dev/null || true
-        cp "${LOG_FILE}" "${MOUNTPOINT}/var/log/void-installer-outer.log" 2>/dev/null || true
+        mkdir -p "${target_log}" 2>/dev/null || true
+        if [[ -s "${SKIPPED_LOG}" ]]; then cat "${SKIPPED_LOG}" >> "${target_skipped}" || true; fi
+        # The outer process logs to tmpfs — keep a copy on the installed system.
+        # Separate file so it cannot clobber the chroot log.
+        cp "${LOG_FILE}" "${target_log}/void-installer-outer.log" 2>/dev/null || true
     fi
-
+    skipped_report=$(cat "${SKIPPED_LOG}" "${target_skipped}" 2>/dev/null | cut -f2 | sort -u | sed 's/^/  - /') || true
     if [[ -n "${skipped_report}" ]]; then
-        dialog_msgbox "Installation Incomplete" \
-            "SOME STEPS WERE SKIPPED after a failure (you chose 'continue').\n\n\
-The system may be INCOMPLETE — finish these manually\n\
-(full list in /var/log/void-installer-skipped.log):\n\n\
-${skipped_report}" || true
         ewarn "Skipped steps recorded in /var/log/void-installer-skipped.log"
     fi
 
     # Unmount everything
     unmount_filesystems
 
+    show_installation_result "${skipped_report}"
+    [[ "${DRY_RUN:-0}" != "1" ]] || return 0
+
     if dialog_yesno "Reboot" "Would you like to reboot now?"; then
         einfo "Rebooting..."
-        if [[ "${DRY_RUN}" != "1" ]]; then
-            reboot
-        else
-            einfo "[DRY-RUN] Would reboot now"
-        fi
+        reboot
     else
         einfo "You can reboot manually when ready."
         einfo "Log file: ${LOG_FILE}"
@@ -540,6 +559,15 @@ preflight_checks() {
     einfo "Preflight checks passed"
 }
 
+# _adopt_found_installation — Tie the recovered config to what was found, or stop
+_adopt_found_installation() {
+    if ! rebase_on_found_partition; then
+        die "The recovered configuration does not match the disks, so it is not safe to continue. Nothing was changed. Connect the disks the installation was started with and run --resume again, or run ./install.sh to install from scratch."
+    fi
+    refresh_detected_oses || ewarn "Could not look for other operating systems again"
+    config_save "${CONFIG_FILE}"
+}
+
 # --- Entry point ---
 main() {
     # The chroot phase must log somewhere that survives a reboot: /tmp is
@@ -549,6 +577,23 @@ main() {
         LOG_FILE="/var/log/void-installer.log"
         LOG_APPEND=1
         SKIPPED_LOG="/var/log/void-installer-skipped.log"
+    fi
+
+    # A dry run must not touch the checkpoints, the config or the mount point of a
+    # real installation, not even of one that was interrupted.
+    if [[ "${DRY_RUN}" == "1" && "${MODE}" != "chroot" ]]; then
+        _DRY_DIR=$(mktemp -d "${TMPDIR:-/tmp}/void-dry-run.XXXXXX")
+        MOUNTPOINT="${_DRY_DIR}/target"
+        CHECKPOINT_DIR="${_DRY_DIR}/checkpoints"
+        SKIPPED_LOG="${_DRY_DIR}/skipped.log"
+        # --install reads its config, --configure is run to get one
+        if [[ "${MODE}" == "full" || "${MODE}" == "resume" ]]; then CONFIG_FILE="${_DRY_DIR}/config"; fi
+    elif [[ "${MODE}" == "resume" ]]; then
+        _RESUME_DIR=$(mktemp -d "${TMPDIR:-/tmp}/void-resume-data.XXXXXX")
+        _PLAIN_CHECKPOINT_DIR="${CHECKPOINT_DIR}" _PLAIN_CONFIG_FILE="${CONFIG_FILE}"
+        CHECKPOINT_DIR="${_RESUME_DIR}/checkpoints"
+        CONFIG_FILE="${_RESUME_DIR}/void-installer.conf"
+        export CHECKPOINT_DIR
     fi
 
     init_logging
@@ -577,14 +622,15 @@ main() {
             ;;
         resume)
             local resume_rc=0
+            # First, because an encrypted disk needs its passphrase
+            init_dialog
             try_resume_from_disk || resume_rc=$?
 
             case ${resume_rc} in
                 0)
                     # Config + checkpoints recovered
                     config_load "${CONFIG_FILE}"
-                    deserialize_detected_oses
-                    init_dialog
+                    _adopt_found_installation
 
                     # Show recovered checkpoints
                     local completed_list=""
@@ -595,21 +641,19 @@ main() {
                         fi
                     done
                     dialog_msgbox "Resume: Data Recovered" \
-                        "Found previous installation on ${RESUME_FOUND_PARTITION}.\n\nRecovered config and checkpoints:\n\n${completed_list}\nResuming installation..."
+                        "Found previous installation on ${RESUME_FOUND_PARTITION}.\n\nDisk: ${TARGET_DISK}\nEFI:  ${ESP_PARTITION:-?}\nHost: ${HOSTNAME:-?}\n\nRecovered config and checkpoints:\n\n${completed_list}\nResuming installation..." || true
 
                     screen_progress
                     run_post_install
                     ;;
                 1)
                     # Only checkpoints, no config — try inference from partition
-                    init_dialog
-
                     local infer_rc=0
                     infer_config_from_partition "${RESUME_FOUND_PARTITION}" "${RESUME_FOUND_FSTYPE}" || infer_rc=$?
 
                     if [[ ${infer_rc} -eq 0 ]]; then
                         # Sufficient config inferred — save and proceed
-                        config_save "${CONFIG_FILE}"
+                        _adopt_found_installation
 
                         local inferred_summary=""
                         inferred_summary+="Partition: ${ROOT_PARTITION:-?}\n"
@@ -631,14 +675,14 @@ main() {
                         done
 
                         dialog_msgbox "Resume: Config Inferred" \
-                            "Found checkpoints on ${RESUME_FOUND_PARTITION} (no config file).\n\nInferred configuration:\n${inferred_summary}\nCompleted phases:\n${completed_list}\nResuming installation..."
+                            "Found checkpoints on ${RESUME_FOUND_PARTITION} (no config file).\n\nInferred configuration:\n${inferred_summary}\nCompleted phases:\n${completed_list}\nResuming installation..." || true
 
                         screen_progress
                         run_post_install
                     else
                         # Partial inference — pre-filled wizard
                         dialog_msgbox "Resume: Partial Recovery" \
-                            "Found checkpoints on ${RESUME_FOUND_PARTITION} but could not fully infer configuration.\n\nSome fields have been pre-filled from the installed system.\nPlease complete the wizard. Completed phases will be skipped automatically."
+                            "Found checkpoints on ${RESUME_FOUND_PARTITION} but could not fully infer configuration.\n\nSome fields have been pre-filled from the installed system.\nPlease complete the wizard. Completed phases will be skipped automatically." || true
 
                         run_configuration_wizard
                         screen_progress
@@ -646,14 +690,12 @@ main() {
                     fi
                     ;;
                 2)
-                    # Nothing found — fall back to full mode
-                    init_dialog
-                    dialog_msgbox "Resume: Nothing Found" \
-                        "No previous installation data found on any partition.\n\nStarting full installation."
-
-                    run_configuration_wizard
-                    screen_progress
-                    run_post_install
+                    # Not a reason to offer a new installation: --resume never gets
+                    # to partitioning, whatever it finds
+                    die "No interrupted installation was found on any connected disk. Nothing was changed. To install, run ./install.sh"
+                    ;;
+                3)
+                    die "${RESUME_PROBLEM} Nothing was changed. To install from scratch, run ./install.sh"
                     ;;
             esac
             ;;

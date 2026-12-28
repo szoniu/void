@@ -11,7 +11,7 @@ Rdzeń jest dojrzały i na parytecie z działającym instalatorem Gentoo. Pełny
 - ✅ **Guard architektury** — na nie-x86_64 instalator przerywa od razu, **przed** dotknięciem dysku.
 - ✅ **Bezpieczeństwo pobierania** — wymuszony HTTPS dla mirrora, kontrole integralności shima.
 - ✅ **`--resume`** — nie maskuje błędów montowania; chroot zawsze z aktualną kopią instalatora i podmontowanym ESP; checkpoint kernela respektuje zmianę typu jądra.
-- ✅ **`--resume` nie formatuje dysku, na którym już jest system** — brak checkpointu `disks` nie znaczy „pusty dysk"; sonda read-only (`_resume_target_has_system`) blokuje destrukcyjny plan.
+- ✅ **`--resume` nigdy nie partycjonuje ani nie formatuje** — tylko montuje to, co znalazł, albo kończy się komunikatem. Nazwy partycji przelicza na bieżące uruchomienie, bo po restarcie `/dev/sda` bywa innym dyskiem.
 - ✅ **Konta zakładane PRZED kernelem i desktopem** — awaria długiej fazy nie zostawia już systemu, do którego nie da się zalogować.
 - ✅ **Wi-Fi w instalatorze** (ekran 4) — wpa_supplicant/dhcpcd albo NetworkManager, zależnie od tego, co jest na live medium. Sieć trafia też do zainstalowanego systemu.
 - ✅ **Flatpak skonfigurowany, nie tylko zainstalowany** — remote Flathub, portal pod wybrane środowisko i `XDG_DATA_DIRS` (bez tego aplikacje nie pojawiały się w menu).
@@ -361,31 +361,29 @@ Jeśli instalacja została przerwana (OOM kill, zawieszenie, utrata SSH, przerwa
 ```
 
 `--resume` automatycznie:
-1. Skanuje wszystkie partycje (ext4/btrfs/xfs) w poszukiwaniu danych z poprzedniej instalacji
+1. Skanuje wszystkie partycje (ext4/btrfs/xfs) w poszukiwaniu danych z poprzedniej instalacji; gdy nic nie znajdzie, pyta o hasło do zaszyfrowanych i zagląda do środka (Esc = pomiń partycję)
 2. Odzyskuje checkpointy (informacje o ukończonych fazach) i plik konfiguracji
-3. Jeśli config nie przetrwał — próbuje go **odtworzyć z zainstalowanego systemu** (fstab, xbps.d, rc.conf, hostname, locale...)
-4. Pomija już ukończone fazy i kontynuuje od miejsca przerwania
+3. Przelicza nazwy partycji na bieżące uruchomienie: po restarcie z innym pendrive'em `/dev/sda` bywa innym dyskiem
+4. Jeśli config nie przetrwał — próbuje go **odtworzyć z zainstalowanego systemu** (fstab, xbps.d, rc.conf, hostname, locale...)
+5. Pomija już ukończone fazy i kontynuuje od miejsca przerwania
+
+`--resume` **nigdy nie partycjonuje ani nie formatuje**. Gdy nie umie otworzyć szyfrowania, zamontować partycji albo ustalić, która to partycja EFI (dual-boot z ESP na innym dysku), kończy się komunikatem i niczego nie zmienia. Ukończonych instalacji Voida na innych dyskach nie rusza.
+
+Przy kilku przerwanych instalacjach pyta, którą dokończyć. Gdy nie znajdzie żadnej, kończy się komunikatem; nową instalację zaczyna `./install.sh`.
+
+Jeśli instalacja jest, ale jej konfiguracji nie da się odtworzyć, otwiera się kreator. Wybór tego samego dysku oznacza dalszy ciąg, wybór innego — nową instalację na nim; przerwana zostaje, jak była.
 
 Co przetrwało na dysku docelowym:
 - **Checkpointy** — pliki w `/tmp/void-installer-checkpoints/` na partycji docelowej
 - **Config** — `/tmp/void-installer.conf` na partycji docelowej (zapisywany po fazie partycjonowania)
 
-Ręczna alternatywa (jeśli `--resume` nie zadziała):
+Jeśli `--resume` się zatrzymał:
 
-```bash
-# 1. Zamontuj dysk docelowy
-mount /dev/sdX2 /mnt/void
-
-# 2. Skopiuj checkpointy
-cp -a /mnt/void/tmp/void-installer-checkpoints/* /tmp/void-installer-checkpoints/
-
-# 3. Skopiuj config (jeśli istnieje)
-cp /mnt/void/tmp/void-installer.conf /tmp/void-installer.conf
-
-# 4. Odmontuj i uruchom normalnie
-umount /mnt/void
-./install.sh
-```
+- **„these encrypted ones were not unlocked"** — uruchom jeszcze raz i podaj hasło do partycji z instalacją.
+- **„does not match the disks"** — podłącz te same dyski, z którymi zaczynałeś, w tym ten z partycją EFI.
+- **„is in use by"** — nazwa kontenera jest zajęta przez inny dysk. Zamknij go (`cryptsetup close <nazwa>`) albo uruchom `LUKS_NAME=voidroot ./install.sh --resume`.
+- **„cannot be mounted"** — sprawdź system plików (`fsck` na odmontowanej partycji) i spróbuj ponownie.
+- **Chcesz zacząć od nowa** — `./install.sh`; dysk wybierasz i potwierdzasz w kreatorze.
 
 ### Drugie TTY — twój najlepszy przyjaciel
 
@@ -596,12 +594,14 @@ bash tests/test_config.sh        # Config round-trip
 bash tests/test_hardware.sh      # GPU database
 bash tests/test_disk.sh          # Disk planning dry-run z sfdisk
 bash tests/test_checkpoint.sh    # Checkpoint validate + migrate
-bash tests/test_resume.sh        # Resume from disk scanning + recovery
+bash tests/test_resume.sh        # Resume: skan, LUKS, nazwy dysków po restarcie
+bash tests/test_progress.sh      # Kiedy wolno partycjonować, a kiedy nigdy
+bash tests/test_install.sh       # install.sh: pułapki wyjścia, próba na sucho, argumenty chroota
 bash tests/test_multiboot.sh     # Multi-boot OS detection + serialization
 bash tests/test_infer_config.sh  # Config inference from installed system
 ```
 
-Wszystkie testy są standalone — nie wymagają root ani hardware. Używają `DRY_RUN=1` i `NON_INTERACTIVE=1`.
+Wszystkie testy są standalone — nie wymagają root ani hardware. Używają `DRY_RUN=1` i `NON_INTERACTIVE=1`. Próby na prawdziwych dyskach idą wyłącznie w maszynie wirtualnej: `tests/e2e/vm.sh`.
 
 ## Struktura projektu
 
