@@ -7,7 +7,7 @@ Interaktywny installer Void Linux z interfejsem TUI (gum/dialog). Przeprowadza z
 Rdzeń jest dojrzały i na parytecie z działającym instalatorem Gentoo. Pełny zestaw: 17 plików testowych (blisko 700 asercji) + `shellcheck` (65 plików czystych) — wszystko zielone.
 
 - ✅ **Instalacja na czystym dysku** (`scheme=auto`, x86_64) — bezpieczna.
-- ✅ **Dual-boot / shrink** — dodano twardą bramkę bezpieczeństwa (odmowa zmniejszenia poniżej zajętego miejsca + margines 1 GiB, dry-run NTFS) oraz odporne liczenie numeru partycji. Standardowe zalecenie kopii zapasowej przed dual-bootem nadal obowiązuje.
+- ✅ **Dual-boot / shrink** — dodano twardą bramkę bezpieczeństwa (odmowa zmniejszenia poniżej zajętego miejsca + margines 1 GiB, dry-run NTFS) oraz rozpoznawanie nowej partycji po porównaniu listy sprzed i po podziale (numer nie jest zgadywany). Standardowe zalecenie kopii zapasowej przed dual-bootem nadal obowiązuje.
 - ✅ **Guard architektury** — na nie-x86_64 instalator przerywa od razu, **przed** dotknięciem dysku.
 - ✅ **Bezpieczeństwo pobierania** — wymuszony HTTPS dla mirrora, kontrole integralności shima.
 - ✅ **`--resume`** — nie maskuje błędów montowania; chroot zawsze z aktualną kopią instalatora i podmontowanym ESP; checkpoint kernela respektuje zmianę typu jądra.

@@ -12,11 +12,18 @@ declare -ga DISK_SECRET=()
 
 # --- Phase 1: Planning ---
 
+# Dual-boot root created in free space: 1 = its device is still to be found
+# after sfdisk, and the partitions that were on the disk right before.
+_DUALBOOT_RESOLVE_ROOT=0
+_DUALBOOT_PARTS_BEFORE=""
+
 # disk_plan_reset — Clear the action queue
 disk_plan_reset() {
     DISK_ACTIONS=()
     DISK_STDIN=()
     DISK_SECRET=()
+    _DUALBOOT_RESOLVE_ROOT=0
+    _DUALBOOT_PARTS_BEFORE=""
 }
 
 # disk_plan_add — Add an action to the queue (no stdin)
@@ -221,6 +228,9 @@ _plan_luks_setup() {
 
     local current_type=""
     current_type=$(blkid -s TYPE -o value "${part}" 2>/dev/null) || true
+    # A header found on a partition created a moment ago belongs to whatever was
+    # deleted from that space — there is nothing to open.
+    if [[ "${2:-}" == "new" ]]; then current_type=""; fi
 
     local fresh_container=1
     if [[ "${current_type}" == "crypto_LUKS" ]]; then
@@ -494,10 +504,30 @@ disk_plan_shrink() {
     fi
 }
 
+# _disk_plan_dualboot_root — queue LUKS (if enabled) and mkfs for ROOT_PARTITION
+# $1 = "new" when the partition was created a moment ago
+_disk_plan_dualboot_root() {
+    # LUKS goes between partitioning and mkfs: the filesystem is created inside
+    # the container, not on the bare partition.
+    if [[ "${LUKS_ENABLED:-no}" == "yes" ]]; then
+        LUKS_PARTITION="${ROOT_PARTITION}"
+        _plan_luks_setup "${LUKS_PARTITION}" "${1:-}"
+        ROOT_PARTITION="/dev/mapper/${LUKS_NAME:-cryptroot}"
+        export LUKS_PARTITION
+    fi
+
+    case "${FILESYSTEM:-ext4}" in
+        ext4)  disk_plan_add "Format root as ext4"  mkfs.ext4 -L void "${ROOT_PARTITION}" ;;
+        btrfs) disk_plan_add "Format root as btrfs" mkfs.btrfs -f -L void "${ROOT_PARTITION}" ;;
+        xfs)   disk_plan_add "Format root as XFS"   mkfs.xfs -f -L void "${ROOT_PARTITION}" ;;
+        *)     die "Unsupported FILESYSTEM '${FILESYSTEM}' — cannot format ${ROOT_PARTITION}" ;;
+    esac
+    export ROOT_PARTITION
+}
+
 # disk_plan_dualboot — Generate dual-boot partitioning plan
 disk_plan_dualboot() {
     local disk="${TARGET_DISK}"
-    local fs="${FILESYSTEM:-ext4}"
 
     disk_plan_reset
 
@@ -510,65 +540,25 @@ disk_plan_dualboot() {
     einfo "Reusing existing ESP: ${ESP_PARTITION}"
 
     if [[ -z "${ROOT_PARTITION:-}" ]]; then
-        # Need to create root partition in free space using sfdisk --append
+        # The NUMBER of the new partition cannot be known yet and must not be
+        # guessed: sfdisk --append takes the first free one. With partitions 1,
+        # 2, 4 it creates 3, while "how many there are + 1" and "the last one on
+        # the list" both say 4 — somebody else's data. So nothing that formats is
+        # planned here; disk_execute_plan finds the partition once it exists.
+
+        # Ask for the passphrase now, not in the middle of partitioning
+        if [[ "${LUKS_ENABLED:-no}" == "yes" && "${DRY_RUN:-0}" != "1" && -z "${_LUKS_PASSPHRASE:-}" ]]; then
+            luks_prompt_passphrase || die "LUKS enabled but no passphrase given"
+        fi
         disk_plan_add_stdin "Create root partition in free space" \
             "type=${GPT_TYPE_LINUX}, name=linux"$'\n' \
             sfdisk --append --force --no-reread "${disk}"
-
-        # Determine the new partition's number. Use the HIGHEST existing
-        # partition number + 1 (not a count — partition numbers can be
-        # non-contiguous, e.g. p1+p3). lsblk is robust under `set -o pipefail`
-        # (awk always prints an integer); the previous `sfdisk|grep -c`
-        # collapsed to 0 on the pipefail/no-match path, which made
-        # ROOT_PARTITION resolve to partition 1 — typically the ESP — and a
-        # subsequent mkfs would have destroyed the existing boot partition.
-        local disk_base max_num next_part_num
-        disk_base="$(basename "${disk}")"
-        # `|| max_num=0`: lsblk|awk under `set -o pipefail` (or a missing lsblk)
-        # must not abort the installer here — fall back to 0 so the rescan in
-        # disk_execute_plan corrects the number afterwards.
-        max_num=$(lsblk -rno NAME,TYPE "${disk}" 2>/dev/null \
-            | awk -v d="${disk_base}" '
-                $2=="part" {
-                    n=$1; sub("^" d "p?", "", n);
-                    if (n ~ /^[0-9]+$/ && n+0 > m) m=n+0
-                }
-                END { print m+0 }') || max_num=0
-        [[ "${max_num}" =~ ^[0-9]+$ ]] || max_num=0
-        next_part_num=$(( max_num + 1 ))
-        local part_prefix="${disk}"
-        [[ "${disk}" =~ [0-9]$ ]] && part_prefix="${disk}p"
-        ROOT_PARTITION="${part_prefix}${next_part_num}"
-        # disk_execute_plan re-scans and corrects ROOT_PARTITION afterwards if
-        # sfdisk --append assigned a different number than predicted here.
+        _DUALBOOT_RESOLVE_ROOT=1
+        einfo "The new partition will be formatted as ${FILESYSTEM:-ext4} once sfdisk has created it"
+    else
+        _disk_plan_dualboot_root
     fi
 
-    # LUKS goes between partitioning and mkfs here too: the filesystem is
-    # created inside the container, not on the bare partition.
-    if [[ "${LUKS_ENABLED:-no}" == "yes" ]]; then
-        LUKS_PARTITION="${ROOT_PARTITION}"
-        _plan_luks_setup "${LUKS_PARTITION}"
-        ROOT_PARTITION="/dev/mapper/${LUKS_NAME:-cryptroot}"
-        export LUKS_PARTITION
-    fi
-
-    # Format root
-    case "${fs}" in
-        ext4)
-            disk_plan_add "Format root as ext4" \
-                mkfs.ext4 -L void "${ROOT_PARTITION}"
-            ;;
-        btrfs)
-            disk_plan_add "Format root as btrfs" \
-                mkfs.btrfs -f -L void "${ROOT_PARTITION}"
-            ;;
-        xfs)
-            disk_plan_add "Format root as XFS" \
-                mkfs.xfs -f -L void "${ROOT_PARTITION}"
-            ;;
-    esac
-
-    export ROOT_PARTITION
     einfo "Dual-boot plan generated"
 }
 
@@ -659,6 +649,59 @@ _reread_partition_table() {
     fi
 }
 
+# _disk_list_partitions — partition nodes of disk $1, one per line
+#
+# TYPE=part only: partprobe can make udev activate an LVM volume or a mapping on
+# somebody else's partition, and such a node is not a partition we created.
+_disk_list_partitions() {
+    lsblk -lnpo NAME,TYPE "$1" 2>/dev/null | awk '$2 == "part" { print $1 }' || true
+}
+
+# _disk_resolve_appended_root — find the partition `sfdisk --append` created
+#
+# Compares the disk with the list taken right before the append and demands
+# exactly one new partition. A wrong answer here means mkfs on somebody else's
+# data, so anything else aborts before the first formatting command.
+_disk_resolve_appended_root() {
+    local after="" part waited
+    local -a created=()
+
+    for (( waited = 0; waited < 10; waited++ )); do
+        created=()
+        after="$(_disk_list_partitions "${TARGET_DISK}")"
+        while IFS= read -r part; do
+            [[ -z "${part}" ]] && continue
+            [[ $'\n'"${_DUALBOOT_PARTS_BEFORE}"$'\n' == *$'\n'"${part}"$'\n'* ]] || created+=("${part}")
+        done <<< "${after}"
+        [[ ${#created[@]} -gt 0 ]] && break
+        # The kernel may still be busy with the old table — ask it again
+        sleep 1
+        _reread_partition_table
+    done
+
+    if [[ ${#created[@]} -ne 1 ]]; then
+        eerror "Expected exactly one new partition on ${TARGET_DISK}, found ${#created[@]}"
+        eerror "  before: ${_DUALBOOT_PARTS_BEFORE//$'\n'/ }"
+        eerror "  after:  ${after//$'\n'/ }"
+        die "Cannot tell which partition was just created on ${TARGET_DISK} — refusing to format anything"
+    fi
+
+    ROOT_PARTITION="${created[0]}"
+    export ROOT_PARTITION
+    wait_for_block_device "${ROOT_PARTITION}" \
+        || die "New partition ${ROOT_PARTITION} did not appear — refusing to format anything"
+
+    # 1 MiB of slack: aligning the start can cost that much of the space the
+    # shrink wizard has just freed.
+    local size_mib
+    size_mib=$(disk_get_partition_size_mib "${ROOT_PARTITION}")
+    if (( size_mib + 1 < VOID_MIN_SIZE_MIB )); then
+        die "New partition ${ROOT_PARTITION} has only ${size_mib} MiB, Void needs ${VOID_MIN_SIZE_MIB} MiB — refusing to format it. Delete it and free more space."
+    fi
+
+    einfo "New root partition: ${ROOT_PARTITION} (${size_mib} MiB)"
+}
+
 # _wait_for_planned_partitions — block until every partition in the plan exists
 #
 # Split out of disk_execute_plan so it can be tested for real: the caller runs
@@ -677,14 +720,6 @@ _wait_for_planned_partitions() {
         # the container is LUKS_PARTITION, which is waited for like any other.
         [[ "${_part}" == /dev/mapper/* ]] && continue
         wait_for_block_device "${_part}" && continue
-
-        # Dual-boot is the one case where a missing node is expected rather
-        # than fatal: `sfdisk --append` may hand out a different number than
-        # planned, and disk_execute_plan detects the real one right after.
-        if [[ "${PARTITION_SCHEME:-}" == "dual-boot" && "${_part}" == "${ROOT_PARTITION:-}" ]]; then
-            ewarn "Partition ${_part} did not appear — will try to detect the actual one below"
-            continue
-        fi
         die "Partition ${_part} did not appear after partprobe — the kernel has not picked up the new partition table. The next step would operate on a device that does not exist."
     done
 }
@@ -726,6 +761,13 @@ disk_execute_plan() {
 
         einfo "[$((i + 1))/${#DISK_ACTIONS[@]}] ${desc}"
 
+        # What is on the disk right before the append. Read again first: the
+        # kernel must not be missing a partition the table already has.
+        if [[ "${DRY_RUN}" != "1" && "${_DUALBOOT_RESOLVE_ROOT}" == "1" && "${cmd}" == *"sfdisk --append"* ]]; then
+            _reread_partition_table
+            _DUALBOOT_PARTS_BEFORE="$(_disk_list_partitions "${TARGET_DISK}")"
+        fi
+
         if [[ -n "${stdin_data}" ]]; then
             if [[ "${DISK_SECRET[$i]:-0}" == "1" ]]; then
                 # Secret payload (LUKS passphrase): goes through the
@@ -751,6 +793,13 @@ disk_execute_plan() {
             # Only after the LAST table write: when a partition is shrunk
             # first, the one appended next does not exist yet.
             if ! _sfdisk_ahead "$(( i + 1 ))"; then
+                # The new root partition exists now: find it and queue what
+                # formats it — this same loop runs those actions next.
+                if [[ "${_DUALBOOT_RESOLVE_ROOT}" == "1" ]]; then
+                    _disk_resolve_appended_root
+                    _DUALBOOT_RESOLVE_ROOT=0
+                    _disk_plan_dualboot_root new
+                fi
                 _wait_for_planned_partitions
             fi
         fi
@@ -761,23 +810,6 @@ disk_execute_plan() {
     if [[ "${DRY_RUN}" != "1" ]]; then
         _reread_partition_table
         _wait_for_planned_partitions
-
-        # Verify ROOT_PARTITION exists for dual-boot (sfdisk --append may assign different number)
-        if [[ "${PARTITION_SCHEME:-}" == "dual-boot" && -n "${ROOT_PARTITION:-}" ]]; then
-            if [[ ! -b "${ROOT_PARTITION}" ]]; then
-                ewarn "Expected partition ${ROOT_PARTITION} not found, rescanning..."
-                local actual_last
-                actual_last=$(sfdisk --dump "${TARGET_DISK}" 2>/dev/null \
-                    | grep "^${TARGET_DISK}" | tail -1 | awk '{print $1}') || true
-                if [[ -n "${actual_last}" && -b "${actual_last}" ]]; then
-                    ewarn "Using detected partition: ${actual_last} (instead of ${ROOT_PARTITION})"
-                    ROOT_PARTITION="${actual_last}"
-                    export ROOT_PARTITION
-                else
-                    ewarn "Could not detect root partition — manual verification may be needed"
-                fi
-            fi
-        fi
     fi
 
     # After auto partitioning, any OS found by the pre-install hardware scan is
