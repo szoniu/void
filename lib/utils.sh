@@ -10,6 +10,11 @@ btrfs_root_on_subvolume() {
     [[ "${FILESYSTEM:-}" == "btrfs" && -n "${BTRFS_SUBVOLUMES-@}" ]]
 }
 
+# swap_is_active — is device $1 in use as swap right now?
+swap_is_active() {
+    swapon --show=NAME --noheadings 2>/dev/null | grep -xF "$(readlink -f "$1")" >/dev/null
+}
+
 # try — Execute a command with interactive recovery on failure
 # Usage: try "description" command [args...]
 try() {

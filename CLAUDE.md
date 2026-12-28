@@ -577,6 +577,7 @@ Firmware is installed via `linux-firmware`, `linux-firmware-amd`, `linux-firmwar
 | NVIDIA | `nvidia` (from nonfree) | Requires nonfree repo, DRM KMS configured via modprobe.d |
 | AMD | `mesa-dri vulkan-loader mesa-vulkan-radeon` | Open source mesa stack |
 | Intel | `mesa-dri vulkan-loader mesa-vulkan-intel intel-video-accel` | Open source mesa + VA-API |
+| none, unknown | `mesa-dri` | Software rendering; without it the SDDM greeter exits and leaves a black screen (void#38) |
 
 NVIDIA DRM KMS is configured via `/etc/modprobe.d/nvidia.conf` with `options nvidia_drm modeset=1 fbdev=1`. Module loading is configured in `/etc/modules-load.d/nvidia.conf`.
 
@@ -710,6 +711,7 @@ bash tests/test_multiboot.sh     # Multi-boot OS detection + serialization
 bash tests/test_infer_config.sh  # Config inference from installed system
 bash tests/test_validate.sh      # validate_config() — pre-install safety gate
 bash tests/test_shrink.sh        # Shrink planning + safety gate (destructive path)
+bash tests/test_dualboot_partition.sh # Dual-boot: only the partition sfdisk created gets formatted (image file)
 bash tests/test_apple.sh         # Apple/macOS detection + GPT GUID + config plumbing
 bash tests/test_phase_order.sh   # Structural guards: phase order, resume, rootflags, package names
 bash tests/test_luks.sh          # LUKS planning, secret handling, validation gates
@@ -724,7 +726,7 @@ bash tests/test_preset_wizard.sh  # Preset skip, way back, package list, GECOS, 
 bash tests/shellcheck.sh         # Static analysis / lint (needs shellcheck)
 ```
 
-All tests are standalone — they do not require root or hardware. They use `DRY_RUN=1` and `NON_INTERACTIVE=1`. The full suite is 20 functional files (902 assertions) + `shellcheck.sh` (lints all 68 `.sh` files; needs `shellcheck` installed).
+All tests are standalone — they do not require root or hardware. They use `DRY_RUN=1` and `NON_INTERACTIVE=1`. The full suite is 21 functional files (941 assertions) + `shellcheck.sh` (lints all 69 `.sh` files; needs `shellcheck` installed).
 
 ## Known patterns and pitfalls
 
@@ -882,7 +884,9 @@ All tests are standalone — they do not require root or hardware. They use `DRY
 - **`infer_config_from_partition` and testing**: When `_RESUME_TEST_DIR` is set, `infer_config_from_partition` uses `_RESUME_TEST_DIR/mnt/<part>` instead of real mount. UUID resolver (`_resolve_uuid`) reads from `_INFER_UUID_MAP` file instead of `blkid -U`.
 - **`_infer_kernel_type` checks `/var/db/xbps/`**: XBPS package database lives in `/var/db/xbps/`. Installed package plist files follow the pattern `.linux-lts-6.1.XXX_1.x86_64.plist`. The inference function uses `ls` patterns to detect kernel type.
 - **NVIDIA on Void requires nonfree repo**: The `nvidia` driver package is in the nonfree repository. If the user selects NVIDIA but didn't enable nonfree, `_install_nvidia_drivers()` auto-enables the nonfree repo to prevent a confusing install failure.
-- **Dual-boot partition detection with `sfdisk --append`**: When creating a new partition in free space for dual-boot, `sfdisk --append` may assign a different partition number than expected. After `disk_execute_plan()`, the installer verifies `ROOT_PARTITION` exists and re-scans if necessary.
+- **Dual-boot root partition (Forgejo nixos#3)**: never compute the number of the partition `sfdisk --append` creates. It takes the first free one, so with partitions 1, 2, 4 it is 3, while "count + 1" and "last line of the dump" are both 4 — somebody else's data. `disk_plan_dualboot` plans only the append; `_disk_resolve_appended_root` compares the partition table from right before and after it (`sfdisk --dump`, not `lsblk`: udev re-reads the table and the kernel briefly loses partitions) and aborts unless exactly one is new; LUKS and mkfs are queued after that. `tests/test_dualboot_partition.sh` runs this with the real `sfdisk` on an image file.
+- **Answers from an earlier pass through `screen_disk_select`** are unset once a scheme is chosen: a partition the user refused to `ERASE` stayed in `ROOT_PARTITION` and was formatted after choosing "new".
+- **Swap partition**: the disk plan formats it and `mount_filesystems` switches it on, so the `swap` phase must leave an active or already formatted one alone (`swap_is_active`, void#42).
 - **os-prober mount/unmount cycle**: For accurate GRUB dual-boot detection, other OS partitions must be mounted before `grub-mkconfig`. The installer mounts detected OS partitions read-only in `/mnt/osprober-*`, runs grub-mkconfig, then unmounts them. Missing this step causes os-prober to miss Windows/Linux entries.
 - **`blkid` parsing without `eval`**: The ESP detection code in `hardware.sh` parses `blkid -o export` output line-by-line using `read` and `case` instead of `eval` — safe against injection via partition labels.
 - **Secure Boot shim download requires network**: `_setup_shim()` downloads shim RPM from Fedora koji. If network fails in chroot, `try` provides recovery. The shim is extracted with `bsdtar` (libarchive, in Void base).
@@ -900,7 +904,7 @@ Core is mature and at near-parity with the working Gentoo reference installer (`
 All audit-identified gaps have been remediated:
 
 1. **Architecture guard** — `is_supported_arch()` in `lib/utils.sh`; gated FIRST in `tui/welcome.sh` (before anything touches the disk), `TUI_ABORT` on non-x86_64.
-2. **Dual-boot partition number** — `lib/disk.sh` now derives the new partition from the *highest existing partition number + 1* via `lsblk`+`awk` (robust under `set -o pipefail`, `|| max_num=0` fallback); `disk_execute_plan` rescan still corrects if `sfdisk --append` differs.
+2. **Dual-boot partition number** — not computed any more: the new partition is found by comparing the partition list before and after `sfdisk --append` (see "Dual-boot root partition" above).
 3. **`tee`/`pipefail` exit code** — `try()` (`lib/utils.sh`) uses `if "$@" | tee …; then 0; else ${PIPESTATUS[0]}` so the command's real exit code is captured, not `tee`'s.
 4. **Download authenticity** — `void_mirror()` coerces http→https (every ROOTFS/XBPS consumer uses it); `validate_config` rejects non-http(s) `MIRROR_URL`; shim path is HTTPS-only with RPM/PE magic + size checks and an optional enforced `_SHIM_FEDORA_SHA256` pin (empty by default — see comment in `lib/secureboot.sh`).
 5. **Resume robustness** — `tui/progress.sh` no longer silences the early mount (guards on `-b ROOT_PARTITION`, warns visibly); the chroot phase always re-mounts ESP + refreshes the installer copy + DNS before `chroot_setup`.

@@ -147,6 +147,38 @@ assert_eq "vendor is unknown or empty" "1" "$( [[ -z "${GPU_VENDOR}" || "${GPU_V
 unset -f lspci
 
 echo ""
+echo "=== Drivers: what each GPU_VENDOR installs ==="
+
+# An unrecognized card used to install nothing, without a word, while the
+# summary promised mesa-dri. Without it the SDDM greeter has no OpenGL at all,
+# not even software rendering: it exits and leaves a black screen (void#38).
+source "${LIB_DIR}/desktop.sh"
+_gpu_pkgs() {
+    (
+        GPU_VENDOR="$1" HYBRID_GPU="${2:-no}" IGPU_VENDOR="${3:-}"
+        # Writes to /etc, so only its package name is recorded here
+        _install_nvidia_drivers() { echo nvidia; }
+        try() { shift; [[ "$1 $2" == "xbps-install -y" ]] && echo "${*:3}"; }
+        einfo() { :; }; ewarn() { :; }
+        _install_gpu_drivers | paste -sd' ' -
+    )
+}
+assert_eq "unknown"  "mesa-dri" "$(_gpu_pkgs unknown)"
+assert_eq "none"     "mesa-dri" "$(_gpu_pkgs none)"
+assert_eq "empty"    "mesa-dri" "$(_gpu_pkgs "")"
+assert_eq "amd"      "mesa-dri vulkan-loader mesa-vulkan-radeon" "$(_gpu_pkgs amd)"
+assert_eq "intel"    "mesa-dri vulkan-loader mesa-vulkan-intel intel-video-accel" "$(_gpu_pkgs intel)"
+assert_eq "nvidia"   "nvidia" "$(_gpu_pkgs nvidia)"
+assert_eq "intel + nvidia" "mesa-dri vulkan-loader mesa-vulkan-intel intel-video-accel nvidia" \
+    "$(_gpu_pkgs nvidia yes intel)"
+
+# The summary shows GPU_DRIVER, so it has to name what really gets installed.
+source "${SCRIPT_DIR}/tui/gpu_config.sh"
+assert_eq "choosing 'none' in the wizard: the summary says mesa-dri" "none/mesa-dri" \
+    "$( dialog_msgbox() { :; }; dialog_menu() { echo none; }
+        screen_gpu_config >/dev/null 2>&1; echo "${GPU_VENDOR}/${GPU_DRIVER}" )"
+
+echo ""
 echo "=== Config plumbing ==="
 
 for var in HYBRID_GPU IGPU_VENDOR IGPU_DEVICE_NAME DGPU_VENDOR DGPU_DEVICE_NAME \

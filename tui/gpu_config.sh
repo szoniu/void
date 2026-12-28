@@ -54,7 +54,7 @@ screen_gpu_config() {
         "nvidia"  "NVIDIA proprietary drivers (requires nonfree repo)" \
         "amdgpu"  "AMD open source (mesa-dri)" \
         "intel"   "Intel open source (mesa-dri)" \
-        "none"    "No GPU driver (framebuffer only)") \
+        "none"    "No specific driver (mesa-dri, software rendering)") \
         || return "${TUI_BACK}"
 
     case "${choice}" in
@@ -100,7 +100,7 @@ Use the open kernel module?" \
             ;;
         none)
             GPU_VENDOR="none"
-            GPU_DRIVER="none"
+            GPU_DRIVER="mesa-dri"
             GPU_USE_NVIDIA_OPEN="no"
             HYBRID_GPU="no"
             IGPU_VENDOR="" ; IGPU_DEVICE_NAME=""

@@ -644,6 +644,34 @@ assert_eq "zramen czyta zstd, rozmiar domyślny" "zstd/domyślny" "$(_zram_effec
 assert_eq "drugi przebieg bez duplikatu" "1" "$(grep -c '^export ZRAM_COMP_ALGORITHM=' "${zroot}/etc/sv/zramen/conf")"
 
 echo ""
+echo "=== Swap partition: formatted once, switched on once (void#42) ==="
+
+# The disk plan runs mkswap and mount_filesystems runs swapon, long before the
+# swap phase. Doing either again fails on the active partition and stops the
+# install at the recovery menu.
+# _swap_cmds <active|-> <signature|-> <function> — what the function would run
+_swap_cmds() {
+    (
+        DRY_RUN=0 SWAP_TYPE=partition SWAP_PARTITION=/dev/testdisk2 FILESYSTEM=ext4
+        MOUNTPOINT="${TMP_ROOT}/swap-mnt" ROOT_PARTITION=/dev/testdisk3 ESP_PARTITION=/dev/testdisk1
+        active="$1" signature="$2"
+        swapon() { [[ "${active}" == active ]] && echo /dev/testdisk2; return 0; }
+        blkid() { [[ "${signature}" == - ]] && return 2; echo "${signature}"; }
+        mountpoint() { return 0; }
+        try() { shift; echo "$*"; }
+        einfo() { :; }; ewarn() { :; }
+        source "${LIB_DIR}/disk.sh"
+        "$3" | paste -sd'|' -
+    )
+}
+assert_eq "active: neither mkswap nor swapon" "" "$(_swap_cmds active swap swap_setup)"
+assert_eq "formatted but off: only swapon" "swapon /dev/testdisk2" "$(_swap_cmds - swap swap_setup)"
+assert_eq "raw partition (manual scheme): mkswap, then swapon" \
+    "mkswap /dev/testdisk2|swapon /dev/testdisk2" "$(_swap_cmds - - swap_setup)"
+assert_eq "mounting switches the swap on" "swapon /dev/testdisk2" "$(_swap_cmds - swap mount_filesystems)"
+assert_eq "mounting again (resume) does not repeat swapon" "" "$(_swap_cmds active swap mount_filesystems)"
+
+echo ""
 echo "=== Results ==="
 echo "Passed: ${PASS}"
 echo "Failed: ${FAIL}"

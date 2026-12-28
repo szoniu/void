@@ -198,7 +198,7 @@ disk_plan_dualboot
 
 plan_text=$(_get_plan_text)
 assert_contains "Dualboot+shrink has NTFS shrink" "Shrink NTFS filesystem" "${plan_text}"
-assert_contains "Dualboot+shrink has root format" "ext4" "${plan_text}"
+assert_not_contains "Dualboot+shrink plans no mkfs before the partition is known" "Format root" "${plan_text}"
 assert_contains "Dualboot+shrink has sfdisk append" "free space" "${plan_text}"
 
 echo ""
@@ -212,7 +212,7 @@ disk_plan_dualboot
 
 plan_text=$(_get_plan_text)
 assert_not_contains "No-shrink dualboot has no NTFS shrink" "Shrink NTFS filesystem" "${plan_text}"
-assert_contains "No-shrink dualboot has root format" "ext4" "${plan_text}"
+assert_not_contains "No-shrink dualboot plans no mkfs before the partition is known" "Format root" "${plan_text}"
 
 echo ""
 echo "=== Test: CONFIG_VARS includes shrink variables ==="

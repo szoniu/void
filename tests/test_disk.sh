@@ -215,12 +215,11 @@ _MISSING_DEV=/dev/sda3
 out=$(_wait_for_planned_partitions 2>&1) || true
 assert_contains "missing node aborts via die" "DIED:" "${out}"
 
-# ...except for the documented dual-boot case, where sfdisk --append may renumber
-# and the rescan below handles it.
+# Dual-boot is no exception: the new partition has been identified by the time
+# this runs, so a missing one is never "just a different number".
 PARTITION_SCHEME=dual-boot
 out=$(_wait_for_planned_partitions 2>&1) || true
-assert_true "dual-boot root partition warns instead of dying" \
-    test -z "$(grep -o 'DIED:' <<< "${out}" || true)"
+assert_contains "a missing root partition is fatal in dual-boot too" "DIED:" "${out}"
 
 # ...but a missing ESP is still fatal, even in dual-boot.
 _MISSING_DEV=/dev/sda1
