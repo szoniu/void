@@ -651,7 +651,8 @@ Third TUI backend alongside `dialog` and `whiptail`. Static binary bundled in re
   Enter into a line feed: pressed before gum took the terminal over, it waited as Ctrl+J, "down" to `gum choose`, and
   the next Enter confirmed the wrong item. `_gum_ask` runs `stty -icrnl` before the drain and puts the state back after
   every answer, Esc and failure; `restore_terminal` in the exit trap does it for Ctrl-C. Leaving `-icrnl` on would hang
-  the plain prompts (`read -r` never sees an end of line). An answer within 300 ms shows the window again, at most twice.
+  the plain prompts (`read -r` never sees an end of line). An answer within 300 ms of
+  gum's start (measured with `gum --version`, it depends on the load) shows the window again, at most twice.
 
 ### Hybrid GPU & ASUS ROG detection
 
@@ -748,7 +749,7 @@ bash tests/test_preset_wizard.sh  # Preset skip, way back, package list, GECOS, 
 bash tests/shellcheck.sh         # Static analysis / lint (needs shellcheck)
 ```
 
-All tests are standalone — they do not require root or hardware. They use `DRY_RUN=1` and `NON_INTERACTIVE=1`. The full suite is 24 functional files (1209 assertions) + `shellcheck.sh` (lints all 76 `.sh` files; needs `shellcheck` installed).
+All tests are standalone — they do not require root or hardware. They use `DRY_RUN=1` and `NON_INTERACTIVE=1`. The full suite is 24 functional files (1211 assertions) + `shellcheck.sh` (lints all 76 `.sh` files; needs `shellcheck` installed).
 
 Real disks only in a virtual machine: `tests/e2e/vm.sh` (QEMU, live ISO, any number of disks; their order decides who is `/dev/vda`).
 
