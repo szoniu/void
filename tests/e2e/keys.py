@@ -40,6 +40,7 @@ def main():
     fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 45, 110, 0, 0))
 
     seen, end, code = b"", time.time() + a.t, 124
+    entered = 0  # when Enter was sent and nothing has come back since
     while time.time() < end:
         if select.select([fd], [], [], 0.7)[0]:
             try:
@@ -53,17 +54,24 @@ def main():
             sys.stdout.buffer.write(text)
             sys.stdout.flush()
             seen += text
+            if text.strip():  # not just the echo of our own Enter
+                entered = 0
             if until and until.search(seen):
                 code = 0
                 break
             continue
         # Quiet for a moment: the dialog is drawn and waits
+        if entered and time.time() - entered > 3:
+            # The installer drops keys pressed before a dialog is ready
+            os.write(fd, b"\r")
+            entered = time.time()
         for pattern, answer in keys:
             if pattern.search(seen):
                 seen = b""
                 for c in answer:          # one by one, like a person
                     os.write(fd, bytes([c]))
                     time.sleep(0.03)
+                entered = time.time() if answer == b"\r" else 0
                 break
     if code in (0, 124):
         try:

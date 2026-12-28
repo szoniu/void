@@ -57,7 +57,7 @@ if [[ -n "${OLD}" ]]; then
     say "The old installer, disks swapped (on copies)"
     vm copy target target-old; vm copy other other-old
     vm live target-old other-old; vm upload "${OLD}"
-    K=(-k 'Data Recovered=\r' -k 'Resume Installation=\r' -k 'Command Failed=\x03')
+    K=(-k 'Press any key=\r' -k 'Resume Installation=\r')
     keys 100 "${IN_CHROOT}" bash /root/void/install.sh --resume | grep -a -E 'Found|mounted|FAILED' | tail -5 || true
     vm ssh 'findmnt -nro SOURCE,TARGET /mnt/void; ls /mnt/void' | paste -sd' ' || true
     # The old installer has no guest.sh of its own
@@ -88,15 +88,15 @@ if [[ "${KIND}" == luks ]]; then
 fi
 
 say "--resume"
-K=(-k "vda2 is encrypted=${PASSPHRASE}"'\r' -k 'Data Recovered=\r' -k 'Resume Installation=\r')
+K=(-k "vda2 is encrypted=${PASSPHRASE}"'\r' -k 'Press any key=\r' -k 'Resume Installation=\r')
 keys 420 "${IN_CHROOT}" bash /root/void/install.sh --resume > "${VM_DIR}/resume.txt" && rc=0 || rc=$?
 grep -a -E 'Found|Disk:|EFI:|is /dev|is now|now \(' "${VM_DIR}/resume.txt" | sort -u | head -12 || true
 check "goes on to the chroot phase" 0 "${rc}"
-check "root of the target disk is mounted" "/dev/vda" "$(vm ssh 'lsblk -nsrpo NAME,TYPE $(findmnt -nro SOURCE /mnt/void | sed "s/\[.*//") | awk "\$2 == \"disk\" { print \$1 }"')"
-check "with its ESP" "/dev/vda1" "$(vm ssh 'findmnt -nro SOURCE /mnt/void/boot/efi')"
+check "root of the target disk is mounted" "/dev/vda" "$(vm ssh 'mountpoint -q /mnt/void && lsblk -nsrpo NAME,TYPE $(findmnt -nro SOURCE /mnt/void | sed "s/\[.*//") | awk "\$2 == \"disk\" { print \$1 }"' || true)"
+check "with its ESP" "/dev/vda1" "$(vm ssh 'findmnt -nro SOURCE /mnt/void/boot/efi' || true)"
 check "nothing of the other disk is mounted" "" "$(vm ssh 'findmnt -nro TARGET | while read -r t; do findmnt -nro SOURCE "$t"; done | grep vdb' || true)"
 check "the saved config has the names of today" "ESP_PARTITION='/dev/vda1' TARGET_DISK='/dev/vda'" \
-    "$(vm ssh "grep -E '^(TARGET_DISK|ESP_PARTITION)=' /mnt/void/tmp/void-installer.conf | sort | paste -sd' '")"
+    "$(vm ssh "grep -E '^(TARGET_DISK|ESP_PARTITION)=' /mnt/void/tmp/void-installer.conf | sort | paste -sd' '" || true)"
 check "the other disk is untouched" "${other}" "$(guest sums other)"
 vm stop
 if [[ ${BAD} -eq 0 ]]; then echo "ALL PASSED"; else echo "FAILED"; exit 1; fi

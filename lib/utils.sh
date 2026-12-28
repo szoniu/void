@@ -261,6 +261,10 @@ checkpoint_set() {
     local name="$1"
     local meta="${2:-}"
     mkdir -p "${CHECKPOINT_DIR}"
+    # What the checkpoint stands for goes to the disk first. After a power cut the
+    # checkpoint of the ROOTFS was there, but 1174 of its files were empty, bash
+    # among them, and --resume had no shell to go on with.
+    sync -f "${CHECKPOINT_DIR}" 2>/dev/null || sync
     if [[ -n "${meta}" ]]; then
         printf '%s\n' "${meta}" > "${CHECKPOINT_DIR}/${name}"
     else

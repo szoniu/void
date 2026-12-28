@@ -111,6 +111,19 @@ rm -rf "${TEST_TMPDIR}"
 rm -f "${LOG_FILE}"
 
 echo ""
+echo "=== Test: data goes to the disk before the checkpoint ==="
+# A checkpoint that survives a power cut without its data makes --resume skip a
+# phase whose files are empty
+out=$(
+    CHECKPOINT_DIR="$(mktemp -d)"
+    sync() { echo "sync $* $([[ -e "${CHECKPOINT_DIR}/rootfs_extract" ]] && echo after || echo before)"; }
+    checkpoint_set rootfs_extract 2>/dev/null
+    rm -rf "${CHECKPOINT_DIR}"
+)
+assert_eq "sync of that filesystem comes first" "before" "${out##* }"
+assert_eq "…and only of that one" "sync -f" "$(cut -d' ' -f1,2 <<< "${out}")"
+
+echo ""
 echo "=== Results ==="
 echo "Passed: ${PASS}"
 echo "Failed: ${FAIL}"
