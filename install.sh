@@ -85,8 +85,7 @@ source "${DATA_DIR}/mirrors.sh"
 cleanup() {
     local rc=$?
 
-    # Restore terminal echo (gum backend may disable it)
-    stty echo </dev/tty 2>/dev/null || true
+    restore_terminal
     remove_bundled_gum
 
     # Restore stderr if it was redirected to log file (fd 4 saved by screen_progress)

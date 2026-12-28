@@ -647,6 +647,11 @@ Third TUI backend alongside `dialog` and `whiptail`. Static binary bundled in re
 - Desc→tag mapping via parallel arrays (gum 0.17.0 `--label-delimiter` is broken)
 - Phantom ESC detection: `EPOCHREALTIME` with 150ms threshold, 3 retries then text fallback
 - Terminal response handling: `COLORFGBG="15;0"`, `stty -echo`, `_gum_drain_tty()`
+- **`_gum_ask` is the only place that starts gum to ask something** (void#54). A terminal in its normal mode turns
+  Enter into a line feed: pressed before gum took the terminal over, it waited as Ctrl+J, "down" to `gum choose`, and
+  the next Enter confirmed the wrong item. `_gum_ask` runs `stty -icrnl` before the drain and puts the state back after
+  every answer, Esc and failure; `restore_terminal` in the exit trap does it for Ctrl-C. Leaving `-icrnl` on would hang
+  the plain prompts (`read -r` never sees an end of line). An answer within 300 ms shows the window again, at most twice.
 
 ### Hybrid GPU & ASUS ROG detection
 
@@ -737,12 +742,13 @@ bash tests/test_hybrid_gpu.sh    # GPU classification, hybrid setups, NVIDIA gen
 bash tests/test_peripherals.sh   # Peripheral opt-ins, resume recovery, Flatpak wiring
 bash tests/test_system.sh        # Service enablement, sudo drop-in, chroot leftovers
 bash tests/test_live_iso.sh       # Live ISO xbps/tools, gum preselection (real gum in a pty)
+bash tests/test_gum_keys.sh       # Enter pressed before a gum window is there; terminal restored on every way out
 bash tests/test_secrets.sh        # Password hashes: not in the log, not in argv; log and preset 0600
 bash tests/test_preset_wizard.sh  # Preset skip, way back, package list, GECOS, btrfs layouts, GRUB rootflags
 bash tests/shellcheck.sh         # Static analysis / lint (needs shellcheck)
 ```
 
-All tests are standalone — they do not require root or hardware. They use `DRY_RUN=1` and `NON_INTERACTIVE=1`. The full suite is 23 functional files (1176 assertions) + `shellcheck.sh` (lints all 75 `.sh` files; needs `shellcheck` installed).
+All tests are standalone — they do not require root or hardware. They use `DRY_RUN=1` and `NON_INTERACTIVE=1`. The full suite is 24 functional files (1209 assertions) + `shellcheck.sh` (lints all 76 `.sh` files; needs `shellcheck` installed).
 
 Real disks only in a virtual machine: `tests/e2e/vm.sh` (QEMU, live ISO, any number of disks; their order decides who is `/dev/vda`).
 
