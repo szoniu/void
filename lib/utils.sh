@@ -380,10 +380,19 @@ is_on_partition() {
 # mounts_of — Where the devices listed in $1 (one per line) are mounted
 # As in /proc/mounts: a space is written \040. Not lsblk MOUNTPOINT: for a btrfs
 # with subvolumes that shows one mount out of many, and it need not be `/`.
+# The source is whatever name the mount was made with, /dev/disk/by-uuid/... for
+# the root of some distributions, so both sides are resolved first.
 mounts_of() {
-    awk -v list="$1" '
-        BEGIN { n = split(list, d, "\n"); for (i = 1; i <= n; i++) if (d[i] != "") on[d[i]] = 1 }
-        ($1 in on) { print $2 }' "${PROC_MOUNTS:-/proc/mounts}" 2>/dev/null
+    local dev source target _rest
+    local -A wanted=()
+    while IFS= read -r dev; do
+        if [[ -n "${dev}" ]]; then wanted["$(readlink -f "${dev}" 2>/dev/null || echo "${dev}")"]=1; fi
+    done <<< "$1"
+    while read -r source target _rest; do
+        [[ "${source}" == /* ]] || continue
+        source=$(readlink -f "${source}" 2>/dev/null || echo "${source}")
+        if [[ -n "${source}" && -n "${wanted[${source}]:-}" ]]; then echo "${target}"; fi
+    done < "${PROC_MOUNTS:-/proc/mounts}"
 }
 
 # same_device — do two paths name the same device?

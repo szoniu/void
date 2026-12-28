@@ -100,8 +100,11 @@ _is_resumable() {
 }
 
 # _copy_resume_data — Bring checkpoints, the config and fstab off the disk
+# $1 — UUID of the filesystem, $2 — its root directory
 _copy_resume_data() {
-    local root="$1"
+    local root="$2"
+    # Asked again here: the scan has looked at an earlier mount of it
+    _is_resumable "$1" "${root}" || return 1
 
     # A stale working set must not mix with the one from the disk
     rm -rf "${CHECKPOINT_DIR}"
@@ -116,7 +119,13 @@ _copy_resume_data() {
         # that could belong to somebody else, or be a link to another place.
         rm -f "${CONFIG_FILE}"
         ( umask 077; cp "${root}${CONFIG_ON_TARGET}" "${CONFIG_FILE}" ) || return 1
-        RESUME_HAS_CONFIG=1
+        # TARGET_DISK comes first, so a file cut off further on still has it
+        if bash -n "${CONFIG_FILE}" 2>/dev/null; then
+            RESUME_HAS_CONFIG=1
+        else
+            ewarn "The config on the disk is damaged — working it out from the installed system"
+            rm -f "${CONFIG_FILE}"
+        fi
     fi
     return 0
 }
@@ -172,7 +181,7 @@ _take_candidate() {
             if [[ "${entry%% *}" == "${part}" ]]; then break; fi
         done
     fi
-    if ! with_installed_root "${entry%% *}" "${entry##* }" _copy_resume_data; then
+    if ! with_installed_root "${entry%% *}" "${entry##* }" _copy_resume_data "$(get_uuid "${entry%% *}" || true)"; then
         RESUME_PROBLEM="The installation on ${entry%% *} was found, but its data cannot be read."
         return 1
     fi
@@ -217,7 +226,7 @@ _scan_encrypted() {
             locked+="${locked:+ }${part}"
             continue
         fi
-        if _scan_filesystems "${part}"; then return 0; fi
+        if _scan_filesystems "${part}"; then _SCAN_OPENED=1; return 0; fi
         luks_close
         _LUKS_PASSPHRASE=""
     done
@@ -257,7 +266,14 @@ try_resume_from_disk() {
 
     einfo "Scanning partitions for previous installation data..."
 
-    if _scan_filesystems || _scan_encrypted; then _take_candidate || true; fi
+    # 1 = a container is open only because the scan has opened it
+    _SCAN_OPENED=0
+    if _scan_filesystems || _scan_encrypted; then
+        if ! _take_candidate && [[ ${_SCAN_OPENED} -eq 1 ]]; then
+            luks_close
+            _LUKS_PASSPHRASE=""
+        fi
+    fi
     export RESUME_FOUND_PARTITION RESUME_FOUND_FSTYPE RESUME_HAS_CONFIG
 
     if [[ -z "${RESUME_FOUND_PARTITION}" ]]; then
@@ -444,7 +460,8 @@ declare -gA _RESUME_REMEMBERED=()
 resume_remember() {
     local var
     _RESUME_REMEMBERED=()
-    for var in ESP_PARTITION ESP_REUSE SWAP_PARTITION LUKS_PARTITION PARTITION_SCHEME BTRFS_SUBVOLUMES; do
+    for var in ESP_PARTITION ESP_REUSE SWAP_PARTITION LUKS_PARTITION PARTITION_SCHEME BTRFS_SUBVOLUMES \
+               LUKS_ALLOW_DISCARDS ENABLE_SNAPPER; do
         if [[ -n "${!var+x}" ]]; then _RESUME_REMEMBERED["${var}"]="${!var}"; fi
     done
 }
@@ -474,6 +491,10 @@ _btrfs_layout_on_disk() {
             if [[ -d "${mp}/${pairs[idx]}" ]]; then layout+="${layout:+:}${pairs[idx]}:${pairs[idx + 1]}"; fi
         done
         umount "${mp}" 2>/dev/null || umount -l "${mp}" 2>/dev/null || true
+    else
+        # Not the same as "there are none"
+        rmdir "${mp}" 2>/dev/null || true
+        return 1
     fi
     rmdir "${mp}" 2>/dev/null || true
     printf '%s' "${layout}"
@@ -485,12 +506,16 @@ resume_keep_layout() {
     FILESYSTEM="${RESUME_FOUND_FSTYPE}"
     LUKS_ENABLED="no"
     LUKS_PARTITION=""
+    # Decided in the first run and read back from the installed system
+    LUKS_ALLOW_DISCARDS="${_RESUME_REMEMBERED[LUKS_ALLOW_DISCARDS]:-${LUKS_ALLOW_DISCARDS:-no}}"
+    ENABLE_SNAPPER="${_RESUME_REMEMBERED[ENABLE_SNAPPER]:-${ENABLE_SNAPPER:-no}}"
     luks_from_mapping "${RESUME_FOUND_PARTITION}" || LUKS_ALLOW_DISCARDS="no"
 
     if [[ "${FILESYSTEM}" == "btrfs" ]]; then
         resume_recall BTRFS_SUBVOLUMES
         if [[ -z "${BTRFS_SUBVOLUMES+x}" ]]; then
-            BTRFS_SUBVOLUMES=$(_btrfs_layout_on_disk "${RESUME_FOUND_PARTITION}")
+            BTRFS_SUBVOLUMES=$(_btrfs_layout_on_disk "${RESUME_FOUND_PARTITION}") || \
+                die "Cannot read the subvolumes of ${RESUME_FOUND_PARTITION}. Nothing was changed."
         fi
     else
         unset BTRFS_SUBVOLUMES

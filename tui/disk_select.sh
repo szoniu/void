@@ -616,11 +616,11 @@ You will then be asked to specify partition paths."
 
             # /dev/vg0/root and /dev/disk/by-id/... are links; --resume compares
             # with the names lsblk shows
-            local var
+            local var name
             for var in ESP_PARTITION ROOT_PARTITION SWAP_PARTITION; do
-                if [[ -b "${!var:-}" ]]; then
-                    printf -v "${var}" '%s' "$(lsblk -dnpo PATH "${!var}" 2>/dev/null || echo "${!var}")"
-                fi
+                [[ -b "${!var:-}" ]] || continue
+                name=$(lsblk -dnpo PATH "${!var}" 2>/dev/null) || name=""
+                if [[ -n "${name}" ]]; then printf -v "${var}" '%s' "${name}"; fi
             done
 
             local esp_reuse

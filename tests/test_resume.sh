@@ -214,6 +214,9 @@ _disk sdb sdb1:vfat:E1 sdb2:ext4:R2; _install sdb2 "" 1; printf "ROOT_UUID='R2'\
 assert_eq "a config that belongs to another filesystem is passed over" "0 /dev/sdb2" "$(_resume)"
 _reset; _disk sda sda2:ext4:R1; _install sda2 "" 1; printf "TARGET_DI" > "${DEV}/sda2${CONFIG_ON_TARGET}"
 assert_eq "half a config (a crash while it was written) is no config" "1 /dev/sda2" "$(_resume)"
+_reset; _disk sda sda2:ext4:R1; _install sda2 "" 1
+printf "TARGET_DISK='/dev/sda'\nHOSTNAME='cut of" > "${DEV}/sda2${CONFIG_ON_TARGET}"
+assert_eq "…also when it is cut off further on" "1 /dev/sda2 no" "$(_resume) $([[ -e "${CONFIG_FILE}" ]] && echo yes || echo no)"
 
 echo "=== Two interrupted installations ==="
 # Choosing another disk in the wizard of --resume leaves the first one on purpose
@@ -223,6 +226,12 @@ assert_eq "asks which, and takes that one" "0 /dev/sdb2" "$(_resume)"
 assert_contains "…naming the disk and the host" "/dev/sda: from-disk, last step: " "$(cat "${T}/menu")"
 _two_found; dialog_menu() { return 1; }
 assert_eq "Cancel: code 3" "3 " "$(_resume)"
+# The config changed hands between the scan and the copy
+_two_found; dialog_menu() { rm "${DEV}/sdb2${CONFIG_ON_TARGET}"; ln -s /etc/hostname "${DEV}/sdb2${CONFIG_ON_TARGET}"; echo /dev/sdb2; }
+assert_eq "what the scan has seen is checked again before it is copied" "3 " "$(_resume)"
+_reset; _disk sda sda2:crypto_LUKS:L1; _install sda2 "" 1; echo sda2 > "${T}/answers"
+( _copy_resume_data() { return 1; }; _resume ) > "${T}/out"
+assert_eq "data that cannot be read: the container opened for the scan is closed" "3  0" "$(cat "${T}/out") $(wc -l < "${OPENED}")"
 _two_found; dialog_menu() { echo "asked" > "${T}/menu"; echo /dev/sdb2; }; rm -f "${T}/menu"
 assert_eq "unattended: code 3 instead of a guess" "3  " "$(NON_INTERACTIVE=1 _resume) $(cat "${T}/menu" 2>/dev/null || true)"
 unset -f dialog_menu
@@ -380,7 +389,7 @@ _layout() {
     (
         _reset; _crypt; mkdir -p "${DEV}/sdb2/@" "${DEV}/sdb2/@home" "${DEV}/sdb3/usr"
         RESUME_FOUND_PARTITION="$1" RESUME_FOUND_FSTYPE="$2"; shift 2
-        unset BTRFS_SUBVOLUMES; for v in "$@"; do printf -v "${v%%=*}" '%s' "${v#*=}"; done
+        unset BTRFS_SUBVOLUMES LUKS_ALLOW_DISCARDS ENABLE_SNAPPER; for v in "$@"; do printf -v "${v%%=*}" '%s' "${v#*=}"; done
         resume_remember
         FILESYSTEM=btrfs BTRFS_SUBVOLUMES="${ANSWER-${BTRFS_DEFAULT_SUBVOLUMES}}" ENABLE_SNAPPER=yes LUKS_ENABLED=yes LUKS_PARTITION="" LUKS_ALLOW_DISCARDS=yes
         resume_keep_layout
@@ -392,6 +401,10 @@ assert_eq "encrypted: the partition comes from the mapping" "xfs [none] snapper=
 # Mounted without @home, the user's files would go into @ and vanish at boot
 assert_eq "btrfs, layout lost: the subvolumes that are there" "btrfs [@:/:@home:/home] snapper=no luks=no: trim=no" "$(_layout /dev/sdb2 btrfs)"
 assert_eq "…also when the screen said 'no subvolumes'" "btrfs [@:/:@home:/home] snapper=no luks=no: trim=no" "$(ANSWER="" _layout /dev/sdb2 btrfs)"
+rc=0; ( mount() { return 32; }; _layout /dev/sdb2 btrfs ) > "${T}/out" 2>/dev/null || rc=$?
+assert_eq "btrfs that cannot be read: stop, not 'no subvolumes'" "1 " "${rc} $(cat "${T}/out")"
+assert_eq "TRIM and snapshots decided in the first run stay" "btrfs [@:/:@snapshots:/.snapshots] snapper=no luks=yes:/dev/sdc2 trim=no" \
+    "$(_layout "/dev/mapper/${NAME}" btrfs "BTRFS_SUBVOLUMES=@:/:@snapshots:/.snapshots" LUKS_ALLOW_DISCARDS=no ENABLE_SNAPPER=no)"
 assert_eq "btrfs without subvolumes: none are created next to it" "btrfs [] snapper=no luks=no: trim=no" "$(_layout /dev/sdb3 btrfs)"
 assert_eq "layout known from fstab: kept" "btrfs [@:/:@snapshots:/.snapshots] snapper=yes luks=no: trim=no" \
     "$(_layout /dev/sdb2 btrfs "BTRFS_SUBVOLUMES=@:/:@snapshots:/.snapshots")"

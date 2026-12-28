@@ -121,7 +121,7 @@ _swapfile() {
     mkswap "${MOUNTPOINT}/var/swapfile" >/dev/null
     chroot "${MOUNTPOINT}" /usr/bin/swapon /var/swapfile
     echo "SEEN $(awk 'NR > 1 { print $1 }' /proc/swaps)"
-    SWAP_TYPE=file; unmount_filesystems
+    unmount_filesystems
 }
 ok "installed, switched on, unmounted" 0 "$(step _swapfile)"
 has "…from outside it is under the mount point" "SEEN ${MOUNTPOINT}/var/swapfile" "$(cat "${T}/step")"
