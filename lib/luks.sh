@@ -236,7 +236,10 @@ luks_grub_cmdline() {
 
     local params="rd.luks.uuid=${luks_uuid}"
     if [[ -f "${LUKS_KEYFILE_TARGET}" ]]; then
-        params+=" rd.luks.key=${LUKS_KEYFILE_TARGET}"
+        # ":/" = the key is in the initramfs itself. Without it dracut (parse-keydev.sh)
+        # writes a udev rule that mounts every block device, other systems' included,
+        # to look for the file there (void#53).
+        params+=" rd.luks.key=${LUKS_KEYFILE_TARGET}:/"
     fi
     # Deliberately the valueless form, not `rd.luks.allow-discards=${luks_uuid}`.
     # dracut's per-UUID filter is broken on the non-systemd path Void boots

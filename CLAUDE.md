@@ -401,6 +401,8 @@ docelowy okablowuje `lib/luks.sh` (faza chroot, po kernelu a przed bootloaderem)
   `/boot`, initramfs pytałby ponownie o roota). Jest bezpieczny **tylko** dlatego,
   że initramfs leży na zaszyfrowanym roocie — `_luks_keyfile_is_safe()` odmawia,
   gdy `BOOT_PARTITION` jest ustawione (osobny, niezaszyfrowany `/boot`).
+- **`rd.luks.key` musi się kończyć na `:/`** (void#53): dopiero to znaczy „klucz leży w initramfs”. Bez tego
+  dracut zakłada regułę udev, która przy starcie montuje każde urządzenie blokowe, także cudze, w poszukiwaniu pliku.
 - **Kolejność w planie jest krytyczna:** `luksFormat` → `luksOpen` → `mkfs`.
   mkfs przed otwarciem kontenera nadpisałby nagłówek LUKS.
 - **TRIM na zaszyfrowanym roocie jest OPT-IN** (`LUKS_ALLOW_DISCARDS`, domyślnie
@@ -742,7 +744,7 @@ bash tests/test_preset_wizard.sh  # Preset skip, way back, package list, GECOS, 
 bash tests/shellcheck.sh         # Static analysis / lint (needs shellcheck)
 ```
 
-All tests are standalone — they do not require root or hardware. They use `DRY_RUN=1` and `NON_INTERACTIVE=1`. The full suite is 23 functional files (1176 assertions) + `shellcheck.sh` (lints all 75 `.sh` files; needs `shellcheck` installed).
+All tests are standalone — they do not require root or hardware. They use `DRY_RUN=1` and `NON_INTERACTIVE=1`. The full suite is 23 functional files (1179 assertions) + `shellcheck.sh` (lints all 75 `.sh` files; needs `shellcheck` installed).
 
 Real disks only in a virtual machine: `tests/e2e/vm.sh` (QEMU, live ISO, any number of disks; their order decides who is `/dev/vda`).
 
