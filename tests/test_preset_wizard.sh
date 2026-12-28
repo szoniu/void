@@ -287,6 +287,23 @@ assert_eq "pusty układ, ale @ przygotował użytkownik: montowane @ i zapisane 
     "mount /dev/fake2 T|umount|mount -o subvol=@,compress=zstd,noatime /dev/fake2 T
 układ=[@:/]" "$(_btrfs_mounts 1)"
 
+# Drugi przebieg w tej samej sesji: root jest już zamontowany, a plik
+# konfiguracji kreatora nadal mówi o pustym układzie.
+_remounted() {
+    (
+        MOUNTPOINT="${TEST_TMPDIR}/target"; mkdir -p "${MOUNTPOINT}"
+        DRY_RUN=0 FILESYSTEM=btrfs ROOT_PARTITION=/dev/fake2 ESP_PARTITION=/dev/fake1 SWAP_TYPE=zram
+        BTRFS_SUBVOLUMES=""
+        mountpoint() { return 0; }
+        eval "findmnt() { echo 'rw,noatime,subvolid=256,subvol=$1'; }"
+        mount() { :; }
+        mount_filesystems >/dev/null 2>&1
+        echo "[${BTRFS_SUBVOLUMES}]"
+    )
+}
+assert_eq "root już zamontowany z @: układ to mówi"       "[@:/]" "$(_remounted /@)"
+assert_eq "root już zamontowany bez subwolumenu: pusty"   "[]"    "$(_remounted /)"
+
 # Reszta instalatora pyta o to jedną funkcją. Brak zmiennej = nikt nie
 # wybierał = domyślny układ; tylko jawnie pusta oznacza brak subwolumenów.
 _on_at() { btrfs_root_on_subvolume && echo tak || echo nie; }
@@ -370,6 +387,19 @@ _shrink_run() {
 }
 assert_eq "dual-boot ze zmniejszaniem: czekanie dopiero po ostatnim sfdisk" \
     "sfdisk inne sfdisk czekaj:/dev/nieistnieje1 czekaj:/dev/nieistnieje4 inne" "$(_shrink_run)"
+
+# Partycja wymiany podana wcześniej w trybie manual nie należy do planu auto:
+# czekanie na nią przerywało instalację już po zapisaniu nowej tablicy.
+_stale_plan() {
+    (
+        TARGET_DISK=/dev/nieistnieje FILESYSTEM=ext4 SWAP_TYPE=zram PARTITION_SCHEME=auto
+        LUKS_ENABLED=no ENCRYPTION=none
+        SWAP_PARTITION=/dev/stary5 LUKS_PARTITION=/dev/stary6
+        disk_plan_auto >/dev/null 2>&1
+        echo "swap=[${SWAP_PARTITION}] luks=[${LUKS_PARTITION}]"
+    )
+}
+assert_eq "plan auto nie dziedziczy starych partycji" "swap=[] luks=[]" "$(_stale_plan)"
 
 # ---------------------------------------------------------------------------
 echo "=== GRUB: rootflags dopisane, parametry LUKS zostają ==="
