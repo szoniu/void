@@ -23,6 +23,7 @@ export NON_INTERACTIVE=1
 source "${LIB_DIR}/constants.sh"
 source "${LIB_DIR}/logging.sh"
 source "${LIB_DIR}/utils.sh"
+source "${LIB_DIR}/resume.sh"
 source "${LIB_DIR}/dialog.sh"
 source "${LIB_DIR}/config.sh"
 source "${LIB_DIR}/disk.sh"
@@ -72,6 +73,20 @@ STUB
 chmod +x "${STUBS}"/*
 export PATH="${STUBS}:${PATH}"
 
+# The kernel learns the new table from partprobe — unless a scenario says that
+# something keeps the disk busy.
+export SYSFS_BLOCK="${TEST_TMPDIR}/sys"
+cat > "${STUBS}/partprobe" <<STUB
+#!/usr/bin/env bash
+[[ -z "\${KERNEL_BUSY:-}" ]] || exit 1
+rm -rf "${SYSFS_BLOCK}"
+"${SFDISK}" --dump "\$1" | sed -n 's|^\([^ ]*\) *: *start= *\([0-9]*\), *size= *\([0-9]*\).*|\1 \2 \3|p' | \
+while read -r part start size; do
+    mkdir -p "${SYSFS_BLOCK}/\${part##*/}"
+    echo "\${start}" > "${SYSFS_BLOCK}/\${part##*/}/start"
+    echo "\${size}" > "${SYSFS_BLOCK}/\${part##*/}/size"
+done
+STUB
 cleanup_target_disk() { :; }
 wait_for_block_device() { return 0; }
 sleep() { :; }
@@ -189,6 +204,10 @@ assert_eq "... with a reason" "said why, partitions: 3" "$(_refused "refusing to
 assert_eq "unknown filesystem: abort before changing the table" "ABORTED" "$(FS=reiserfs _run hole)"
 assert_eq "... with a reason" "said why, partitions: 3" "$(_refused "Unsupported FILESYSTEM")"
 
+# A partition node proves nothing: it may be the one from the OLD table
+assert_eq "the kernel keeps the old table: abort, nothing formatted" "ABORTED" "$(KERNEL_BUSY=1 _run hole)"
+assert_eq "... with a reason" "said why, partitions: 4" "$(_refused "still uses the old one")"
+
 # ---------------------------------------------------------------------------
 echo "=== Dual-boot: the plan never names a guessed partition ==="
 
@@ -228,8 +247,9 @@ _wizard() {
         # Left over from an earlier pass over another disk
         LUKS_PARTITION=/dev/other8 SWAP_PARTITION=/dev/other9
         SHRINK_PARTITION=/dev/other7 SHRINK_PARTITION_FSTYPE=ntfs SHRINK_NEW_SIZE_MIB=100
-        checkpoint_reached() { [[ "$1" == "${REACHED:-}" ]]; }
-        _resume_target_has_system() { [[ -n "${HAS_SYSTEM:-}" ]]; }
+        _LUKS_PASSPHRASE="${UNLOCKED_WITH:-}"
+        # For --resume: the disk under a partition
+        lsblk() { echo "$(_partition_to_disk "${*: -1}") disk"; }
         screen_disk_select >/dev/null 2>&1 || true
         rc=0; screen_disk_select >/dev/null 2>&1 || rc=$?
         left=""
@@ -237,7 +257,7 @@ _wizard() {
                    SHRINK_NEW_SIZE_MIB; do
             left+="${!var:+ ${var}=${!var}}"
         done
-        echo "rc=${rc}${left}"
+        echo "rc=${rc}${left}${_LUKS_PASSPHRASE:+ passphrase}"
     )
 }
 assert_eq "ERASE refused, then 'new': nothing left over" "rc=0" \
@@ -246,18 +266,35 @@ assert_eq "an existing partition confirmed with ERASE is kept" "rc=0 ROOT_PARTIT
     "$(_wizard /dev/dysk dual-boot existing /dev/dysk2 no /dev/dysk dual-boot existing /dev/dysk2 ERASE)"
 assert_eq "dual-boot, then the whole disk: nothing left over" "rc=0" \
     "$(_wizard /dev/dysk dual-boot existing /dev/dysk2 ERASE /dev/dysk auto ERASE)"
-_new=(/dev/dysk dual-boot new /dev/dysk dual-boot new)
+
+# An existing container used to be opened, so a wrong passphrase saved it by luck.
+# Now it is formatted like anything else — after typing ERASE.
+_dangerous() {
+    (
+        lsblk() { printf '%s\n' "dysk 60G" "dysk1 1G vfat" "dysk2 20G crypto_LUKS" "dysk3 20G ext4 dane"; }
+        declare -A DETECTED_OSES=(); declare -a part_items=()
+        _get_partition_info_for_dialog /dev/dysk /dev/dysk1
+        echo "${!DANGEROUS_PARTITIONS[*]}"
+    )
+}
+assert_eq "an encrypted partition takes typing ERASE" "/dev/dysk2" "$(_dangerous)"
+
+# ---------------------------------------------------------------------------
+echo "=== Wizard opened by --resume (void#48) ==="
+
+# The disk is the only question: its partitions are there already. Each pass reads
+# one answer, so a scheme question would take "/dev/dysk" for a scheme.
 _kept="rc=0 ROOT_PARTITION=/dev/dysk5 LUKS_PARTITION=/dev/other8 SWAP_PARTITION=/dev/other9"
-assert_eq "--resume after the disks phase: goes on with that partition" "${_kept}" \
-    "$(RESUME_FOUND_PARTITION=/dev/dysk5 REACHED=disks _wizard "${_new[@]}")"
-assert_eq "--resume onto an installed system: goes on with that partition" "${_kept}" \
-    "$(RESUME_FOUND_PARTITION=/dev/dysk5 HAS_SYSTEM=1 _wizard "${_new[@]}")"
+assert_eq "the disk it was found on: goes on with that partition, asks for no scheme" "${_kept}" \
+    "$(RESUME_FOUND_PARTITION=/dev/dysk5 _wizard /dev/dysk /dev/dysk)"
 assert_eq "... and does not ask to shrink anything" "${_kept}" \
-    "$(RESUME_FOUND_PARTITION=/dev/dysk5 REACHED=disks FREE=0 _wizard "${_new[@]}")"
-# A run started from an installed Linux and stopped early leaves its checkpoints
-# in that system's /tmp. Finding them there does not make the partition ours.
-assert_eq "--resume, only early checkpoints: 'new' does not mean that partition" "rc=0" \
-    "$(RESUME_FOUND_PARTITION=/dev/dysk5 REACHED=preflight _wizard "${_new[@]}")"
+    "$(RESUME_FOUND_PARTITION=/dev/dysk5 FREE=0 _wizard /dev/dysk /dev/dysk)"
+assert_eq "another disk: nothing of the old installation is left" "rc=0" \
+    "$(RESUME_FOUND_PARTITION=/dev/stary5 _wizard /dev/dysk dual-boot new /dev/dysk dual-boot new)"
+assert_eq "... nor the passphrase it was unlocked with" "rc=0" \
+    "$(RESUME_FOUND_PARTITION=/dev/stary5 UNLOCKED_WITH=old _wizard /dev/dysk dual-boot new /dev/dysk dual-boot new)"
+assert_eq "another disk by mistake, then the right one: still resumes" "${_kept}" \
+    "$(RESUME_FOUND_PARTITION=/dev/dysk5 _wizard /dev/inny auto /dev/dysk)"
 
 echo ""
 echo "=== Results ==="

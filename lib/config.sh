@@ -335,6 +335,10 @@ validate_config() {
         if [[ -n "${TARGET_DISK:-}" && "${PARTITION_SCHEME:-auto}" != "manual" ]] && \
            [[ ! -b "${TARGET_DISK}" ]]; then
             errors+=("TARGET_DISK='${TARGET_DISK}' — block device does not exist")
+        elif [[ -n "${TARGET_DISK:-}" && "${PARTITION_SCHEME:-auto}" != "manual" ]]; then
+            local problem
+            problem=$(disk_problem "${TARGET_DISK}" "${PARTITION_SCHEME:-auto}")
+            if [[ -n "${problem}" ]]; then errors+=("TARGET_DISK='${TARGET_DISK}' ${problem}"); fi
         fi
 
         if [[ "${PARTITION_SCHEME:-}" == "dual-boot" && "${ESP_REUSE:-no}" == "yes" ]] && \

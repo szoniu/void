@@ -3,6 +3,10 @@
 source "${LIB_DIR}/protection.sh"
 
 screen_summary() {
+    # Going on with an installation found by --resume: show what is on the disk,
+    # not what the filesystem screens were told
+    if resuming_in_wizard; then resume_keep_layout; fi
+
     # Validate configuration before showing summary
     local validation_errors
     validation_errors=$(validate_config) || {
@@ -114,7 +118,11 @@ screen_summary() {
     dialog_msgbox "Installation Summary" "${summary}" || return "${TUI_BACK}"
 
     # Destructive warning
-    if [[ "${PARTITION_SCHEME:-auto}" == "auto" ]]; then
+    if resuming_in_wizard; then
+        dialog_yesno "Resume Installation" \
+            "The installation on ${ROOT_PARTITION} will be continued.\n\nNo partition will be created or formatted. Continue?" \
+            || return "${TUI_BACK}"
+    elif [[ "${PARTITION_SCHEME:-auto}" == "auto" ]]; then
         local warning=""
         warning+="!!! WARNING: DATA DESTRUCTION !!!\n\n"
         warning+="The following disk will be COMPLETELY ERASED:\n\n"

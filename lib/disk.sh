@@ -205,9 +205,11 @@ you forget it — the data is gone.") || return 1
 #   - The passphrase is fed through stdin (`--key-file -`), never as an
 #     argument, and the plan entry is marked secret so it stays out of the log.
 #
-# Idempotent for --resume: a partition that already holds a LUKS header is
-# only opened, never re-formatted — re-formatting would destroy the data that
-# resume is supposed to preserve.
+# Always a NEW container. mkfs follows in the same plan, so whatever the partition
+# holds is lost either way — but a header left by a previous encrypted system at
+# the same place used to be opened with the new passphrase instead, which failed
+# after the partition table had already been rewritten (void#45). Going on with an
+# existing installation is not decided here: --resume never gets to a disk plan.
 _plan_luks_setup() {
     local part="$1"
     local name="${LUKS_NAME:-cryptroot}"
@@ -226,46 +228,34 @@ _plan_luks_setup() {
         passphrase="${_LUKS_PASSPHRASE}"
     fi
 
-    local current_type=""
-    current_type=$(blkid -s TYPE -o value "${part}" 2>/dev/null) || true
-    # A header found on a partition created a moment ago belongs to whatever was
-    # deleted from that space — there is nothing to open.
-    if [[ "${2:-}" == "new" ]]; then current_type=""; fi
-
-    local fresh_container=1
-    if [[ "${current_type}" == "crypto_LUKS" ]]; then
-        einfo "${part} already holds a LUKS header — will open, not re-format"
-        fresh_container=0
-    else
-        disk_plan_add_secret_stdin "Set up LUKS encryption on ${part}" \
-            "${passphrase}" \
-            cryptsetup luksFormat --batch-mode --type luks1 --key-file - "${part}"
-    fi
+    disk_plan_add_secret_stdin "Set up LUKS encryption on ${part}" \
+        "${passphrase}" \
+        cryptsetup luksFormat --batch-mode --type luks1 --key-file - "${part}"
 
     # The mapping created here is the one mkfs and the whole install run
     # against. Opening it without --allow-discards would leave discard off for
     # the entire installation even though the installed system will have it on
     # (crypttab + cmdline, lib/luks.sh) — mkfs would then skip its initial
     # discard, which is exactly the moment where it is worth the most.
-    local open_opts=""
+    local -a open_args=(luksOpen --key-file -)
     if [[ "${LUKS_ALLOW_DISCARDS:-no}" == "yes" ]]; then
-        open_opts=" --allow-discards"
+        open_args+=(--allow-discards)
     fi
 
+    # No "already open" shortcut: a mapping of this name that is open now belongs
+    # to another disk, and mkfs comes next (void#46). Paths and the name go in as
+    # positional arguments, never pasted into the script text.
     disk_plan_add_secret_stdin "Open LUKS container as /dev/mapper/${name}" \
         "${passphrase}" \
-        bash -c "if [ -b /dev/mapper/${name} ]; then echo 'already open'; else cryptsetup luksOpen${open_opts} --key-file - '${part}' '${name}'; fi"
+        bash -c 'cryptsetup "${@:3}" "$1" "$2"' \
+        -- "${part}" "${name}" "${open_args[@]}"
 
     # Second key slot holding a random keyfile, so the installed system asks
     # for the passphrase once (GRUB) instead of twice (GRUB + initramfs).
-    # Only for a container we just created: re-running this on a resume would
-    # burn a new key slot on every attempt.
-    if [[ ${fresh_container} -eq 1 ]]; then
-        local keyfile="${LUKS_KEYFILE_STAGE:-/tmp/void-installer-luks.key}"
-        disk_plan_add_secret_stdin "Add initramfs keyfile to the LUKS container" \
-            "${passphrase}" \
-            bash -c "umask 077 && dd if=/dev/urandom of='${keyfile}' bs=512 count=8 status=none && chmod 000 '${keyfile}' && cryptsetup luksAddKey --key-file - '${part}' '${keyfile}'"
-    fi
+    disk_plan_add_secret_stdin "Add initramfs keyfile to the LUKS container" \
+        "${passphrase}" \
+        bash -c 'umask 077 && rm -f "$2" && dd if=/dev/urandom of="$2" bs=512 count=8 status=none && chmod 000 "$2" && cryptsetup luksAddKey --key-file - "$1" "$2"' \
+        -- "${part}" "${LUKS_KEYFILE_STAGE:-/tmp/void-installer-luks.key}"
 }
 
 # luks_open_for_resume — Open the LUKS container outside the planning path.
@@ -277,7 +267,12 @@ luks_open_for_resume() {
 
     [[ "${LUKS_ENABLED:-no}" == "yes" ]] || return 0
     [[ -b "${part}" ]] || return 1
-    [[ -b "/dev/mapper/${name}" ]] && return 0
+    if [[ -b "/dev/mapper/${name}" ]]; then
+        # An open mapping of the same name can belong to another disk (void#46)
+        same_device "$(luks_backing_device "${name}")" "${part}" && return 0
+        eerror "/dev/mapper/${name} is open, but not on ${part}. Close it first (cryptsetup close ${name})"
+        return 1
+    fi
 
     local passphrase="${_LUKS_PASSPHRASE:-}"
     if [[ -z "${passphrase}" ]]; then
@@ -303,8 +298,9 @@ luks_open_for_resume() {
 }
 
 # luks_close — Close the container (used when unmounting the target).
+# $1 — mapping name, default: the one this installation uses
 luks_close() {
-    local name="${LUKS_NAME:-cryptroot}"
+    local name="${1:-${LUKS_NAME:-cryptroot}}"
     [[ -b "/dev/mapper/${name}" ]] || return 0
     cryptsetup luksClose "${name}" 2>/dev/null \
         || ewarn "Could not close LUKS container ${name}"
@@ -506,13 +502,12 @@ disk_plan_shrink() {
 }
 
 # _disk_plan_dualboot_root — queue LUKS (if enabled) and mkfs for ROOT_PARTITION
-# $1 = "new" when the partition was created a moment ago
 _disk_plan_dualboot_root() {
     # LUKS goes between partitioning and mkfs: the filesystem is created inside
     # the container, not on the bare partition.
     if [[ "${LUKS_ENABLED:-no}" == "yes" ]]; then
         LUKS_PARTITION="${ROOT_PARTITION}"
-        _plan_luks_setup "${LUKS_PARTITION}" "${1:-}"
+        _plan_luks_setup "${LUKS_PARTITION}"
         ROOT_PARTITION="/dev/mapper/${LUKS_NAME:-cryptroot}"
         export LUKS_PARTITION
     fi
@@ -570,8 +565,37 @@ disk_plan_dualboot() {
 
 # --- Phase 2: Execution ---
 
-# cleanup_target_disk — Unmount all partitions on target disk and deactivate swap
-# Required before repartitioning (existing partitions may block sfdisk)
+# _devices_to_release — What the plan is about to change, and all built on it
+# One "device type" per line, children before parents.
+#
+# auto rewrites the whole disk. dual-boot shares it with other systems, and those
+# may have their own LUKS or LVM open right now (the installer can be started from
+# one of them), so there only the partitions being changed count.
+_devices_to_release() {
+    local -a roots=("${TARGET_DISK}")
+    if [[ "${PARTITION_SCHEME:-auto}" == "dual-boot" ]]; then
+        roots=()
+        local part
+        # With LUKS the plan has already pointed ROOT_PARTITION at the mapper
+        for part in "${SHRINK_PARTITION:-}" "${LUKS_PARTITION:-}" "${ROOT_PARTITION:-}"; do
+            if [[ -n "${part}" && "${part}" != /dev/mapper/* ]]; then roots+=("${part}"); fi
+        done
+        [[ ${#roots[@]} -gt 0 ]] || return 0
+    fi
+
+    local listing
+    listing=$(lsblk -nrpo NAME,TYPE "${roots[@]}" 2>/dev/null) || return 1
+    [[ -n "${listing}" ]] || return 1
+    awk '{ line[NR] = $0 } END { for (i = NR; i > 0; i--) print line[i] }' <<< "${listing}"
+}
+
+# cleanup_target_disk — Let go of what is about to be partitioned and formatted
+#
+# Leftovers of an earlier attempt, or what the live medium mounted by itself. The
+# mounts to look for are not only those of /dev/sdX1: with LUKS the root is
+# mounted from /dev/mapper/<name>, and leaving it there kept the container open
+# and made every second attempt fail. Anything still in use afterwards stops the
+# installation while nothing has been written.
 cleanup_target_disk() {
     local disk="${TARGET_DISK}"
 
@@ -582,35 +606,71 @@ cleanup_target_disk() {
 
     einfo "Cleaning up ${disk} (unmounting partitions, deactivating swap)..."
 
-    # Deactivate any swap partitions on this disk
-    local swap_part
-    while IFS= read -r swap_part; do
-        [[ -z "${swap_part}" ]] && continue
-        swapoff "${swap_part}" 2>/dev/null && einfo "Deactivated swap: ${swap_part}" || true
-    done < <(awk -v disk="${disk}" 'NR>1 && $1 ~ "^"disk"[p]?[0-9]" {print $1}' /proc/swaps 2>/dev/null)
+    local listing devices dev kind mnt source
+    listing=$(_devices_to_release) \
+        || die "Cannot examine ${disk} — refusing to change it"
+    devices=$(awk '{ print $1 }' <<< "${listing}")
 
-    # Unmount all partitions on this disk (reverse order for nested mounts)
-    local -a mounts
-    readarray -t mounts < <(awk -v disk="${disk}" '$1 ~ "^"disk"[p]?[0-9]" {print $2}' /proc/mounts 2>/dev/null | sort -r)
-
-    local mnt
-    for mnt in "${mounts[@]}"; do
-        [[ -z "${mnt}" ]] && continue
-        umount -l "${mnt}" 2>/dev/null && einfo "Unmounted: ${mnt}" || true
-    done
-
-    # Close LUKS containers backed by this disk
-    local _luks_name="${LUKS_NAME:-cryptroot}"
-    if command -v cryptsetup &>/dev/null && [[ -b "/dev/mapper/${_luks_name}" ]]; then
-        local backing
-        backing=$(cryptsetup status "${_luks_name}" 2>/dev/null | awk '/device:/ {print $2}') || true
-        if [[ "${backing}" == "${disk}"* ]]; then
-            ewarn "Closing LUKS on ${_luks_name}"
-            cryptsetup close "${_luks_name}" 2>/dev/null || true
+    # Swap: these partitions, and swap files on their filesystems
+    while read -r dev kind; do
+        [[ -z "${dev}" ]] && continue
+        source="${dev}"
+        if [[ "${kind}" == "file" ]]; then
+            source=$(findmnt -nro SOURCE -T "${dev}" 2>/dev/null) || source=""
         fi
+        grep -xF -- "${source%%\[*}" <<< "${devices}" >/dev/null || continue
+        if swapoff "${dev}" 2>/dev/null; then einfo "Deactivated swap: ${dev}"; fi
+    done < <(awk 'NR > 1 { print $1, $2 }' "${PROC_SWAPS:-/proc/swaps}" 2>/dev/null)
+
+    # Mounts, nested ones first
+    while IFS= read -r mnt; do
+        [[ -z "${mnt}" ]] && continue
+        printf -v mnt '%b' "${mnt}"    # a space in a mount point is written as \040
+        [[ "${mnt}" != "/" ]] || die "${disk} holds the system this installer is running from — nothing was changed"
+        if umount "${mnt}" 2>/dev/null || umount -l "${mnt}" 2>/dev/null; then einfo "Unmounted: ${mnt}"; fi
+    done < <(awk -v list="${devices}" '
+        BEGIN { n = split(list, d, "\n"); for (i = 1; i <= n; i++) on[d[i]] = 1 }
+        ($1 in on) { print $2 }' "${PROC_MOUNTS:-/proc/mounts}" 2>/dev/null | sort -r)
+
+    # Open LUKS containers, under whatever name
+    while read -r dev kind; do
+        [[ "${kind}" == "crypt" ]] || continue
+        ewarn "Closing LUKS container ${dev}"
+        cryptsetup close "${dev##*/}" 2>/dev/null || true
+    done <<< "${listing}"
+
+    # Whatever is still stacked there keeps the old partitions busy: the kernel
+    # would refuse the new table and formatting would hit the old boundaries.
+    local holders
+    listing=$(_devices_to_release) \
+        || die "Cannot examine ${disk} — refusing to change it"
+    holders=$(awk 'NF && $2 != "disk" && $2 != "part" { print $1 " (" $2 ")" }' <<< "${listing}" | sort -u | paste -sd' ' -)
+    if [[ -n "${holders}" ]]; then
+        die "${disk} is still in use by: ${holders}. Release it (LVM: vgchange -an, RAID: mdadm --stop) and start again. Nothing was changed."
     fi
 
     einfo "Cleanup of ${disk} complete"
+}
+
+# release_mountpoint — Unmount whatever an earlier attempt left at MOUNTPOINT
+#
+# It can come from another disk than the one chosen now. mount_filesystems takes
+# a mounted root as done, so the new system would be written to the old one
+# (void#48).
+release_mountpoint() {
+    if [[ "${DRY_RUN:-0}" == "1" ]] || ! mountpoint -q "${MOUNTPOINT}" 2>/dev/null; then return 0; fi
+    ewarn "Unmounting $(_mounted_root_device), left at ${MOUNTPOINT} by an earlier attempt"
+    unmount_filesystems
+    if mountpoint -q "${MOUNTPOINT}" 2>/dev/null; then
+        die "${MOUNTPOINT} cannot be unmounted — nothing was changed"
+    fi
+}
+
+# _mounted_root_device — what is mounted at MOUNTPOINT (without the [/@] of btrfs)
+_mounted_root_device() {
+    local source
+    source=$(findmnt -nro SOURCE "${MOUNTPOINT}" 2>/dev/null | tail -1) || source=""
+    printf '%s' "${source%%\[*}"
 }
 
 # wait_for_block_device — wait until a device node actually exists
@@ -646,13 +706,49 @@ wait_for_block_device() {
     [[ -b "${dev}" ]]
 }
 
+# _kernel_sees_table — Do the kernel's partitions match the table on the disk?
+# SYSFS_BLOCK is overridable for tests.
+_kernel_sees_table() {
+    local sys="${SYSFS_BLOCK:-/sys/class/block}" dump part start size k_start k_size line
+    local factor=1 seen=0 re='^(/[^ ]+) *: *start= *([0-9]+), *size= *([0-9]+)'
+    dump=$(sfdisk --dump "${TARGET_DISK}" 2>/dev/null) || return 1
+
+    while IFS= read -r line; do
+        # sysfs counts in 512-byte units, sfdisk in sectors of the disk
+        if [[ "${line}" =~ ^sector-size:\ *([0-9]+) ]]; then factor=$(( BASH_REMATCH[1] / 512 )); fi
+        # MBR extended partition: the kernel shows only its first sectors
+        if [[ "${line}" =~ type=\ *(5|f|85)(,|$) ]]; then continue; fi
+        [[ "${line}" =~ ${re} ]] || continue
+        part="${BASH_REMATCH[1]##*/}" start="${BASH_REMATCH[2]}" size="${BASH_REMATCH[3]}"
+        seen=1
+        read -r k_start 2>/dev/null < "${sys}/${part}/start" || return 1
+        read -r k_size 2>/dev/null < "${sys}/${part}/size" || return 1
+        [[ "${k_start}" -eq $(( start * factor )) && "${k_size}" -eq $(( size * factor )) ]] || return 1
+    done <<< "${dump}"
+    [[ ${seen} -eq 1 ]]
+}
+
 # _reread_partition_table — make the kernel pick up a freshly written table
+#
+# A node called /dev/sda2 proves nothing: it may be the OLD second partition.
+# The error of partprobe used to be ignored, and mkfs would then have run on the
+# old boundaries.
 _reread_partition_table() {
-    if command -v partprobe &>/dev/null; then
-        partprobe "${TARGET_DISK}" 2>/dev/null || true
-    else
-        blockdev --rereadpt "${TARGET_DISK}" 2>/dev/null || true
-    fi
+    local try
+    for try in 1 2 3 4 5; do
+        if command -v partprobe &>/dev/null; then
+            partprobe "${TARGET_DISK}" 2>/dev/null || true
+        elif ! blockdev --rereadpt "${TARGET_DISK}" 2>/dev/null && command -v partx &>/dev/null; then
+            # Refused while any partition is in use, which in dual-boot can be a
+            # mounted ESP; partx updates them one by one.
+            partx --update "${TARGET_DISK}" 2>/dev/null || true
+        fi
+        udevadm settle --timeout=5 >/dev/null 2>&1 || true
+        if _kernel_sees_table; then return 0; fi
+        einfo "The kernel does not see the new partition table yet (try ${try})"
+        sleep 1
+    done
+    die "The new partition table is written, but the kernel still uses the old one. Formatting now would hit the wrong places. Reboot the live medium and start again."
 }
 
 # _disk_list_partitions — partitions in the table on disk $1, one node per line
@@ -728,8 +824,28 @@ _sfdisk_ahead() {
     return 1
 }
 
+# _refuse_busy_mapping — Stop when the container name is taken by another disk
+#
+# Called after the cleanup, so a mapping that is still there is not ours. The plan
+# ends with mkfs on /dev/mapper/<name> (void#46).
+_refuse_busy_mapping() {
+    local node="/dev/mapper/${LUKS_NAME:-cryptroot}"
+    [[ "${LUKS_ENABLED:-no}" == "yes" && "${DRY_RUN:-0}" != "1" && -e "${node}" ]] || return 0
+    die "${node} is in use by another disk ($(luks_backing_device "${node##*/}")). Close it (cryptsetup close ${node##*/}), or start the installer with another name (LUKS_NAME=voidroot ./install.sh). Nothing was changed."
+}
+
 # disk_execute_plan — Execute all planned disk operations
 disk_execute_plan() {
+    # In the manual scheme the user may have mounted the root already; if it is
+    # the wrong one, mount_filesystems says so.
+    if [[ "${PARTITION_SCHEME:-auto}" != "manual" ]]; then
+        release_mountpoint
+        # A config may name the disk by a link (/dev/disk/by-id/...). Partition
+        # names and the kernel's view of the table need the real device.
+        TARGET_DISK=$(readlink -f "${TARGET_DISK}")
+        export TARGET_DISK
+    fi
+
     if [[ ${#DISK_ACTIONS[@]} -eq 0 ]]; then
         # Generate plan based on scheme
         case "${PARTITION_SCHEME:-auto}" in
@@ -744,6 +860,7 @@ disk_execute_plan() {
 
     # Clean up any leftover mounts from previous installation attempts
     cleanup_target_disk
+    _refuse_busy_mapping
 
     disk_plan_show
 
@@ -799,17 +916,16 @@ disk_execute_plan() {
                 if [[ "${_DUALBOOT_RESOLVE_ROOT}" == "1" ]]; then
                     _disk_resolve_appended_root
                     _DUALBOOT_RESOLVE_ROOT=0
-                    _disk_plan_dualboot_root new
+                    _disk_plan_dualboot_root
                 fi
                 _wait_for_planned_partitions
             fi
         fi
     done
 
-    # Second pass, after every action: dual-boot renumbering (below) needs a
-    # settled table, and a plan that never touched sfdisk still has to see nodes.
+    # Second pass, after every action: a plan that never touched sfdisk still has
+    # to see its nodes.
     if [[ "${DRY_RUN}" != "1" ]]; then
-        _reread_partition_table
         _wait_for_planned_partitions
     fi
 
@@ -849,6 +965,12 @@ mount_filesystems() {
     fi
 
     mkdir -p "${MOUNTPOINT}"
+
+    # Everything below takes a mounted root as done, so it has to be OUR root
+    if mountpoint -q "${MOUNTPOINT}" 2>/dev/null && \
+       ! same_device "$(_mounted_root_device)" "${ROOT_PARTITION}"; then
+        die "${MOUNTPOINT} holds '$(_mounted_root_device)', not ${ROOT_PARTITION:-the root partition}. Unmount it and start again."
+    fi
 
     # Never chosen (unset) means the default, the same as in config_load; only
     # an explicitly empty layout means no subvolumes.
@@ -971,6 +1093,21 @@ unmount_filesystems() {
         swapoff "${SWAP_PARTITION}" 2>/dev/null || true
     fi
 
+    # A swap file is switched on inside the chroot. While it is active the root
+    # stays busy behind a lazy unmount and the LUKS container cannot be closed.
+    if swap_is_active "${MOUNTPOINT}/var/swapfile"; then
+        swapoff "${MOUNTPOINT}/var/swapfile" 2>/dev/null || ewarn "Could not turn off the swap file"
+    fi
+
+    # The container actually mounted there, whatever the config says now
+    local mapping
+    mapping=$(_mounted_root_device)
+    if [[ "${mapping}" == /dev/mapper/* && -n "$(luks_backing_device "${mapping##*/}")" ]]; then
+        mapping="${mapping##*/}"
+    else
+        mapping=""
+    fi
+
     # Unmount in reverse order — find all mounts under MOUNTPOINT
     local -a mounts
     readarray -t mounts < <(awk -v mp="${MOUNTPOINT}" '$2 == mp || $2 ~ "^"mp"/" {print $2}' /proc/mounts 2>/dev/null | sort -r)
@@ -982,7 +1119,9 @@ unmount_filesystems() {
 
     # Close the LUKS container last — it can only go once nothing is mounted
     # on top of it.
-    if [[ "${LUKS_ENABLED:-no}" == "yes" ]]; then
+    if [[ -n "${mapping}" ]]; then
+        luks_close "${mapping}"
+    elif [[ "${LUKS_ENABLED:-no}" == "yes" ]]; then
         luks_close
     fi
 

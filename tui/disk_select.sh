@@ -29,6 +29,10 @@ _get_partition_info_for_dialog() {
         if [[ -n "${DETECTED_OSES[${pdev}]:-}" ]]; then
             desc+=" [${DETECTED_OSES[${pdev}]}]"
             DANGEROUS_PARTITIONS["${pdev}"]="${DETECTED_OSES[${pdev}]}"
+        elif [[ "${pfstype}" == "crypto_LUKS" ]]; then
+            # Nobody can see what is inside, and it is always formatted (void#45)
+            desc+=" [encrypted]"
+            DANGEROUS_PARTITIONS["${pdev}"]="encrypted data, possibly a whole system"
         fi
 
         part_items+=("${pdev}" "${desc}")
@@ -301,7 +305,55 @@ Proceed with shrink?" \
     return "${TUI_NEXT}"
 }
 
+# _keep_resumed_disk — Go on with the installation --resume has found on disk $1
+#
+# Its partitions exist and nothing is going to be formatted, so there is no scheme
+# to choose and nothing to confirm with ERASE. Only the ESP may be unknown: it is
+# read from fstab, which an early crash leaves unwritten.
+_keep_resumed_disk() {
+    local disk="$1" esp
+    # As they were read from the installation, whatever was picked in between
+    ESP_PARTITION="${_RESUME_ESP}" SWAP_PARTITION="${_RESUME_SWAP}" LUKS_PARTITION="${_RESUME_LUKS}"
+    ROOT_PARTITION="${RESUME_FOUND_PARTITION}"
+    PARTITION_SCHEME="${PARTITION_SCHEME:-auto}"
+    unset SHRINK_PARTITION SHRINK_PARTITION_FSTYPE SHRINK_NEW_SIZE_MIB
+
+    if [[ -z "${ESP_PARTITION:-}" ]]; then
+        local -a here=() items=()
+        for esp in "${ESP_PARTITIONS[@]}"; do
+            items+=("${esp}" "EFI System Partition")
+            if same_device "$(whole_disk_of "${esp}")" "${disk}"; then here+=("${esp}"); fi
+        done
+        if [[ ${#here[@]} -eq 1 ]]; then
+            ESP_PARTITION="${here[0]}"
+        elif [[ ${#items[@]} -gt 0 ]]; then
+            ESP_PARTITION=$(dialog_menu "Which ESP Does This Installation Use?" "${items[@]}") || return 1
+        else
+            dialog_msgbox "No ESP Found" \
+                "The installation on ${disk} cannot be continued: there is no\nEFI System Partition. To start again, run ./install.sh" || true
+            return 1
+        fi
+    fi
+    export ROOT_PARTITION PARTITION_SCHEME ESP_PARTITION SWAP_PARTITION LUKS_PARTITION
+
+    dialog_msgbox "Resuming" \
+        "The interrupted installation on ${disk} will be continued.\n\n\
+Root: ${ROOT_PARTITION}\nEFI:  ${ESP_PARTITION}\n\n\
+No partition will be created or formatted. Answers about the\n\
+filesystem and encryption are taken from the disk." || true
+    einfo "Resuming on ${disk}: root ${ROOT_PARTITION}, ESP ${ESP_PARTITION}"
+    return 0
+}
+
+# What --resume knew before this screen was used; set on the first pass
+_RESUME_ESP="" _RESUME_SWAP="" _RESUME_LUKS="" _RESUME_REMEMBERED=0
+
 screen_disk_select() {
+    if [[ -n "${RESUME_FOUND_PARTITION:-}" && ${_RESUME_REMEMBERED} -eq 0 ]]; then
+        _RESUME_ESP="${ESP_PARTITION:-}" _RESUME_SWAP="${SWAP_PARTITION:-}" _RESUME_LUKS="${LUKS_PARTITION:-}"
+        _RESUME_REMEMBERED=1
+    fi
+
     # Build disk list for dialog
     local -a disk_items=()
     local entry
@@ -323,6 +375,26 @@ screen_disk_select() {
 
     TARGET_DISK="${selected_disk}"
     export TARGET_DISK
+
+    # Opened by --resume: the disk decides between going on and starting anew
+    local found_disk
+    found_disk=$(resume_disk)
+    if [[ -n "${found_disk}" ]]; then
+        if same_device "${TARGET_DISK}" "${found_disk}"; then
+            _keep_resumed_disk "${found_disk}" || return "${TUI_BACK}"
+            return "${TUI_NEXT}"
+        fi
+        dialog_yesno "Different Disk" \
+            "The interrupted installation is on ${found_disk}.\n\n\
+Choosing ${TARGET_DISK} starts a NEW installation there.\n\
+The one on ${found_disk} will be left as it is.\n\n\
+Install on ${TARGET_DISK}?" \
+            || return "${TUI_BACK}"
+        # Read from the other disk; nothing of it applies here, least of all the
+        # passphrase it was unlocked with
+        unset ESP_PARTITION ESP_UUID SWAP_UUID
+        _LUKS_PASSPHRASE=""
+    fi
 
     # Partition scheme — offer dual-boot if Windows, Linux OR macOS detected
     local scheme
@@ -358,17 +430,8 @@ screen_disk_select() {
     # would be formatted after choosing "new", and an old shrink would run on
     # whatever has that number on the disk selected now. unset, not "":
     # config_save writes empty values too.
-    unset ROOT_PARTITION SHRINK_PARTITION SHRINK_PARTITION_FSTYPE SHRINK_NEW_SIZE_MIB
-    if [[ -n "${RESUME_FOUND_PARTITION:-}" ]] && \
-       { checkpoint_reached "disks" || _resume_target_has_system; }; then
-        # --resume continues on the partition the earlier run has formatted, with
-        # what was read from it. Checkpoints alone prove nothing: a run started
-        # from an installed Linux and stopped early leaves them in its /tmp.
-        ROOT_PARTITION="${RESUME_FOUND_PARTITION}"
-        export ROOT_PARTITION
-    else
-        unset LUKS_PARTITION SWAP_PARTITION
-    fi
+    unset ROOT_PARTITION SHRINK_PARTITION SHRINK_PARTITION_FSTYPE SHRINK_NEW_SIZE_MIB \
+        LUKS_PARTITION SWAP_PARTITION
 
     case "${scheme}" in
         dual-boot)
@@ -434,9 +497,8 @@ Type ERASE in the next dialog to confirm."
                     fi
 
                     export ROOT_PARTITION
-                elif [[ -z "${ROOT_PARTITION:-}" ]]; then
+                else
                     # "Create new" — check free space, launch shrink wizard if needed
-                    # (nothing to create when --resume has kept its partition)
                     local free_mib
                     free_mib=$(disk_get_free_space_mib "${TARGET_DISK}")
                     if [[ ${free_mib} -lt ${VOID_MIN_SIZE_MIB} ]]; then

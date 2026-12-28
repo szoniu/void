@@ -32,8 +32,9 @@ luks_configure_system() {
 
     try "Installing cryptsetup" xbps-install -y cryptsetup
 
-    _luks_write_crypttab
+    # The keyfile first: crypttab names it only when it is there
     _luks_install_keyfile
+    _luks_write_crypttab
     _luks_write_dracut_conf
     verify_luks_discards
 
@@ -126,8 +127,10 @@ _luks_write_crypttab() {
         return 1
     fi
 
+    # The installed file, not the staged one: that is shredded once it has been
+    # copied, so a repeated fstab phase wrote `none` over a working entry.
     local keyfile_field="none"
-    if [[ -f "${LUKS_KEYFILE_STAGE}" ]] && _luks_keyfile_is_safe; then
+    if [[ -f "${LUKS_KEYFILE_TARGET}" ]] && _luks_keyfile_is_safe; then
         keyfile_field="${LUKS_KEYFILE_TARGET}"
     fi
 
@@ -164,6 +167,10 @@ _luks_keyfile_is_safe() {
 
 # _luks_install_keyfile — Move the staged keyfile into the target system.
 _luks_install_keyfile() {
+    if [[ ! -f "${LUKS_KEYFILE_STAGE}" && -f "${LUKS_KEYFILE_TARGET}" ]]; then
+        einfo "  Keyfile already installed at ${LUKS_KEYFILE_TARGET}"
+        return 0
+    fi
     [[ -f "${LUKS_KEYFILE_STAGE}" ]] || {
         einfo "  No keyfile staged — the passphrase will be asked twice at boot"
         return 0

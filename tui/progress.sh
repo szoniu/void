@@ -13,11 +13,45 @@ readonly -a INSTALL_PHASES=(
     "chroot|Chroot phases"
 )
 
+# 1 = the disk holds an installation being continued: mount it, never partition it
+_KEEP_DISK=0
+
 # _save_config_to_target — Persist config file to target disk for --resume recovery
 _save_config_to_target() {
     if [[ -n "${MOUNTPOINT:-}" ]] && mountpoint -q "${MOUNTPOINT}" 2>/dev/null; then
-        config_save "${MOUNTPOINT}/tmp/$(basename "${CONFIG_FILE}")"
+        # Device names change between boots, UUIDs do not
+        ESP_UUID=$(get_uuid "${ESP_PARTITION:-}") || ESP_UUID=""
+        SWAP_UUID=""
+        if [[ "${SWAP_TYPE:-}" == "partition" ]]; then
+            SWAP_UUID=$(get_uuid "${SWAP_PARTITION:-}") || SWAP_UUID=""
+        fi
+        export ESP_UUID SWAP_UUID
+        config_save "${MOUNTPOINT}${CONFIG_ON_TARGET}"
     fi
+}
+
+# _past_disks_phase — did the run these checkpoints come from get to the disk?
+# Any later checkpoint proves it, also when `disks` itself is missing.
+_past_disks_phase() {
+    local cp_name
+    for cp_name in "${CHECKPOINTS[@]}"; do
+        if [[ "${cp_name}" != "preflight" ]] && checkpoint_reached "${cp_name}"; then return 0; fi
+    done
+    return 1
+}
+
+# _require_kept_disk — Stop unless the installation being continued is mounted
+#
+# Not being able to look at it is a reason to stop, never to format it. Going on
+# would also validate the checkpoints against an empty directory and drop them,
+# and then every phase would run again over a finished system.
+_require_kept_disk() {
+    [[ "${DRY_RUN:-0}" != "1" ]] || return 0
+    if same_device "$(_mounted_root_device)" "${ROOT_PARTITION:-}"; then return 0; fi
+    if [[ "${MODE:-}" == "resume" ]]; then
+        die "The interrupted installation on '${ROOT_PARTITION:-?}' cannot be mounted. Nothing was changed. To install from scratch, run ./install.sh"
+    fi
+    die "The configuration does not say where the interrupted installation is. Nothing was changed. Run ./install.sh --resume - it looks for it on the disks."
 }
 
 # _detect_and_handle_resume — Check for previous progress and ask user
@@ -54,21 +88,26 @@ _detect_and_handle_resume() {
         fi
     done
 
-    if [[ "${NON_INTERACTIVE:-0}" == "1" ]]; then
-        # Non-interactive: default to resume
-        einfo "Non-interactive mode — resuming from previous progress"
+    local no_means="Choose 'No' to start fresh (all progress will be lost)."
+    [[ "${MODE:-}" == "resume" ]] && no_means="Choose 'No' to stop. Nothing will be changed."
+
+    # Non-interactive: default to resume
+    if [[ "${NON_INTERACTIVE:-0}" == "1" ]] || dialog_yesno "Resume Installation" \
+        "Previous installation progress detected:\n\n${completed_list}\nResume from where it left off?\n\n${no_means}"; then
+        # Before validation, which may drop the `disks` checkpoint
+        if _past_disks_phase; then _KEEP_DISK=1; fi
+        if [[ "${_KEEP_DISK}" == "1" ]]; then _require_kept_disk; fi
         _validate_and_clean_checkpoints
         return 0
     fi
 
-    if dialog_yesno "Resume Installation" \
-        "Previous installation progress detected:\n\n${completed_list}\nResume from where it left off?\n\nChoose 'No' to start fresh (all progress will be lost)."; then
-        _validate_and_clean_checkpoints
-        return 0
-    else
-        checkpoint_clear
-        return 1
+    # A new installation goes through the wizard, where the disk is chosen and
+    # its erasure confirmed. --resume never formats anything.
+    if [[ "${MODE:-}" == "resume" ]]; then
+        die "Nothing was changed. To install from scratch, run ./install.sh"
     fi
+    checkpoint_clear
+    return 1
 }
 
 # _validate_and_clean_checkpoints — Validate each checkpoint, remove invalid ones
@@ -94,37 +133,47 @@ screen_progress() {
     # only validation (Forgejo #27).
     validate_config_gate
 
-    # Mount filesystems early so checkpoint validation can inspect target disk
-    # contents. Best-effort, but NOT silenced: a failure here (e.g. a stale or
-    # wrong ROOT_PARTITION from an inferred --resume config) must be visible in
-    # the log. We only attempt when ROOT_PARTITION is a real block device;
-    # checkpoint_validate "disks" then invalidates the disks checkpoint when
-    # the mount did not succeed, so the disks phase safely re-runs instead of
-    # the installer proceeding onto an unmounted/wrong target.
-    # An encrypted root has to be unlocked before anything can be mounted —
-    # ROOT_PARTITION points at /dev/mapper/<name>, which does not exist until
-    # the container is open.
-    if [[ "${LUKS_ENABLED:-no}" == "yes" ]] && declare -F luks_open_for_resume >/dev/null; then
-        luks_open_for_resume || ewarn "Could not open the LUKS container"
-    fi
+    # --resume only ever continues; the wizard turns it into a new installation
+    # when another disk is chosen (resume_abandon).
+    _KEEP_DISK=0
+    if [[ "${MODE:-}" == "resume" ]]; then _KEEP_DISK=1; fi
 
-    if ! mountpoint -q "${MOUNTPOINT}" 2>/dev/null && \
-       { checkpoint_reached "disks" || \
-         { [[ "${MODE:-}" == "resume" ]] && _resume_target_has_system; }; }; then
-        if [[ -b "${ROOT_PARTITION:-}" ]]; then
-            if ! mount_filesystems; then
-                ewarn "Early mount of ${ROOT_PARTITION} failed — disks checkpoint will be re-validated"
+    # Only an installation that got to the disk has anything to look at there
+    if [[ "${DRY_RUN:-0}" != "1" ]] && { [[ "${_KEEP_DISK}" == "1" ]] || _past_disks_phase; }; then
+        # An encrypted root has to be unlocked first: ROOT_PARTITION is
+        # /dev/mapper/<name>, which does not exist until the container is open.
+        # Failing here (a mistyped passphrase) must STOP: going on, the disks
+        # phase would format the installation that was to be resumed (void#44).
+        if [[ "${LUKS_ENABLED:-no}" == "yes" ]] && ! luks_open_for_resume; then
+            die "Could not unlock ${LUKS_PARTITION:-the encrypted partition}. Nothing was changed - run it again."
+        fi
+
+        # Mount early so checkpoint validation can inspect the target.
+        # Best-effort, but not silent: _require_kept_disk stops when it failed.
+        if ! mountpoint -q "${MOUNTPOINT}" 2>/dev/null; then
+            if [[ -b "${ROOT_PARTITION:-}" ]]; then
+                mount_filesystems || ewarn "Early mount of ${ROOT_PARTITION} failed"
+            else
+                ewarn "ROOT_PARTITION '${ROOT_PARTITION:-unset}' is not a block device — skipping early mount"
             fi
-        else
-            ewarn "ROOT_PARTITION '${ROOT_PARTITION:-unset}' is not a block device — skipping early mount"
         fi
     fi
+    if [[ "${_KEEP_DISK}" == "1" ]]; then _require_kept_disk; fi
 
     # Check for previous progress and handle resume
     if ! _detect_and_handle_resume; then
         einfo "Starting fresh installation"
+        # Steps skipped in an earlier attempt say nothing about this one
+        rm -f "${SKIPPED_LOG}"
     else
         einfo "Resuming installation from previous progress"
+    fi
+
+    # Ask now, while the terminal is still ours: below, stderr goes to the log, and
+    # whiptail draws on stderr. The config never carries the passphrase.
+    if [[ "${LUKS_ENABLED:-no}" == "yes" && "${_KEEP_DISK}" == "0" && "${DRY_RUN:-0}" != "1" && \
+          -z "${_LUKS_PASSPHRASE:-}" ]]; then
+        luks_prompt_passphrase || die "Encryption is on, but no passphrase was given. Nothing was changed."
     fi
 
     # Redirect stderr to log file so log messages don't bleed through dialog
@@ -171,27 +220,48 @@ screen_progress() {
     exec 2>&4
     exec 4>&-
 
-    local complete_msg=""
-    complete_msg+="Void Linux has been successfully installed!\n\n"
-    complete_msg+="You can now reboot into your new system.\n"
-    complete_msg+="Remember to remove the installation media.\n"
+    return "${TUI_NEXT}"
+}
 
-    if [[ "${ENABLE_SECUREBOOT:-no}" == "yes" ]]; then
-        complete_msg+="\n--- SECURE BOOT ---\n"
-        if is_secureboot_active 2>/dev/null; then
-            complete_msg+="At first reboot, MokManager will appear.\n"
-        else
-            complete_msg+="After installation, enable Secure Boot in BIOS/UEFI.\n"
-            complete_msg+="Then reboot — MokManager will appear.\n"
-        fi
-        complete_msg+="Select 'Enroll MOK' -> verify key -> password: void\n"
+# show_installation_result — Last message of a run: complete, incomplete, simulated
+# $1 — list of skipped steps, empty when there were none
+#
+# Never fails: Esc on this window used to end the script with an error, before
+# the disks were unmounted.
+show_installation_result() {
+    local skipped="$1" title="Installation Complete" msg=""
+
+    if [[ "${DRY_RUN:-0}" == "1" ]]; then
+        dialog_msgbox "Dry Run Finished" \
+            "Nothing was installed and no disk was changed.\n\nWhat would have been done: ${LOG_FILE}" || true
+        return 0
     fi
 
-    complete_msg+="\nLog file: ${LOG_FILE}"
+    if [[ -n "${skipped}" ]]; then
+        title="Installation Incomplete"
+        msg+="SOME STEPS WERE SKIPPED after a failure (you chose 'continue').\n\n"
+        msg+="The system may be INCOMPLETE — finish these manually\n"
+        msg+="(full list in /var/log/void-installer-skipped.log):\n\n"
+        msg+="${skipped//$'\n'/\\n}\n"
+    else
+        msg+="Void Linux has been successfully installed!\n\n"
+        msg+="You can now reboot into your new system.\n"
+        msg+="Remember to remove the installation media.\n"
+    fi
 
-    dialog_msgbox "Installation Complete" "${complete_msg}"
+    if [[ "${ENABLE_SECUREBOOT:-no}" == "yes" ]]; then
+        msg+="\n--- SECURE BOOT ---\n"
+        if is_secureboot_active 2>/dev/null; then
+            msg+="At first reboot, MokManager will appear.\n"
+        else
+            msg+="After installation, enable Secure Boot in BIOS/UEFI.\n"
+            msg+="Then reboot — MokManager will appear.\n"
+        fi
+        msg+="Select 'Enroll MOK' -> verify key -> password: void\n"
+    fi
 
-    return "${TUI_NEXT}"
+    msg+="\nLog file: ${LOG_FILE}"
+    dialog_msgbox "${title}" "${msg}" || true
 }
 
 # _run_chroot_with_live_output — Run chroot phase with visible log output
@@ -286,13 +356,9 @@ _execute_phase() {
             preflight_checks
             ;;
         disks)
-            # Resume onto a disk that already holds a Void install but lost its
-            # 'disks' checkpoint: repartitioning here would wipe it. Refuse the
-            # destructive plan, mount what is there, carry on.
-            if [[ "${MODE:-}" == "resume" ]] && _resume_target_has_system; then
-                ewarn "Resume: ${ROOT_PARTITION:-${RESUME_FOUND_PARTITION:-?}} already holds an"
-                ewarn "installed Void system but the 'disks' checkpoint is missing."
-                ewarn "Refusing to reformat — mounting the existing system instead."
+            # A missing 'disks' checkpoint does NOT mean an empty disk
+            if [[ "${_KEEP_DISK}" == "1" ]]; then
+                ewarn "Resuming: keeping the partitions of ${TARGET_DISK:-?}, only mounting them"
             else
                 disk_execute_plan
             fi

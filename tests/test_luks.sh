@@ -17,6 +17,7 @@ export NON_INTERACTIVE=1
 source "${LIB_DIR}/constants.sh"
 source "${LIB_DIR}/logging.sh"
 source "${LIB_DIR}/utils.sh"
+source "${LIB_DIR}/resume.sh"
 source "${LIB_DIR}/dialog.sh"
 source "${LIB_DIR}/config.sh"
 source "${DATA_DIR}/gpu_database.sh"
@@ -179,7 +180,7 @@ _crypttab_for() {
         LUKS_PARTITION="/dev/sda2"
         LUKS_NAME="cryptroot"
         LUKS_ALLOW_DISCARDS="${want}"
-        LUKS_KEYFILE_STAGE="/nonexistent-stage"
+        LUKS_KEYFILE_TARGET="${KEY_TARGET:-/nonexistent-keyfile}"
         _luks_write_crypttab
     ) >/dev/null 2>&1
     cat "${tmp}/crypttab" 2>/dev/null
@@ -192,6 +193,25 @@ ct_on=$(_crypttab_for "yes")
 assert_contains "crypttab carries the plain luks options field by default" \
     "none luks" "${ct_off}"
 assert_not_contains "…and no discard" "discard" "${ct_off}"
+
+# The staged key is shredded once it is installed. A repeated fstab phase used to
+# look at the staged one and write `none` over a working entry.
+_luks_phase_twice() {
+    (
+        tmp=$(mktemp -d); trap 'rm -rf "${tmp}"' EXIT
+        get_uuid() { echo "1234abcd"; }
+        try() { :; }
+        LUKS_ENABLED=yes LUKS_PARTITION=/dev/sda2 LUKS_ALLOW_DISCARDS=no
+        LUKS_CRYPTTAB="${tmp}/crypttab" LUKS_DRACUT_CONF="${tmp}/dracut/10-luks.conf"
+        LUKS_KEYFILE_STAGE="${tmp}/stage" LUKS_KEYFILE_TARGET="${tmp}/installed"
+        echo klucz > "${LUKS_KEYFILE_STAGE}"
+        luks_configure_system
+        luks_configure_system
+        [[ ! -e "${LUKS_KEYFILE_STAGE}" ]] && sed "s|${tmp}||" "${LUKS_CRYPTTAB}"
+    ) 2>/dev/null
+}
+assert_eq "crypttab names the installed keyfile, also on the second run of the phase" \
+    "cryptroot UUID=1234abcd /installed luks" "$(_luks_phase_twice)"
 # dracut's option loop matches `allow-discards`; systemd's `discard` spelling
 # falls through its case with no branch and is silently ignored, so the wrong
 # token would leave TRIM off with no error anywhere.
@@ -519,20 +539,77 @@ LUKS_ALLOW_DISCARDS="no"
 DRY_RUN=0
 
 echo ""
-echo "=== Resume: an existing container is opened, never re-formatted ==="
+echo "=== An old LUKS header does not stop the new container (void#45) ==="
 
-# blkid stub: partition already carries a LUKS header
+# blkid sees the header of the previous system: sfdisk writes the same layout, so
+# the new partition starts exactly where the old container did.
 blkid() { echo "crypto_LUKS"; return 0; }
 
 _setup_config
 disk_plan_auto
 plan_text=$(printf '%s\n' "${DISK_ACTIONS[@]}")
+assert_contains "whole disk: the container is created anew" "luksFormat" "${plan_text}"
+assert_contains "…with its keyfile" "luksAddKey" "${plan_text}"
 
-assert_not_contains "no luksFormat on an existing container" "luksFormat" "${plan_text}"
-assert_contains     "still opens the container"              "luksOpen"   "${plan_text}"
-assert_not_contains "no extra key slot burned on resume"     "luksAddKey" "${plan_text}"
+_setup_config
+PARTITION_SCHEME="dual-boot" ESP_PARTITION="/dev/sda1" ROOT_PARTITION="/dev/sda3"
+disk_plan_dualboot
+plan_text=$(printf '%s\n' "${DISK_ACTIONS[@]}")
+assert_contains "dual-boot on an existing partition: anew as well" "luksFormat" "${plan_text}"
 
 unset -f blkid
+DRY_RUN=1
+
+echo ""
+echo "=== The mapping name is not trusted (void#46) ==="
+
+# An open mapping of our name used to count as "already open", and mkfs came next
+DRY_RUN=0
+_setup_config
+disk_plan_auto
+open_action=""
+for a in "${DISK_ACTIONS[@]}"; do
+    if [[ "${a}" == *"Open LUKS container"* ]]; then open_action="${a#*|||}"; fi
+done
+assert_not_contains "no 'already open' shortcut" "already" "${open_action}"
+# What the planned command really hands to cryptsetup, with a hostile name
+LUKS_NAME="x'; touch ${LOG_FILE}.pwned; '"
+disk_plan_reset; _plan_luks_setup "/dev/sda2" >/dev/null 2>&1
+argv=$(
+    cryptsetup() { printf '[%s]' "$@"; }
+    export -f cryptsetup
+    for a in "${DISK_ACTIONS[@]}"; do
+        if [[ "${a}" == *"Open LUKS container"* ]]; then bash -c "${a#*|||}"; fi
+    done
+)
+assert_eq "partition and name are separate arguments" \
+    "[luksOpen][--key-file][-][/dev/sda2][${LUKS_NAME}]" "${argv}"
+assert_eq "…and the name is never run" "no" "$([[ -e "${LOG_FILE}.pwned" ]] && echo yes || echo no)"
+rm -f "${LOG_FILE}.pwned"
+LUKS_NAME="cryptroot"
+
+# _open_as <what the open mapping is on> — /dev/mapper/control stands in for it
+_open_as() {
+    (
+        DRY_RUN=0 LUKS_ENABLED=yes LUKS_PARTITION="${resume_dev}" LUKS_NAME="$1"
+        eval "cryptsetup() { [[ \"\$1\" == status ]] && echo '  device:  $2'; return 0; }"
+        luks_open_for_resume
+    ) >/dev/null 2>&1 && echo taken || echo refused
+}
+dm_node=$(find /dev/mapper -mindepth 1 ! -name control 2>/dev/null | head -1) || true
+if [[ -b "${dm_node:-}" && -b "${resume_dev:-}" ]]; then
+    assert_eq "resume: an open mapping on our partition is taken" "taken" "$(_open_as "${dm_node##*/}" "${resume_dev}")"
+    assert_eq "resume: the same name on another disk is refused" "refused" "$(_open_as "${dm_node##*/}" /dev/other2)"
+else
+    echo "  SKIP: no device-mapper device on this machine"
+fi
+
+_crypttab_name() {
+    local d; d=$(mktemp -d); mkdir -p "${d}/etc"; printf '%s\n' "$1" > "${d}/etc/crypttab"
+    ( unset LUKS_ENABLED; _infer_luks_from_installed "${d}" >/dev/null 2>&1; echo "${LUKS_ENABLED:-no}" ); rm -rf "${d}"
+}
+assert_eq "a crypttab name with shell characters is ignored" "no" "$(_crypttab_name "x';id;' /dev/sda2 none luks")"
+assert_eq "a usual one is not" "yes" "$(_crypttab_name "cryptroot /dev/sda2 none luks")"
 DRY_RUN=1
 
 echo ""

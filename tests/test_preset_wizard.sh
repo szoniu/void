@@ -295,7 +295,7 @@ _remounted() {
         DRY_RUN=0 FILESYSTEM=btrfs ROOT_PARTITION=/dev/fake2 ESP_PARTITION=/dev/fake1 SWAP_TYPE=zram
         BTRFS_SUBVOLUMES=""
         mountpoint() { return 0; }
-        eval "findmnt() { echo 'rw,noatime,subvolid=256,subvol=$1'; }"
+        eval "findmnt() { if [[ \"\$*\" == *SOURCE* ]]; then echo '/dev/fake2[$1]'; else echo 'rw,noatime,subvolid=256,subvol=$1'; fi; }"
         mount() { :; }
         mount_filesystems >/dev/null 2>&1
         echo "[${BTRFS_SUBVOLUMES}]"

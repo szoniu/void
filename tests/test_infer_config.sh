@@ -21,7 +21,13 @@ export MOUNTPOINT="${TEST_TMPDIR}/mnt"
 source "${LIB_DIR}/constants.sh"
 source "${LIB_DIR}/logging.sh"
 source "${LIB_DIR}/utils.sh"
+source "${LIB_DIR}/resume.sh"
 source "${LIB_DIR}/config.sh"
+
+# The installed systems are directories: ${ROOTS}/mnt/<partition>. Commands are
+# replaced, not installer functions, so the way to them is the real one.
+findmnt() { local d="${ROOTS}/mnt/${*: -1:1}"; d="${ROOTS}/mnt/${d##*/}"; if [[ -d "${d}" ]]; then echo "${d}"; fi; }
+blkid() { sed -n "s/^$2 //p" "${UUID_MAP:-/dev/null}"; }
 
 PASS=0
 FAIL=0
@@ -49,17 +55,17 @@ clear_config_vars() {
 echo "=== Test 1: Full Void system (ext4, zram, LTS kernel, nonfree) ==="
 
 clear_config_vars
-export _RESUME_TEST_DIR="$(mktemp -d)"
-export _INFER_UUID_MAP="${_RESUME_TEST_DIR}/uuid_map"
+export ROOTS="$(mktemp -d)"
+export UUID_MAP="${ROOTS}/uuid_map"
 
-local_root="${_RESUME_TEST_DIR}/mnt/sda2"
+local_root="${ROOTS}/mnt/sda2"
 mkdir -p "${local_root}/etc/xbps.d"
 mkdir -p "${local_root}/etc/default"
 mkdir -p "${local_root}/var/db/xbps"
 mkdir -p "${local_root}/etc/sv/zramen"
 mkdir -p "${local_root}/var/service"
 
-cat > "${_RESUME_TEST_DIR}/uuid_map" <<'MAP'
+cat > "${ROOTS}/uuid_map" <<'MAP'
 aaaa-1111 /dev/sda1
 bbbb-2222-cccc-3333 /dev/sda2
 MAP
@@ -111,20 +117,20 @@ assert_eq "ENABLE_NONFREE" "yes" "${ENABLE_NONFREE:-}"
 assert_eq "SWAP_TYPE" "zram" "${SWAP_TYPE:-}"
 assert_eq "PARTITION_SCHEME" "auto" "${PARTITION_SCHEME:-}"
 
-rm -rf "${_RESUME_TEST_DIR}"
+rm -rf "${ROOTS}"
 
 # ================================================================
 echo ""
 echo "=== Test 2: Btrfs with subvolumes ==="
 
 clear_config_vars
-export _RESUME_TEST_DIR="$(mktemp -d)"
-export _INFER_UUID_MAP="${_RESUME_TEST_DIR}/uuid_map"
+export ROOTS="$(mktemp -d)"
+export UUID_MAP="${ROOTS}/uuid_map"
 
-local_root="${_RESUME_TEST_DIR}/mnt/sda2"
+local_root="${ROOTS}/mnt/sda2"
 mkdir -p "${local_root}/etc"
 
-cat > "${_RESUME_TEST_DIR}/uuid_map" <<'MAP'
+cat > "${ROOTS}/uuid_map" <<'MAP'
 aaaa-1111 /dev/sda1
 bbbb-2222 /dev/sda2
 MAP
@@ -149,21 +155,21 @@ unset BTRFS_SUBVOLUMES
 infer_config_from_partition "/dev/sda2" "btrfs" || true
 assert_eq "fstab bez subvol=: układ jawnie pusty" "pusty" "${BTRFS_SUBVOLUMES-nieustawiony}${BTRFS_SUBVOLUMES+pusty}"
 
-rm -rf "${_RESUME_TEST_DIR}"
+rm -rf "${ROOTS}"
 
 # ================================================================
 echo ""
 echo "=== Test 3: _infer_from_xbps_conf — mirror and nonfree detection ==="
 
 clear_config_vars
-export _RESUME_TEST_DIR="$(mktemp -d)"
-export _INFER_UUID_MAP="${_RESUME_TEST_DIR}/uuid_map"
+export ROOTS="$(mktemp -d)"
+export UUID_MAP="${ROOTS}/uuid_map"
 
-local_root="${_RESUME_TEST_DIR}/mnt/sda2"
+local_root="${ROOTS}/mnt/sda2"
 mkdir -p "${local_root}/etc/xbps.d"
 mkdir -p "${local_root}/etc"
 
-cat > "${_RESUME_TEST_DIR}/uuid_map" <<'MAP'
+cat > "${ROOTS}/uuid_map" <<'MAP'
 aaaa-1111 /dev/sda1
 bbbb-2222 /dev/sda2
 MAP
@@ -182,20 +188,20 @@ infer_config_from_partition "/dev/sda2" "ext4" || rc=$?
 assert_eq "MIRROR_URL from xbps.d" "https://void.sakamoto.pl" "${MIRROR_URL:-}"
 assert_eq "ENABLE_NONFREE from xbps.d" "yes" "${ENABLE_NONFREE:-}"
 
-rm -rf "${_RESUME_TEST_DIR}"
+rm -rf "${ROOTS}"
 
 # ================================================================
 echo ""
 echo "=== Test 4: _infer_from_rc_conf — HOSTNAME, KEYMAP, TIMEZONE ==="
 
 clear_config_vars
-export _RESUME_TEST_DIR="$(mktemp -d)"
-export _INFER_UUID_MAP="${_RESUME_TEST_DIR}/uuid_map"
+export ROOTS="$(mktemp -d)"
+export UUID_MAP="${ROOTS}/uuid_map"
 
-local_root="${_RESUME_TEST_DIR}/mnt/sda2"
+local_root="${ROOTS}/mnt/sda2"
 mkdir -p "${local_root}/etc"
 
-cat > "${_RESUME_TEST_DIR}/uuid_map" <<'MAP'
+cat > "${ROOTS}/uuid_map" <<'MAP'
 aaaa-1111 /dev/sda1
 bbbb-2222 /dev/sda2
 MAP
@@ -218,20 +224,20 @@ assert_eq "HOSTNAME from rc.conf" "rc-host" "${HOSTNAME:-}"
 assert_eq "KEYMAP from rc.conf" "de" "${KEYMAP:-}"
 assert_eq "TIMEZONE from rc.conf" "Europe/Berlin" "${TIMEZONE:-}"
 
-rm -rf "${_RESUME_TEST_DIR}"
+rm -rf "${ROOTS}"
 
 # ================================================================
 echo ""
 echo "=== Test 5: _infer_from_hostname (/etc/hostname fallback) ==="
 
 clear_config_vars
-export _RESUME_TEST_DIR="$(mktemp -d)"
-export _INFER_UUID_MAP="${_RESUME_TEST_DIR}/uuid_map"
+export ROOTS="$(mktemp -d)"
+export UUID_MAP="${ROOTS}/uuid_map"
 
-local_root="${_RESUME_TEST_DIR}/mnt/sda2"
+local_root="${ROOTS}/mnt/sda2"
 mkdir -p "${local_root}/etc"
 
-cat > "${_RESUME_TEST_DIR}/uuid_map" <<'MAP'
+cat > "${ROOTS}/uuid_map" <<'MAP'
 aaaa-1111 /dev/sda1
 bbbb-2222 /dev/sda2
 MAP
@@ -249,20 +255,20 @@ infer_config_from_partition "/dev/sda2" "ext4" || rc=$?
 
 assert_eq "HOSTNAME from /etc/hostname" "hostname-only" "${HOSTNAME:-}"
 
-rm -rf "${_RESUME_TEST_DIR}"
+rm -rf "${ROOTS}"
 
 # ================================================================
 echo ""
 echo "=== Test 6: _infer_from_timezone (/etc/timezone and localtime symlink) ==="
 
 clear_config_vars
-export _RESUME_TEST_DIR="$(mktemp -d)"
-export _INFER_UUID_MAP="${_RESUME_TEST_DIR}/uuid_map"
+export ROOTS="$(mktemp -d)"
+export UUID_MAP="${ROOTS}/uuid_map"
 
-local_root="${_RESUME_TEST_DIR}/mnt/sda2"
+local_root="${ROOTS}/mnt/sda2"
 mkdir -p "${local_root}/etc"
 
-cat > "${_RESUME_TEST_DIR}/uuid_map" <<'MAP'
+cat > "${ROOTS}/uuid_map" <<'MAP'
 aaaa-1111 /dev/sda1
 bbbb-2222 /dev/sda2
 MAP
@@ -282,13 +288,13 @@ assert_eq "TIMEZONE from /etc/timezone" "America/New_York" "${TIMEZONE:-}"
 
 # Test localtime symlink fallback
 clear_config_vars
-export _RESUME_TEST_DIR="$(mktemp -d)"
-export _INFER_UUID_MAP="${_RESUME_TEST_DIR}/uuid_map"
+export ROOTS="$(mktemp -d)"
+export UUID_MAP="${ROOTS}/uuid_map"
 
-local_root="${_RESUME_TEST_DIR}/mnt/sda2"
+local_root="${ROOTS}/mnt/sda2"
 mkdir -p "${local_root}/etc" "${local_root}/usr/share/zoneinfo/Asia"
 
-cat > "${_RESUME_TEST_DIR}/uuid_map" <<'MAP'
+cat > "${ROOTS}/uuid_map" <<'MAP'
 aaaa-1111 /dev/sda1
 bbbb-2222 /dev/sda2
 MAP
@@ -306,20 +312,20 @@ infer_config_from_partition "/dev/sda2" "ext4" || rc=$?
 
 assert_eq "TIMEZONE from localtime symlink" "Asia/Tokyo" "${TIMEZONE:-}"
 
-rm -rf "${_RESUME_TEST_DIR}"
+rm -rf "${ROOTS}"
 
 # ================================================================
 echo ""
 echo "=== Test 7: _infer_from_locale (/etc/default/libc-locales) ==="
 
 clear_config_vars
-export _RESUME_TEST_DIR="$(mktemp -d)"
-export _INFER_UUID_MAP="${_RESUME_TEST_DIR}/uuid_map"
+export ROOTS="$(mktemp -d)"
+export UUID_MAP="${ROOTS}/uuid_map"
 
-local_root="${_RESUME_TEST_DIR}/mnt/sda2"
+local_root="${ROOTS}/mnt/sda2"
 mkdir -p "${local_root}/etc/default"
 
-cat > "${_RESUME_TEST_DIR}/uuid_map" <<'MAP'
+cat > "${ROOTS}/uuid_map" <<'MAP'
 aaaa-1111 /dev/sda1
 bbbb-2222 /dev/sda2
 MAP
@@ -341,7 +347,7 @@ infer_config_from_partition "/dev/sda2" "ext4" || rc=$?
 
 assert_eq "LOCALE from libc-locales" "de_DE.UTF-8" "${LOCALE:-}"
 
-rm -rf "${_RESUME_TEST_DIR}"
+rm -rf "${ROOTS}"
 
 # ================================================================
 echo ""
@@ -349,13 +355,13 @@ echo "=== Test 8: _infer_kernel_type — LTS vs mainline vs default ==="
 
 # LTS kernel
 clear_config_vars
-export _RESUME_TEST_DIR="$(mktemp -d)"
-export _INFER_UUID_MAP="${_RESUME_TEST_DIR}/uuid_map"
+export ROOTS="$(mktemp -d)"
+export UUID_MAP="${ROOTS}/uuid_map"
 
-local_root="${_RESUME_TEST_DIR}/mnt/sda2"
+local_root="${ROOTS}/mnt/sda2"
 mkdir -p "${local_root}/etc" "${local_root}/var/db/xbps"
 
-cat > "${_RESUME_TEST_DIR}/uuid_map" <<'MAP'
+cat > "${ROOTS}/uuid_map" <<'MAP'
 aaaa-1111 /dev/sda1
 bbbb-2222 /dev/sda2
 MAP
@@ -371,17 +377,17 @@ rc=0
 infer_config_from_partition "/dev/sda2" "ext4" || rc=$?
 assert_eq "KERNEL_TYPE lts" "lts" "${KERNEL_TYPE:-}"
 
-rm -rf "${_RESUME_TEST_DIR}"
+rm -rf "${ROOTS}"
 
 # Mainline kernel
 clear_config_vars
-export _RESUME_TEST_DIR="$(mktemp -d)"
-export _INFER_UUID_MAP="${_RESUME_TEST_DIR}/uuid_map"
+export ROOTS="$(mktemp -d)"
+export UUID_MAP="${ROOTS}/uuid_map"
 
-local_root="${_RESUME_TEST_DIR}/mnt/sda2"
+local_root="${ROOTS}/mnt/sda2"
 mkdir -p "${local_root}/etc" "${local_root}/var/db/xbps"
 
-cat > "${_RESUME_TEST_DIR}/uuid_map" <<'MAP'
+cat > "${ROOTS}/uuid_map" <<'MAP'
 aaaa-1111 /dev/sda1
 bbbb-2222 /dev/sda2
 MAP
@@ -397,9 +403,9 @@ rc=0
 infer_config_from_partition "/dev/sda2" "ext4" || rc=$?
 assert_eq "KERNEL_TYPE mainline" "mainline" "${KERNEL_TYPE:-}"
 
-rm -rf "${_RESUME_TEST_DIR}"
+rm -rf "${ROOTS}"
 
-rm -rf "${_RESUME_TEST_DIR}"
+rm -rf "${ROOTS}"
 
 # ================================================================
 echo ""
@@ -407,13 +413,13 @@ echo "=== Test 9: _infer_swap_type — zramen service, swap file, none ==="
 
 # zramen service dir
 clear_config_vars
-export _RESUME_TEST_DIR="$(mktemp -d)"
-export _INFER_UUID_MAP="${_RESUME_TEST_DIR}/uuid_map"
+export ROOTS="$(mktemp -d)"
+export UUID_MAP="${ROOTS}/uuid_map"
 
-local_root="${_RESUME_TEST_DIR}/mnt/sda2"
+local_root="${ROOTS}/mnt/sda2"
 mkdir -p "${local_root}/etc/sv/zramen" "${local_root}/etc"
 
-cat > "${_RESUME_TEST_DIR}/uuid_map" <<'MAP'
+cat > "${ROOTS}/uuid_map" <<'MAP'
 aaaa-1111 /dev/sda1
 bbbb-2222 /dev/sda2
 MAP
@@ -427,17 +433,17 @@ rc=0
 infer_config_from_partition "/dev/sda2" "ext4" || rc=$?
 assert_eq "SWAP_TYPE zram (service dir)" "zram" "${SWAP_TYPE:-}"
 
-rm -rf "${_RESUME_TEST_DIR}"
+rm -rf "${ROOTS}"
 
 # Swap file
 clear_config_vars
-export _RESUME_TEST_DIR="$(mktemp -d)"
-export _INFER_UUID_MAP="${_RESUME_TEST_DIR}/uuid_map"
+export ROOTS="$(mktemp -d)"
+export UUID_MAP="${ROOTS}/uuid_map"
 
-local_root="${_RESUME_TEST_DIR}/mnt/sda2"
+local_root="${ROOTS}/mnt/sda2"
 mkdir -p "${local_root}/etc" "${local_root}/var"
 
-cat > "${_RESUME_TEST_DIR}/uuid_map" <<'MAP'
+cat > "${ROOTS}/uuid_map" <<'MAP'
 aaaa-1111 /dev/sda1
 bbbb-2222 /dev/sda2
 MAP
@@ -453,17 +459,17 @@ rc=0
 infer_config_from_partition "/dev/sda2" "ext4" || rc=$?
 assert_eq "SWAP_TYPE file (swapfile)" "file" "${SWAP_TYPE:-}"
 
-rm -rf "${_RESUME_TEST_DIR}"
+rm -rf "${ROOTS}"
 
 # No swap at all
 clear_config_vars
-export _RESUME_TEST_DIR="$(mktemp -d)"
-export _INFER_UUID_MAP="${_RESUME_TEST_DIR}/uuid_map"
+export ROOTS="$(mktemp -d)"
+export UUID_MAP="${ROOTS}/uuid_map"
 
-local_root="${_RESUME_TEST_DIR}/mnt/sda2"
+local_root="${ROOTS}/mnt/sda2"
 mkdir -p "${local_root}/etc"
 
-cat > "${_RESUME_TEST_DIR}/uuid_map" <<'MAP'
+cat > "${ROOTS}/uuid_map" <<'MAP'
 aaaa-1111 /dev/sda1
 bbbb-2222 /dev/sda2
 MAP
@@ -477,7 +483,7 @@ rc=0
 infer_config_from_partition "/dev/sda2" "ext4" || rc=$?
 assert_eq "SWAP_TYPE none (no swap detected)" "none" "${SWAP_TYPE:-}"
 
-rm -rf "${_RESUME_TEST_DIR}"
+rm -rf "${ROOTS}"
 
 # ================================================================
 echo ""
@@ -485,13 +491,13 @@ echo "=== Test 10: _infer_sufficient_config (no INIT_SYSTEM requirement) ==="
 
 # Sufficient: ROOT + ESP + FILESYSTEM + TARGET_DISK
 clear_config_vars
-export _RESUME_TEST_DIR="$(mktemp -d)"
-export _INFER_UUID_MAP="${_RESUME_TEST_DIR}/uuid_map"
+export ROOTS="$(mktemp -d)"
+export UUID_MAP="${ROOTS}/uuid_map"
 
-local_root="${_RESUME_TEST_DIR}/mnt/sda2"
+local_root="${ROOTS}/mnt/sda2"
 mkdir -p "${local_root}/etc"
 
-cat > "${_RESUME_TEST_DIR}/uuid_map" <<'MAP'
+cat > "${ROOTS}/uuid_map" <<'MAP'
 aaaa-1111 /dev/sda1
 bbbb-2222 /dev/sda2
 MAP
@@ -505,17 +511,17 @@ rc=0
 infer_config_from_partition "/dev/sda2" "ext4" || rc=$?
 assert_eq "Sufficient with just fstab (Void always uses runit)" "0" "${rc}"
 
-rm -rf "${_RESUME_TEST_DIR}"
+rm -rf "${ROOTS}"
 
 # ================================================================
 echo ""
 echo "=== Test 11: Missing fstab -> insufficient (no ESP) ==="
 
 clear_config_vars
-export _RESUME_TEST_DIR="$(mktemp -d)"
-unset _INFER_UUID_MAP
+export ROOTS="$(mktemp -d)"
+unset UUID_MAP
 
-local_root="${_RESUME_TEST_DIR}/mnt/sda2"
+local_root="${ROOTS}/mnt/sda2"
 mkdir -p "${local_root}/etc"
 
 rc=0
@@ -525,20 +531,20 @@ assert_eq "Return code 1 (insufficient -- no fstab)" "1" "${rc}"
 assert_eq "ROOT_PARTITION still set from args" "/dev/sda2" "${ROOT_PARTITION:-}"
 assert_eq "ESP_PARTITION empty" "" "${ESP_PARTITION:-}"
 
-rm -rf "${_RESUME_TEST_DIR}"
+rm -rf "${ROOTS}"
 
 # ================================================================
 echo ""
 echo "=== Test 12: Dual-boot (ESP on different disk) ==="
 
 clear_config_vars
-export _RESUME_TEST_DIR="$(mktemp -d)"
-export _INFER_UUID_MAP="${_RESUME_TEST_DIR}/uuid_map"
+export ROOTS="$(mktemp -d)"
+export UUID_MAP="${ROOTS}/uuid_map"
 
-local_root="${_RESUME_TEST_DIR}/mnt/sdb2"
+local_root="${ROOTS}/mnt/sdb2"
 mkdir -p "${local_root}/etc"
 
-cat > "${_RESUME_TEST_DIR}/uuid_map" <<'MAP'
+cat > "${ROOTS}/uuid_map" <<'MAP'
 aaaa-1111 /dev/sda1
 bbbb-2222 /dev/sdb2
 MAP
@@ -557,20 +563,20 @@ assert_eq "ESP_PARTITION different disk" "/dev/sda1" "${ESP_PARTITION:-}"
 assert_eq "PARTITION_SCHEME dual-boot" "dual-boot" "${PARTITION_SCHEME:-}"
 assert_eq "ESP_REUSE" "yes" "${ESP_REUSE:-}"
 
-rm -rf "${_RESUME_TEST_DIR}"
+rm -rf "${ROOTS}"
 
 # ================================================================
 echo ""
 echo "=== Test 13: NVMe partition -> correct TARGET_DISK ==="
 
 clear_config_vars
-export _RESUME_TEST_DIR="$(mktemp -d)"
-export _INFER_UUID_MAP="${_RESUME_TEST_DIR}/uuid_map"
+export ROOTS="$(mktemp -d)"
+export UUID_MAP="${ROOTS}/uuid_map"
 
-local_root="${_RESUME_TEST_DIR}/mnt/nvme0n1p2"
+local_root="${ROOTS}/mnt/nvme0n1p2"
 mkdir -p "${local_root}/etc"
 
-cat > "${_RESUME_TEST_DIR}/uuid_map" <<'MAP'
+cat > "${ROOTS}/uuid_map" <<'MAP'
 aaaa-1111 /dev/nvme0n1p1
 bbbb-2222 /dev/nvme0n1p2
 MAP
@@ -587,7 +593,7 @@ assert_eq "Return code 0" "0" "${rc}"
 assert_eq "TARGET_DISK nvme" "/dev/nvme0n1" "${TARGET_DISK:-}"
 assert_eq "ROOT_PARTITION nvme" "/dev/nvme0n1p2" "${ROOT_PARTITION:-}"
 
-rm -rf "${_RESUME_TEST_DIR}"
+rm -rf "${ROOTS}"
 
 # ================================================================
 echo ""
@@ -603,13 +609,13 @@ echo ""
 echo "=== Test 15: Swap partition in fstab ==="
 
 clear_config_vars
-export _RESUME_TEST_DIR="$(mktemp -d)"
-export _INFER_UUID_MAP="${_RESUME_TEST_DIR}/uuid_map"
+export ROOTS="$(mktemp -d)"
+export UUID_MAP="${ROOTS}/uuid_map"
 
-local_root="${_RESUME_TEST_DIR}/mnt/sda3"
+local_root="${ROOTS}/mnt/sda3"
 mkdir -p "${local_root}/etc"
 
-cat > "${_RESUME_TEST_DIR}/uuid_map" <<'MAP'
+cat > "${ROOTS}/uuid_map" <<'MAP'
 aaaa-1111 /dev/sda1
 dddd-4444-eeee-5555 /dev/sda2
 bbbb-2222-cccc-3333 /dev/sda3
@@ -627,23 +633,23 @@ infer_config_from_partition "/dev/sda3" "ext4" || rc=$?
 assert_eq "SWAP_TYPE partition (from fstab)" "partition" "${SWAP_TYPE:-}"
 assert_eq "SWAP_PARTITION" "/dev/sda2" "${SWAP_PARTITION:-}"
 
-rm -rf "${_RESUME_TEST_DIR}"
+rm -rf "${ROOTS}"
 
 # ================================================================
 echo ""
 echo "=== Test 16: infer_config_from_partition full flow ==="
 
 clear_config_vars
-export _RESUME_TEST_DIR="$(mktemp -d)"
-export _INFER_UUID_MAP="${_RESUME_TEST_DIR}/uuid_map"
+export ROOTS="$(mktemp -d)"
+export UUID_MAP="${ROOTS}/uuid_map"
 
-local_root="${_RESUME_TEST_DIR}/mnt/sda2"
+local_root="${ROOTS}/mnt/sda2"
 mkdir -p "${local_root}/etc/xbps.d"
 mkdir -p "${local_root}/etc/default"
 mkdir -p "${local_root}/var/db/xbps"
 mkdir -p "${local_root}/etc/sv/zramen"
 
-cat > "${_RESUME_TEST_DIR}/uuid_map" <<'MAP'
+cat > "${ROOTS}/uuid_map" <<'MAP'
 aaaa-1111 /dev/sda1
 bbbb-2222 /dev/sda2
 MAP
@@ -681,9 +687,9 @@ assert_eq "Full flow KERNEL_TYPE" "mainline" "${KERNEL_TYPE:-}"
 assert_eq "Full flow MIRROR_URL" "https://repo-default.voidlinux.org" "${MIRROR_URL:-}"
 assert_eq "Full flow SWAP_TYPE" "zram" "${SWAP_TYPE:-}"
 
-rm -rf "${_RESUME_TEST_DIR}"
+rm -rf "${ROOTS}"
 
-unset _RESUME_TEST_DIR _INFER_UUID_MAP
+unset ROOTS UUID_MAP
 
 # Cleanup
 rm -rf "${TEST_TMPDIR}"

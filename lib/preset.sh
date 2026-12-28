@@ -13,6 +13,8 @@ readonly -a PRESET_HW_VARS=(
     ESP_PARTITION
     ROOT_PARTITION
     SWAP_PARTITION
+    ESP_UUID
+    SWAP_UUID
     ESP_REUSE
     # Derived from THIS machine's panel resolution — a preset from a 4K MacBook
     # would otherwise install terminus-font and set ter-v32n on a 1366x768 laptop.
@@ -26,11 +28,11 @@ preset_export() {
     local file="$1"
     local dir
     dir="$(dirname "${file}")"
-    mkdir -p "${dir}"
+    mkdir -p "${dir}" || return 1
 
     # The preset carries password hashes. chmod as well as umask: the file may
     # exist already, and then umask does not apply.
-    ( umask 077; : >> "${file}" )
+    ( umask 077; : >> "${file}" ) || return 1
     chmod 600 "${file}" 2>/dev/null || true
 
     {
@@ -66,7 +68,7 @@ preset_export() {
                 echo "${var}=${!var@Q}"
             fi
         done
-    } > "${file}"
+    } > "${file}" || return 1
 
     einfo "Preset exported to ${file}"
 }
