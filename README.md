@@ -369,7 +369,9 @@ Jeśli instalacja została przerwana (OOM kill, zawieszenie, utrata SSH, przerwa
 
 `--resume` **nigdy nie partycjonuje ani nie formatuje**. Gdy nie umie otworzyć szyfrowania, zamontować partycji albo ustalić, która to partycja EFI (dual-boot z ESP na innym dysku), kończy się komunikatem i niczego nie zmienia. Ukończonych instalacji Voida na innych dyskach nie rusza.
 
-Jeśli konfiguracji nie da się odtworzyć, otwiera się kreator. Wybór tego samego dysku oznacza dalszy ciąg, wybór innego — nową instalację na nim; przerwana zostaje, jak była.
+Przy kilku przerwanych instalacjach pyta, którą dokończyć. Gdy nie znajdzie żadnej, kończy się komunikatem; nową instalację zaczyna `./install.sh`.
+
+Jeśli instalacja jest, ale jej konfiguracji nie da się odtworzyć, otwiera się kreator. Wybór tego samego dysku oznacza dalszy ciąg, wybór innego — nową instalację na nim; przerwana zostaje, jak była.
 
 Co przetrwało na dysku docelowym:
 - **Checkpointy** — pliki w `/tmp/void-installer-checkpoints/` na partycji docelowej
@@ -379,6 +381,7 @@ Jeśli `--resume` się zatrzymał:
 
 - **„these encrypted ones were not unlocked"** — uruchom jeszcze raz i podaj hasło do partycji z instalacją.
 - **„does not match the disks"** — podłącz te same dyski, z którymi zaczynałeś, w tym ten z partycją EFI.
+- **„is in use by"** — nazwa kontenera jest zajęta przez inny dysk. Zamknij go (`cryptsetup close <nazwa>`) albo uruchom `LUKS_NAME=voidroot ./install.sh --resume`.
 - **„cannot be mounted"** — sprawdź system plików (`fsck` na odmontowanej partycji) i spróbuj ponownie.
 - **Chcesz zacząć od nowa** — `./install.sh`; dysk wybierasz i potwierdzasz w kreatorze.
 

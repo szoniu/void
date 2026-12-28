@@ -158,7 +158,7 @@ All config variables are defined in `CONFIG_VARS[]` in `lib/constants.sh`:
 | `SURFACE_MODEL` | string | Surface model name (e.g. "Surface Laptop Go 3") |
 | `ENABLE_IPTSD` | yes/no | iptsd touchscreen daemon enabled (Surface, opt-in) |
 | `ENABLE_SECUREBOOT` | yes/no | Secure Boot MOK signing enabled (opt-in) |
-| `ESP_UUID`, `SWAP_UUID` | UUID | Recorded after partitioning; how `--resume` recognises an ESP or swap on another disk |
+| `ROOT_UUID`, `ESP_UUID`, `SWAP_UUID` | UUID | Recorded after partitioning; whose config this is, and how `--resume` recognises an ESP or swap on another disk |
 | `SHRINK_PARTITION` | /dev/sdXN | Partition to shrink (dual-boot) |
 | `SHRINK_PARTITION_FSTYPE` | ntfs/ext4/btrfs | Filesystem of partition to shrink |
 | `SHRINK_NEW_SIZE_MIB` | integer | New size after shrink (MiB) |
@@ -392,7 +392,7 @@ docelowy okablowuje `lib/luks.sh` (faza chroot, po kernelu a przed bootloaderem)
 - **Plan zawsze zakłada NOWY kontener** (void#45). Po nim i tak idzie `mkfs`, a nagłówek
   poprzedniego systemu pod tym samym adresem był otwierany nowym hasłem i instalacja padała
   po zapisaniu tablicy partycji. Istniejącej instalacji pilnuje nie plan, tylko `--resume`,
-  które do planu nie dochodzi. Wybór partycji `crypto_LUKS` w dual-boocie wymaga `ERASE`.
+  które do planu nie dochodzi. Partycja `crypto_LUKS` albo LVM wymaga `ERASE`, także przy kasowaniu całego dysku.
 - **Nazwa `/dev/mapper/cryptroot` niczego nie dowodzi** (void#46): może na niej leżeć inny dysk.
   `_refuse_busy_mapping` przerywa przed pierwszym zapisem, a `luks_open_for_resume` przyjmuje
   otwarte mapowanie tylko wtedy, gdy leży na `LUKS_PARTITION`. Inna nazwa: `LUKS_NAME=… ./install.sh`.
@@ -605,13 +605,13 @@ Partitioning uses `sfdisk` (util-linux) — atomic stdin script instead of seque
 
 Resume after crash: `screen_progress()` checks for existing checkpoints and asks the user whether to resume. `checkpoint_validate()` verifies phase artifacts (e.g. whether ROOTFS is extracted, whether kernel is installed) — invalid checkpoints are removed.
 
-**`--resume` mode** (`lib/resume.sh`): `try_resume_from_disk()` scans partitions (ext4/xfs/btrfs, for btrfs `subvol=@` first) looking for checkpoints and config; when nothing is found it asks for the passphrase of closed LUKS containers and looks inside. Returns: 0 = config + checkpoints, 1 = only checkpoints, 2 = nothing found, 3 = nothing found but a container stayed locked (stops, no wizard). `_save_config_to_target()` in `tui/progress.sh` saves config to the target disk after the partitioning phase.
+**`--resume` mode** (`lib/resume.sh`): `try_resume_from_disk()` scans partitions (ext4/xfs/btrfs, for btrfs `subvol=@` first) looking for checkpoints and config; when nothing is found it asks for the passphrase of closed LUKS containers and looks inside; with several interrupted installations it asks which. Returns: 0 = config + checkpoints, 1 = only checkpoints, 2 = nothing found, 3 = no answer, the reason in `RESUME_PROBLEM` (a container stayed locked, its name is taken, nothing was chosen). 2 and 3 end with a message and never open the wizard. What is copied off the disk lives in a private directory (`_RESUME_DIR`) deleted on exit: under the usual names in `/tmp` it outlived a refused resume, and the next run took it for its own progress. `_save_config_to_target()` in `tui/progress.sh` saves config to the target disk after the partitioning phase.
 
-**`--resume` never partitions or formats** (void#44). `_KEEP_DISK=1` makes the disks phase mount only; a disk that cannot be unlocked or mounted ends the run (`_require_kept_disk`) instead of invalidating the checkpoints. The same holds for a repeated `--install` that gets "Yes" to "Resume?". Rules that go with it:
+**`--resume` never partitions or formats** (void#44). `_KEEP_DISK=1` makes the disks phase mount only; a disk that cannot be unlocked or mounted ends the run (`_require_kept_disk`) instead of invalidating the checkpoints. Outside `--resume` only an installation still mounted at `MOUNTPOINT` from this session counts, and only when it is on the partition or disk chosen now (`_adopt_mounted_progress`); one from another disk is neither asked about nor touched. Rules that go with it:
 
-- **Device names in the recovered config are from another boot.** `rebase_on_found_partition()` recomputes them from the partition the data was found on. Same disk: by partition number. Another disk (ESP or swap in dual-boot): only by UUID, from fstab or `ESP_UUID`/`SWAP_UUID`; no UUID, or two partitions with it, means stop. When it stops, the copies in `/tmp` are deleted, so a later `--install` cannot format by old names.
+- **Device names in the recovered config are from another boot.** `rebase_on_found_partition()` recomputes them from the partition the data was found on. Same disk: by partition number. Another disk (ESP or swap in dual-boot): only by UUID, from fstab or `ESP_UUID`/`SWAP_UUID`; no UUID, or two partitions with it, means stop, and so do a config and an fstab that name different ESPs. `ROOT_UUID` says whose config it is: found on another filesystem it is ignored, and a root under a new name (`/dev/md127`, a container opened by hand) is recognised by it.
 - **A finished installation keeps its checkpoints on disk** (`/tmp` there is hidden under tmpfs), so `chroot` or `finalize` among them means "not resumable". Neither is `preflight` alone, nor the partition mounted at `/`.
-- **The wizard opened by `--resume`** (config lost or incomplete): the same disk means going on, with no question about the scheme and with filesystem and LUKS read from the disk (`resume_keep_layout`). Another disk means a new installation (`resume_abandon`): `MODE=full`, the old root unmounted, its checkpoints left on the old disk (void#48).
+- **The wizard opened by `--resume`** (config lost or incomplete): the same disk means going on, with no question about the scheme and with filesystem, subvolumes and LUKS read from the disk (`resume_keep_layout`); what was known before the first screen is remembered (`resume_remember`), so a preset cannot replace it. An ESP named in fstab but not connected is not replaced by another one. Another disk means a new installation (`resume_abandon`): `MODE=full`, the old root unmounted, its checkpoints left on the old disk (void#48).
 - **`mount_filesystems` refuses a foreign root** already mounted at `MOUNTPOINT`, and `disk_execute_plan` unmounts leftovers first (`release_mountpoint`).
 
 **Config inference (rc=1)**: When `--resume` finds checkpoints but no config, `infer_config_from_partition()` in `lib/utils.sh` reads configuration from files on the target partition:
@@ -742,7 +742,7 @@ bash tests/test_preset_wizard.sh  # Preset skip, way back, package list, GECOS, 
 bash tests/shellcheck.sh         # Static analysis / lint (needs shellcheck)
 ```
 
-All tests are standalone — they do not require root or hardware. They use `DRY_RUN=1` and `NON_INTERACTIVE=1`. The full suite is 23 functional files (1101 assertions) + `shellcheck.sh` (lints all 75 `.sh` files; needs `shellcheck` installed).
+All tests are standalone — they do not require root or hardware. They use `DRY_RUN=1` and `NON_INTERACTIVE=1`. The full suite is 23 functional files (1170 assertions) + `shellcheck.sh` (lints all 75 `.sh` files; needs `shellcheck` installed).
 
 Real disks only in a virtual machine: `tests/e2e/vm.sh` (QEMU, live ISO, any number of disks; their order decides who is `/dev/vda`).
 
@@ -886,8 +886,10 @@ tests/e2e/two-disks.sh ext4      # whole installer, power cut, disks swapped, --
 - **stderr redirect and dialog UI**: When stderr is redirected to log file (`exec 2>>LOG`), `dialog` is invisible (it writes to stderr). `try()` must temporarily restore stderr (fd 4) to show the recovery menu. Pattern: `if { true >&4; } 2>/dev/null; then exec 2>&4; fi`.
 - **`dialog` missing in chroot**: Fresh ROOTFS may not have `dialog`. `try()` must have a text fallback (`read -r` from `/dev/tty`) instead of `dialog_menu`. Check: `command -v "${DIALOG_CMD:-dialog}"`.
 - **`set -euo pipefail` + `grep` in `$()`**: `grep` returns exit 1 on no match. With `pipefail` the entire pipeline fails. Effect: `var=$(cmd | grep pattern | head -1)` kills the script BEFORE reaching `if [[ -z "$var" ]]`. Solution: `|| true` at the end of `$()`.
-- **Partitions from previous installation block `sfdisk`**: On reinstallation, target disk partitions may still be mounted. `sfdisk` refuses to write if partitions are in use. Solution: `cleanup_target_disk()` lets go of the disk first, including mounts from `/dev/mapper` and swap files, and stops while nothing is written if something (LVM, RAID) still holds it. In dual-boot it touches only the partitions being changed: the others may be a running system.
-- **A partition node proves nothing after `sfdisk`**: `/dev/sda2` may be the OLD second partition when something keeps the disk busy. `_reread_partition_table` compares the kernel's start and size (sysfs) with the table on the disk and dies on a mismatch.
+- **Partitions from previous installation block `sfdisk`**: On reinstallation, target disk partitions may still be mounted. `sfdisk` refuses to write if partitions are in use. Solution: `cleanup_target_disk()` lets go of the disk first, including mounts from `/dev/mapper` and swap files, and stops while nothing is written if something (LVM, RAID, a program behind a lazy unmount) still holds it. All reasons to refuse are checked BEFORE the first `swapoff` and `umount`: `/` sorts last, so found on the way it was reported after `/home` had been taken from the running system. Mounts are read from `/proc/mounts` (`mounts_of`), not from `lsblk MOUNTPOINT`, which shows one btrfs mount out of many. In dual-boot it touches only the partitions being changed: the others may be a running system.
+- **A partition node proves nothing after `sfdisk`**: `/dev/sda2` may be the OLD second partition when something keeps the disk busy. `_reread_partition_table` compares the kernel's start and size (sysfs) with the table on the disk and dies on a mismatch. A mounted ESP makes `partprobe` and `blockdev --rereadpt` fail; `partx --update` is what works then.
+- **The ERASE question goes by `_systems_on_disk`**: LUKS and LVM partitions count as "possibly a whole system" (nothing can look inside), and an open container belongs to the disk under it, not to the one its name starts with.
+- **`config_save` replaces the file** (mktemp, sync, mv): the copy on the target is the only one, and a crash while writing left half of it.
 - **Hostname validation**: Hostname goes to `/etc/hostname` and `/etc/hosts`. Validate with RFC 1123 regex: `^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$`.
 - **`eval` on external data**: Do not use `eval "${line}"` on `blkid` output or config files. A malicious partition label can contain code. Parse via `case`/`read` or `declare`.
 - **`try_resume_from_disk()` returns 0/1/2/3, not boolean** (see "Checkpoints"). Do not use `if try_resume_from_disk` — always `rc=0; try_resume_from_disk || rc=$?; case ${rc}`.
