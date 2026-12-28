@@ -2,6 +2,33 @@
 # tui/disk_select.sh — Disk selection + partition scheme
 source "${LIB_DIR}/protection.sh"
 
+# _opaque_contents — What to say about a partition nobody can look into
+# Empty for everything else.
+_opaque_contents() {
+    case "$1" in
+        crypto_LUKS) echo "encrypted data, possibly a whole system" ;;
+        LVM2_member) echo "LVM, possibly a whole system" ;;
+    esac
+}
+
+# _systems_on_disk — What erasing disk $1 destroys, one "device: name" per line
+#
+# By the disk under each device, not by the beginning of its name: an open
+# container is /dev/mapper/<name>, and /dev/sda is also how /dev/sdaa starts.
+_systems_on_disk() {
+    local part fstype
+    # Guard: DETECTED_OSES may be undeclared (config loaded from a preset, resume
+    # path) and ${!arr[@]} is fatal under set -u.
+    if declare -p DETECTED_OSES >/dev/null 2>&1; then
+        for part in "${!DETECTED_OSES[@]}"; do
+            if same_device "$(whole_disk_of "${part}")" "$1"; then echo "${part}: ${DETECTED_OSES[${part}]}"; fi
+        done
+    fi
+    while read -r part fstype; do
+        if [[ -n "$(_opaque_contents "${fstype}")" ]]; then echo "${part}: $(_opaque_contents "${fstype}")"; fi
+    done < <(lsblk -lnpo PATH,FSTYPE "$1" 2>/dev/null || true)
+}
+
 # _get_partition_info_for_dialog — Build rich partition list with OS info
 # Args: disk esp_partition
 # Populates: part_items[] (tag, description pairs) and DANGEROUS_PARTITIONS[]
@@ -29,10 +56,10 @@ _get_partition_info_for_dialog() {
         if [[ -n "${DETECTED_OSES[${pdev}]:-}" ]]; then
             desc+=" [${DETECTED_OSES[${pdev}]}]"
             DANGEROUS_PARTITIONS["${pdev}"]="${DETECTED_OSES[${pdev}]}"
-        elif [[ "${pfstype}" == "crypto_LUKS" ]]; then
+        elif [[ -n "$(_opaque_contents "${pfstype}")" ]]; then
             # Nobody can see what is inside, and it is always formatted (void#45)
-            desc+=" [encrypted]"
-            DANGEROUS_PARTITIONS["${pdev}"]="encrypted data, possibly a whole system"
+            DANGEROUS_PARTITIONS["${pdev}"]="$(_opaque_contents "${pfstype}")"
+            desc+=" [${DANGEROUS_PARTITIONS[${pdev}]}]"
         fi
 
         part_items+=("${pdev}" "${desc}")
@@ -312,13 +339,22 @@ Proceed with shrink?" \
 # read from fstab, which an early crash leaves unwritten.
 _keep_resumed_disk() {
     local disk="$1" esp
-    # As they were read from the installation, whatever was picked in between
-    ESP_PARTITION="${_RESUME_ESP}" SWAP_PARTITION="${_RESUME_SWAP}" LUKS_PARTITION="${_RESUME_LUKS}"
+    # As they were read from the installation, whatever was picked in between or
+    # came with a preset
+    resume_recall ESP_PARTITION ESP_REUSE SWAP_PARTITION LUKS_PARTITION PARTITION_SCHEME
     ROOT_PARTITION="${RESUME_FOUND_PARTITION}"
-    PARTITION_SCHEME="${PARTITION_SCHEME:-auto}"
     unset SHRINK_PARTITION SHRINK_PARTITION_FSTYPE SHRINK_NEW_SIZE_MIB
 
     if [[ -z "${ESP_PARTITION:-}" ]]; then
+        # fstab names an ESP that is not here: another one is no replacement, the
+        # installed system would go on looking for the first
+        local wanted
+        wanted=$(_fstab_uuid 2 /boot/efi)
+        if [[ -n "${wanted}" ]]; then
+            dialog_msgbox "ESP Not Connected" \
+                "The installation on ${disk} uses an EFI System Partition with\nUUID ${wanted}, which is not on any connected disk.\n\nConnect that disk and run ./install.sh --resume again." || true
+            return 1
+        fi
         local -a here=() items=()
         for esp in "${ESP_PARTITIONS[@]}"; do
             items+=("${esp}" "EFI System Partition")
@@ -334,7 +370,12 @@ _keep_resumed_disk() {
             return 1
         fi
     fi
-    export ROOT_PARTITION PARTITION_SCHEME ESP_PARTITION SWAP_PARTITION LUKS_PARTITION
+    if ! same_device "$(whole_disk_of "${ESP_PARTITION}")" "${disk}"; then
+        PARTITION_SCHEME="dual-boot"
+        ESP_REUSE="yes"
+    fi
+    PARTITION_SCHEME="${PARTITION_SCHEME:-auto}"
+    export ROOT_PARTITION PARTITION_SCHEME ESP_PARTITION
 
     dialog_msgbox "Resuming" \
         "The interrupted installation on ${disk} will be continued.\n\n\
@@ -345,15 +386,7 @@ filesystem and encryption are taken from the disk." || true
     return 0
 }
 
-# What --resume knew before this screen was used; set on the first pass
-_RESUME_ESP="" _RESUME_SWAP="" _RESUME_LUKS="" _RESUME_REMEMBERED=0
-
 screen_disk_select() {
-    if [[ -n "${RESUME_FOUND_PARTITION:-}" && ${_RESUME_REMEMBERED} -eq 0 ]]; then
-        _RESUME_ESP="${ESP_PARTITION:-}" _RESUME_SWAP="${SWAP_PARTITION:-}" _RESUME_LUKS="${LUKS_PARTITION:-}"
-        _RESUME_REMEMBERED=1
-    fi
-
     # Build disk list for dialog
     local -a disk_items=()
     local entry
@@ -392,7 +425,7 @@ Install on ${TARGET_DISK}?" \
             || return "${TUI_BACK}"
         # Read from the other disk; nothing of it applies here, least of all the
         # passphrase it was unlocked with
-        unset ESP_PARTITION ESP_UUID SWAP_UUID
+        unset ROOT_UUID ESP_UUID SWAP_UUID
         _LUKS_PASSPHRASE=""
     fi
 
@@ -422,6 +455,14 @@ Install on ${TARGET_DISK}?" \
             || return "${TUI_BACK}"
     fi
 
+    # Decided before anything else: the auto scheme has its own question about
+    # erasing the disk, and falling back to it later went past that question.
+    if [[ "${scheme}" == "dual-boot" && -z "${WINDOWS_ESP:-}" && -z "${ESP_PARTITIONS[*]:-}" ]]; then
+        dialog_msgbox "No ESP Found" \
+            "No existing ESP found. Falling back to auto-partition." || true
+        scheme="auto"
+    fi
+
     PARTITION_SCHEME="${scheme}"
     export PARTITION_SCHEME
 
@@ -431,30 +472,31 @@ Install on ${TARGET_DISK}?" \
     # whatever has that number on the disk selected now. unset, not "":
     # config_save writes empty values too.
     unset ROOT_PARTITION SHRINK_PARTITION SHRINK_PARTITION_FSTYPE SHRINK_NEW_SIZE_MIB \
-        LUKS_PARTITION SWAP_PARTITION
+        LUKS_PARTITION SWAP_PARTITION ESP_PARTITION
 
     case "${scheme}" in
         dual-boot)
             # Reuse existing ESP
-            if [[ -n "${WINDOWS_ESP:-}" ]]; then
+            if [[ -n "${WINDOWS_ESP:-}" ]] && \
+               ! same_device "$(whole_disk_of "${WINDOWS_ESP}")" "${found_disk}"; then
                 ESP_PARTITION="${WINDOWS_ESP}"
-                ESP_REUSE="yes"
-            elif [[ ${#ESP_PARTITIONS[@]} -gt 0 ]]; then
-                # Let user pick ESP
+            else
+                # Let user pick ESP. One on the disk of an interrupted installation
+                # is never taken silently: our boot loader directory on it would
+                # replace the one that installation has.
                 local -a esp_items=()
-                local esp
+                local esp esp_desc
                 for esp in "${ESP_PARTITIONS[@]}"; do
-                    esp_items+=("${esp}" "EFI System Partition")
+                    esp_desc="EFI System Partition on $(whole_disk_of "${esp}")"
+                    if same_device "$(whole_disk_of "${esp}")" "${found_disk}"; then
+                        esp_desc+=" - EFI/Void of the INTERRUPTED installation will be replaced"
+                    fi
+                    esp_items+=("${esp}" "${esp_desc}")
                 done
                 ESP_PARTITION=$(dialog_menu "Select ESP" "${esp_items[@]}") \
                     || return "${TUI_BACK}"
-                ESP_REUSE="yes"
-            else
-                dialog_msgbox "No ESP Found" \
-                    "No existing ESP found. Falling back to auto-partition."
-                PARTITION_SCHEME="auto"
-                ESP_REUSE="no"
             fi
+            ESP_REUSE="yes"
             export ESP_PARTITION ESP_REUSE
 
             # For dual-boot, select the partition for root
@@ -515,15 +557,8 @@ Type ERASE in the next dialog to confirm."
             # List operating systems living on THIS disk. A plain yes/no is
             # too weak a gate when a whole macOS/Windows install is about to
             # be erased, so those cases escalate to typing ERASE.
-            local os_list="" os_part
-            # Guard: DETECTED_OSES may be undeclared (config loaded from a
-            # preset, resume path) and ${!arr[@]} is fatal under set -u.
-            if declare -p DETECTED_OSES >/dev/null 2>&1; then
-                for os_part in "${!DETECTED_OSES[@]}"; do
-                    [[ "${os_part}" == "${TARGET_DISK}"* ]] || continue
-                    os_list+="  ${os_part}: ${DETECTED_OSES[${os_part}]}\n"
-                done
-            fi
+            local os_list
+            os_list=$(_systems_on_disk "${TARGET_DISK}" | sed 's/^/  /; s/$/\\n/' | tr -d '\n')
 
             if [[ -n "${os_list}" ]]; then
                 dialog_msgbox "WARNING: Existing Operating Systems" \
@@ -578,6 +613,15 @@ You will then be asked to specify partition paths."
                     "/dev/${TARGET_DISK##*/}3") || return "${TUI_BACK}"
                 export SWAP_PARTITION
             fi
+
+            # /dev/vg0/root and /dev/disk/by-id/... are links; --resume compares
+            # with the names lsblk shows
+            local var
+            for var in ESP_PARTITION ROOT_PARTITION SWAP_PARTITION; do
+                if [[ -b "${!var:-}" ]]; then
+                    printf -v "${var}" '%s' "$(lsblk -dnpo PATH "${!var}" 2>/dev/null || echo "${!var}")"
+                fi
+            done
 
             local esp_reuse
             esp_reuse=$(dialog_yesno "ESP Reuse" \

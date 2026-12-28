@@ -20,12 +20,13 @@ _KEEP_DISK=0
 _save_config_to_target() {
     if [[ -n "${MOUNTPOINT:-}" ]] && mountpoint -q "${MOUNTPOINT}" 2>/dev/null; then
         # Device names change between boots, UUIDs do not
+        ROOT_UUID=$(get_uuid "${ROOT_PARTITION:-}") || ROOT_UUID=""
         ESP_UUID=$(get_uuid "${ESP_PARTITION:-}") || ESP_UUID=""
         SWAP_UUID=""
         if [[ "${SWAP_TYPE:-}" == "partition" ]]; then
             SWAP_UUID=$(get_uuid "${SWAP_PARTITION:-}") || SWAP_UUID=""
         fi
-        export ESP_UUID SWAP_UUID
+        export ROOT_UUID ESP_UUID SWAP_UUID
         config_save "${MOUNTPOINT}${CONFIG_ON_TARGET}"
     fi
 }
@@ -48,35 +49,36 @@ _past_disks_phase() {
 _require_kept_disk() {
     [[ "${DRY_RUN:-0}" != "1" ]] || return 0
     if same_device "$(_mounted_root_device)" "${ROOT_PARTITION:-}"; then return 0; fi
-    if [[ "${MODE:-}" == "resume" ]]; then
-        die "The interrupted installation on '${ROOT_PARTITION:-?}' cannot be mounted. Nothing was changed. To install from scratch, run ./install.sh"
+    die "The interrupted installation on '${ROOT_PARTITION:-?}' cannot be mounted. Nothing was changed. To install from scratch, run ./install.sh"
+}
+
+# _adopt_mounted_progress — Is the root left mounted at MOUNTPOINT of THIS run?
+#
+# An earlier attempt in the same session leaves it there with its checkpoints.
+# They count only for the partition (or, before partitioning, the disk) chosen
+# now. What belongs to another disk is not asked about and not touched: the disks
+# phase unmounts it, and --resume can still find it (void#48).
+_adopt_mounted_progress() {
+    local mounted dir="${MOUNTPOINT}${CHECKPOINT_DIR_SUFFIX}"
+    mounted=$(_mounted_root_device)
+    [[ -n "${mounted}" ]] && compgen -G "${dir}/*" >/dev/null || return 1
+    if [[ -n "${ROOT_PARTITION:-}" ]]; then
+        is_on_partition "${mounted}" "${ROOT_PARTITION}" || return 1
+    else
+        same_device "$(whole_disk_of "${mounted}")" "${TARGET_DISK:-}" || return 1
     fi
-    die "The configuration does not say where the interrupted installation is. Nothing was changed. Run ./install.sh --resume - it looks for it on the disks."
+    CHECKPOINT_DIR="${dir}"
+    export CHECKPOINT_DIR
 }
 
 # _detect_and_handle_resume — Check for previous progress and ask user
 # Returns 0 if resuming, 1 if starting fresh
 _detect_and_handle_resume() {
-    local has_checkpoints=0
-
-    # Check /tmp checkpoints
-    if [[ -d "${CHECKPOINT_DIR}" ]] && ls "${CHECKPOINT_DIR}/"* &>/dev/null 2>&1; then
-        has_checkpoints=1
-    fi
-
-    # Check target disk checkpoints
-    local target_checkpoint_dir="${MOUNTPOINT}${CHECKPOINT_DIR_SUFFIX}"
-    if [[ -d "${target_checkpoint_dir}" ]] && ls "${target_checkpoint_dir}/"* &>/dev/null 2>&1; then
-        has_checkpoints=1
-        # Adopt target checkpoints if they exist and /tmp ones don't
-        if [[ ! -d "${CHECKPOINT_DIR}" ]] || ! ls "${CHECKPOINT_DIR}/"* &>/dev/null 2>&1; then
-            CHECKPOINT_DIR="${target_checkpoint_dir}"
-            export CHECKPOINT_DIR
-        fi
-    fi
-
-    if [[ "${has_checkpoints}" -eq 0 ]]; then
-        return 1  # no previous progress
+    if [[ "${MODE:-}" != "resume" ]]; then
+        # Checkpoints in /tmp are from a run that did not get to the disk, so there
+        # is nothing to resume: later ones move to the disk being installed.
+        rm -rf "${CHECKPOINT_DIR}"
+        _adopt_mounted_progress && _past_disks_phase || return 1
     fi
 
     # List completed checkpoints for display
@@ -94,9 +96,14 @@ _detect_and_handle_resume() {
     # Non-interactive: default to resume
     if [[ "${NON_INTERACTIVE:-0}" == "1" ]] || dialog_yesno "Resume Installation" \
         "Previous installation progress detected:\n\n${completed_list}\nResume from where it left off?\n\n${no_means}"; then
-        # Before validation, which may drop the `disks` checkpoint
-        if _past_disks_phase; then _KEEP_DISK=1; fi
-        if [[ "${_KEEP_DISK}" == "1" ]]; then _require_kept_disk; fi
+        if [[ "${MODE:-}" != "resume" ]]; then
+            # The config of this run knows the partitions only when they were given
+            # by hand; --resume reads them from the disk.
+            if ! same_device "$(_mounted_root_device)" "${ROOT_PARTITION:-}"; then
+                die "To continue it, run ./install.sh --resume - it reads what it needs from the disk. Nothing was changed."
+            fi
+            _KEEP_DISK=1
+        fi
         _validate_and_clean_checkpoints
         return 0
     fi
@@ -138,8 +145,7 @@ screen_progress() {
     _KEEP_DISK=0
     if [[ "${MODE:-}" == "resume" ]]; then _KEEP_DISK=1; fi
 
-    # Only an installation that got to the disk has anything to look at there
-    if [[ "${DRY_RUN:-0}" != "1" ]] && { [[ "${_KEEP_DISK}" == "1" ]] || _past_disks_phase; }; then
+    if [[ "${_KEEP_DISK}" == "1" && "${DRY_RUN:-0}" != "1" ]]; then
         # An encrypted root has to be unlocked first: ROOT_PARTITION is
         # /dev/mapper/<name>, which does not exist until the container is open.
         # Failing here (a mistyped passphrase) must STOP: going on, the disks
@@ -148,17 +154,12 @@ screen_progress() {
             die "Could not unlock ${LUKS_PARTITION:-the encrypted partition}. Nothing was changed - run it again."
         fi
 
-        # Mount early so checkpoint validation can inspect the target.
-        # Best-effort, but not silent: _require_kept_disk stops when it failed.
-        if ! mountpoint -q "${MOUNTPOINT}" 2>/dev/null; then
-            if [[ -b "${ROOT_PARTITION:-}" ]]; then
-                mount_filesystems || ewarn "Early mount of ${ROOT_PARTITION} failed"
-            else
-                ewarn "ROOT_PARTITION '${ROOT_PARTITION:-unset}' is not a block device — skipping early mount"
-            fi
+        # Mount early so checkpoint validation can inspect the target
+        if [[ -b "${ROOT_PARTITION:-}" ]]; then
+            mount_filesystems || ewarn "Early mount of ${ROOT_PARTITION} failed"
         fi
+        _require_kept_disk
     fi
-    if [[ "${_KEEP_DISK}" == "1" ]]; then _require_kept_disk; fi
 
     # Check for previous progress and handle resume
     if ! _detect_and_handle_resume; then

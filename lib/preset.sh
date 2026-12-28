@@ -13,6 +13,7 @@ readonly -a PRESET_HW_VARS=(
     ESP_PARTITION
     ROOT_PARTITION
     SWAP_PARTITION
+    ROOT_UUID
     ESP_UUID
     SWAP_UUID
     ESP_REUSE
@@ -101,6 +102,10 @@ preset_import() {
             # Intentional indirect export of the variable *named* by ${hw_var}.
             # shellcheck disable=SC2163
             export "${hw_var}"
+        else
+            # Not known on this machine yet, so whatever the file says (a full
+            # config instead of an exported preset) is about another one
+            unset "${hw_var}"
         fi
     done
 

@@ -102,6 +102,7 @@ cleanup() {
         chroot_teardown || true
     fi
     if [[ -n "${_DRY_DIR:-}" ]]; then rm -rf "${_DRY_DIR}"; fi
+    if [[ -n "${_RESUME_DIR:-}" ]]; then rm -rf "${_RESUME_DIR}"; fi
     if [[ ${rc} -ne 0 ]]; then
         eerror "Installer exited with code ${rc}"
         eerror "Log file: ${LOG_FILE}"
@@ -114,6 +115,9 @@ trap 'trap - EXIT; cleanup; exit 143' TERM
 
 # A dry run keeps everything it would write here
 _DRY_DIR=""
+# …and --resume what it has copied off the disk. Under the usual names in /tmp such
+# a copy outlived a refused resume, and the next run took it for its own progress.
+_RESUME_DIR=""
 
 # --- Parse arguments ---
 MODE="full"
@@ -206,6 +210,7 @@ fi
 # run_configuration_wizard — Launch all TUI screens
 run_configuration_wizard() {
     init_dialog
+    if [[ "${MODE}" == "resume" ]]; then resume_remember; fi
 
     register_wizard_screens \
         screen_welcome \
@@ -557,9 +562,6 @@ preflight_checks() {
 # _adopt_found_installation — Tie the recovered config to what was found, or stop
 _adopt_found_installation() {
     if ! rebase_on_found_partition; then
-        # The copies in /tmp name devices of another boot. Left there, a later
-        # --install would format whatever has those names now.
-        rm -rf "${CONFIG_FILE}" "${CHECKPOINT_DIR}"
         die "The recovered configuration does not match the disks, so it is not safe to continue. Nothing was changed. Connect the disks the installation was started with and run --resume again, or run ./install.sh to install from scratch."
     fi
     refresh_detected_oses || ewarn "Could not look for other operating systems again"
@@ -586,6 +588,12 @@ main() {
         SKIPPED_LOG="${_DRY_DIR}/skipped.log"
         # --install reads its config, --configure is run to get one
         if [[ "${MODE}" == "full" || "${MODE}" == "resume" ]]; then CONFIG_FILE="${_DRY_DIR}/config"; fi
+    elif [[ "${MODE}" == "resume" ]]; then
+        _RESUME_DIR=$(mktemp -d "${TMPDIR:-/tmp}/void-resume-data.XXXXXX")
+        _PLAIN_CHECKPOINT_DIR="${CHECKPOINT_DIR}" _PLAIN_CONFIG_FILE="${CONFIG_FILE}"
+        CHECKPOINT_DIR="${_RESUME_DIR}/checkpoints"
+        CONFIG_FILE="${_RESUME_DIR}/void-installer.conf"
+        export CHECKPOINT_DIR
     fi
 
     init_logging
@@ -633,7 +641,7 @@ main() {
                         fi
                     done
                     dialog_msgbox "Resume: Data Recovered" \
-                        "Found previous installation on ${RESUME_FOUND_PARTITION}.\n\nDisk: ${TARGET_DISK}\nEFI:  ${ESP_PARTITION:-?}\nHost: ${HOSTNAME:-?}\n\nRecovered config and checkpoints:\n\n${completed_list}\nResuming installation..."
+                        "Found previous installation on ${RESUME_FOUND_PARTITION}.\n\nDisk: ${TARGET_DISK}\nEFI:  ${ESP_PARTITION:-?}\nHost: ${HOSTNAME:-?}\n\nRecovered config and checkpoints:\n\n${completed_list}\nResuming installation..." || true
 
                     screen_progress
                     run_post_install
@@ -667,14 +675,14 @@ main() {
                         done
 
                         dialog_msgbox "Resume: Config Inferred" \
-                            "Found checkpoints on ${RESUME_FOUND_PARTITION} (no config file).\n\nInferred configuration:\n${inferred_summary}\nCompleted phases:\n${completed_list}\nResuming installation..."
+                            "Found checkpoints on ${RESUME_FOUND_PARTITION} (no config file).\n\nInferred configuration:\n${inferred_summary}\nCompleted phases:\n${completed_list}\nResuming installation..." || true
 
                         screen_progress
                         run_post_install
                     else
                         # Partial inference — pre-filled wizard
                         dialog_msgbox "Resume: Partial Recovery" \
-                            "Found checkpoints on ${RESUME_FOUND_PARTITION} but could not fully infer configuration.\n\nSome fields have been pre-filled from the installed system.\nPlease complete the wizard. Completed phases will be skipped automatically."
+                            "Found checkpoints on ${RESUME_FOUND_PARTITION} but could not fully infer configuration.\n\nSome fields have been pre-filled from the installed system.\nPlease complete the wizard. Completed phases will be skipped automatically." || true
 
                         run_configuration_wizard
                         screen_progress
@@ -682,18 +690,12 @@ main() {
                     fi
                     ;;
                 2)
-                    # Nothing found — fall back to full mode
-                    dialog_msgbox "Resume: Nothing Found" \
-                        "No previous installation data found on any partition.\n\nStarting full installation."
-
-                    run_configuration_wizard
-                    screen_progress
-                    run_post_install
+                    # Not a reason to offer a new installation: --resume never gets
+                    # to partitioning, whatever it finds
+                    die "No interrupted installation was found on any connected disk. Nothing was changed. To install, run ./install.sh"
                     ;;
                 3)
-                    # Offering a new installation here would be a guess: the
-                    # interrupted one may well be behind the passphrase.
-                    die "No interrupted installation on the unencrypted partitions, and these encrypted ones were not unlocked: ${RESUME_LOCKED}. Nothing was changed. Run --resume again with the passphrase, or ./install.sh to install from scratch."
+                    die "${RESUME_PROBLEM} Nothing was changed. To install from scratch, run ./install.sh"
                     ;;
             esac
             ;;

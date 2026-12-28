@@ -164,7 +164,8 @@ screen_summary() {
         warning+="  ${ESP_PARTITION:-?}: EFI System Partition\n"
         local p
         for p in "${!DETECTED_OSES[@]}"; do
-            [[ "${p}" == "${ROOT_PARTITION:-}" ]] && continue
+            # Also a system inside the container that is about to be formatted
+            is_on_partition "${p}" "${ROOT_PARTITION:-}" && continue
             warning+="  ${p}: ${DETECTED_OSES[${p}]}\n"
         done
 

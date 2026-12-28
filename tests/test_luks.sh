@@ -556,6 +556,14 @@ PARTITION_SCHEME="dual-boot" ESP_PARTITION="/dev/sda1" ROOT_PARTITION="/dev/sda3
 disk_plan_dualboot
 plan_text=$(printf '%s\n' "${DISK_ACTIONS[@]}")
 assert_contains "dual-boot on an existing partition: anew as well" "luksFormat" "${plan_text}"
+# A config saved after the first plan names the mapping. The second plan used to
+# create the container on /dev/mapper/cryptroot.
+disk_plan_reset; disk_plan_dualboot
+plan_text=$(printf '%s\n' "${DISK_ACTIONS[@]}" | grep luksFormat)
+assert_contains "the same plan from the config of an earlier attempt" "/dev/sda3" "${plan_text}"
+assert_eq "…and the partition is still known" "/dev/sda3" "${LUKS_PARTITION}"
+rc=0; ( LUKS_PARTITION=""; disk_plan_dualboot ) >/dev/null 2>&1 || rc=$?
+assert_eq "a mapping without a partition: stop" "1" "${rc}"
 
 unset -f blkid
 DRY_RUN=1

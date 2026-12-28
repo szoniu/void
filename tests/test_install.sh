@@ -70,27 +70,51 @@ rc=0; out=$(bash "${SCRIPT_DIR}/install.sh" --resume --config "${T}/mine.conf" 2
 assert_eq "--resume with --config is refused" "1 mine" "${rc} $(cat "${T}/mine.conf")"
 assert_contains "…with a reason" "cannot be combined with --config" "${out}"
 
-echo "=== The recovered config is tied to this boot or thrown away ==="
-_adopt='RESUME_FOUND_PARTITION=/dev/sdb2 ROOT_PARTITION=/dev/sda2 ESP_PARTITION=/dev/sda1 TARGET_DISK=/dev/sda
-lsblk() { :; }; cryptsetup() { return 4; }; mkdir -p "${CHECKPOINT_DIR}"; touch "${CHECKPOINT_DIR}/disks"; config_save "${CONFIG_FILE}"
-'
-_installer "${_adopt} _adopt_found_installation" >/dev/null
-assert_eq "it fits: saved with the names of today" "ESP_PARTITION='/dev/sdb1' ROOT_PARTITION='/dev/sdb2'" \
-    "$(grep -E '^(ROOT|ESP)_PARTITION=' "${CONFIG_FILE}" | paste -sd' ' -)"
-rc=0; out=$(_installer "${_adopt} RESUME_FOUND_PARTITION=/dev/sdb7; _adopt_found_installation; echo WENT ON") || rc=$?
-assert_eq "it does not: stop" "1 0" "${rc} $(grep -c 'WENT ON' <<< "${out}" || true)"
-# With names of another boot, a later --install would format whatever has them now
-assert_eq "…and neither the config nor the checkpoints stay in /tmp" "" "$(command ls -d "${CONFIG_FILE}" "${CHECKPOINT_DIR}" 2>/dev/null || true)"
-
-_main() {   # <code of the scan> — what main does with it
-    _installer "init_dialog() { :; }; try_resume_from_disk() { RESUME_LOCKED=/dev/sda2; return $1; }
-        dialog_msgbox() { :; }; run_wizard() { echo WIZARD; TARGET_DISK=/dev/sdc; }; release_mountpoint() { :; }
-        screen_progress() { echo \"PROGRESS \${MODE}\"; }; run_post_install() { :; }; main" --resume || true
+echo "=== What main does with the result of the scan ==="
+# _main <code of the scan> <found partition> [more stubs] — the real main in resume
+# mode. The disk was /dev/sda when the config was written and it is /dev/sdb now.
+_main() {
+    _installer "init_dialog() { :; }
+        try_resume_from_disk() {
+            RESUME_PROBLEM='Locked: /dev/sda2.' RESUME_FOUND_PARTITION=$2 RESUME_FOUND_FSTYPE=ext4
+            mkdir -p \"\${CHECKPOINT_DIR}\"; touch \"\${CHECKPOINT_DIR}/disks\"; echo \"DATA IN \${CHECKPOINT_DIR}\"
+            printf '%s\\n' TARGET_DISK=/dev/sda ROOT_PARTITION=/dev/sda2 ESP_PARTITION=/dev/sda1 SWAP_TYPE=zram > \"\${CONFIG_FILE}\"; return $1; }
+        infer_config_from_partition() { [[ -z \"\${INFER_FAILS:-}\" ]] || return 1; ROOT_PARTITION=/dev/sda2 ESP_PARTITION=/dev/sda1 TARGET_DISK=/dev/sda SWAP_TYPE=zram; }
+        lsblk() { [[ \"\$1\" != -nsrpo ]] || echo \"\$(_partition_to_disk \"\${*: -1}\") disk\"; }; cryptsetup() { return 4; }
+        dialog_msgbox() { return 1; }; run_wizard() { echo WIZARD; TARGET_DISK=\${WIZARD_DISK:-/dev/sdc}; ROOT_PARTITION=\${WIZARD_ROOT:-}; }; release_mountpoint() { :; }
+        screen_progress() { echo \"PROGRESS \${MODE} root=\${ROOT_PARTITION:-} esp=\${ESP_PARTITION:-} disk=\${TARGET_DISK} \$(command ls \"\${CHECKPOINT_DIR}\" 2>/dev/null) config=\$(grep -c ESP_PARTITION=./dev/sdb1 \"\${CONFIG_FILE}\")\"; }
+        run_post_install() { :; }; ${3:-} main" --resume || echo "CODE $?"
 }
-out=$(_main 3)
-assert_contains "locked containers: stop and name them" "were not unlocked: /dev/sda2" "${out}"
-assert_eq "…no wizard" "0" "$(grep -c 'WIZARD' <<< "${out}" || true)"
-assert_contains "nothing found: the wizard starts a new installation" "PROGRESS full" "$(_main 2)"
+_progress() { grep -o 'PROGRESS.*' <<< "$1" || true; }
+# dialog_msgbox answers Esc all along: on a window that only informs it is no error
+out=$(_main 0 /dev/sdb2)
+assert_eq "config found: goes on with the names of today" "PROGRESS resume root=/dev/sdb2 esp=/dev/sdb1 disk=/dev/sdb disks config=1" "$(_progress "${out}")"
+out=$(_main 1 /dev/sdb2)
+assert_eq "config worked out: the same" "PROGRESS resume root=/dev/sdb2 esp=/dev/sdb1 disk=/dev/sdb disks config=1" "$(_progress "${out}")"
+out=$(_main 0 /dev/sdb7)
+assert_contains "config of another partition: stop" "CODE 1" "${out}"
+assert_eq "…without going on" "" "$(_progress "${out}")"
+assert_contains "…with a reason" "does not match the disks" "${out}"
+out=$(INFER_FAILS=1 WIZARD_DISK=/dev/sdb WIZARD_ROOT=/dev/sdb2 _main 1 /dev/sdb2)
+assert_contains "wizard, that partition kept: still a resume" "PROGRESS resume root=/dev/sdb2" "${out}"
+out=$(INFER_FAILS=1 _main 1 /dev/sdb2)
+assert_eq "wizard, another disk: a new installation without the old checkpoints" "PROGRESS full root= esp= disk=/dev/sdc" \
+    "$(_progress "${out}" | sed 's/esp=[^ ]*/esp=/; s/  *config=.*//')"
+out=$(_main 2 "")
+assert_contains "nothing found: stop" "No interrupted installation was found" "${out}"
+assert_eq "…and no wizard: --resume does not lead to partitioning" "0" "$(grep -c 'WIZARD' <<< "${out}" || true)"
+out=$(_main 3 "")
+assert_contains "no answer: stop with the reason" "Locked: /dev/sda2. Nothing was changed" "${out}"
+assert_eq "…no wizard either" "0" "$(grep -c 'WIZARD' <<< "${out}" || true)"
+
+echo "=== What --resume copied off the disk does not outlive it ==="
+# Left under the usual names, the next run took it for its own progress
+rm -rf "${CHECKPOINT_DIR}" "${CONFIG_FILE}"
+out=$(_main 0 /dev/sdb7)
+assert_eq "not in the usual places" "" "$(command ls -d "${CHECKPOINT_DIR}" "${CONFIG_FILE}" 2>/dev/null || true)"
+dir=$(sed -n 's/^DATA IN //p' <<< "${out}")
+assert_contains "in a directory of its own" "${T}/void-resume-data." "${dir}"
+assert_eq "…gone at the end" "no" "$([[ -e "${dir%/*}" ]] && echo yes || echo no)"
 
 echo "=== A dry run leaves a real installation alone ==="
 mkdir -p "${CHECKPOINT_DIR}" "${T}/hooks"; touch "${CHECKPOINT_DIR}/disks"; echo "real" > "${CONFIG_FILE}"
@@ -181,6 +205,10 @@ _save_preset() {
 : > "${T}/a-file"
 assert_eq "cannot be written" "Preset Not Saved code 0" "$(_save_preset "${T}/a-file/preset.conf")"
 assert_eq "written" "Preset Saved code 0" "$(_save_preset "${T}/preset.conf")"
+# A full config loaded as a preset names the partitions of the machine it is from
+out=$( unset SWAP_PARTITION ESP_PARTITION; TARGET_DISK=/dev/known; printf "SWAP_PARTITION='/dev/sdb3'\nTARGET_DISK='/dev/sdb'\nTIMEZONE='UTC'\n" > "${T}/full.conf"
+    preset_import "${T}/full.conf" 2>/dev/null; echo "${SWAP_PARTITION-unset} ${TARGET_DISK} ${TIMEZONE}" )
+assert_eq "partitions from the file are not taken over" "unset /dev/known UTC" "${out}"
 
 echo "=== Summary when an installation is being continued (void#48) ==="
 # _summary <found partition> — the questions asked, then the filesystem it ends with
@@ -195,13 +223,23 @@ _summary() {
     )
 }
 assert_eq "no talk of erasing, and the filesystem that is on the disk" "Installation Summary|ask: Resume Installation xfs" "$(_summary /dev/sdb2)"
+assert_eq "dual-boot: a system inside the container being formatted is not 'preserved'" "0 1" "$(
+    declare -A DETECTED_OSES=([/dev/mapper/theirs]=Debian [/dev/sdb9]=Fedora)
+    RESUME_FOUND_PARTITION="" ROOT_PARTITION=/dev/sdb3 ESP_PARTITION=/dev/sdb1 TARGET_DISK=/dev/sdb PARTITION_SCHEME=dual-boot FILESYSTEM=ext4 LUKS_ENABLED=no
+    lsblk() { case "${*: -1}" in /dev/mapper/theirs) printf '%s\n' /dev/mapper/theirs /dev/sdb3 /dev/sdb ;; *) printf '%s\n' "${*: -1}" /dev/sdb ;; esac; }
+    validate_config() { :; }; dialog_gauge() { cat >/dev/null; }; sleep() { :; }; dialog_inputbox() { echo YES; }
+    dialog_msgbox() { [[ "$1" != WARNING ]] || echo "$2" >&3; }
+    said=$( { screen_summary >/dev/null 2>&1; } 3>&1 )
+    echo "$(grep -c Debian <<< "${said}" || true) $(grep -c Fedora <<< "${said}" || true)" )"
 assert_eq "a new installation is confirmed as before" "Installation Summary|WARNING|type: Confirm Installation ext4" "$(_summary "")"
 
 echo "=== The target has to be a disk one can erase ==="
 # _problem <type> <ro> <mount point> [scheme]
 _problem() {
-    ( TYPE="$1" RO="$2" MP="$3"
-      lsblk() { case "$*" in "-dnro TYPE"*) echo "${TYPE}" ;; "-dnro RO"*) echo "${RO}" ;; "-nro MOUNTPOINT"*) printf '\n%s\n' "${MP}" ;; esac; }
+    ( TYPE="$1" RO="$2"; export PROC_MOUNTS="${T}/mounts"
+      # A btrfs with subvolumes: several mounts of one device, `/` among them or not
+      printf '%s\n' "/dev/x2 /srv ext4 rw 0 0" "/dev/x2 $3 btrfs rw 0 0" "/dev/y1 / ext4 rw 0 0" > "${PROC_MOUNTS}"
+      lsblk() { case "$*" in "-dnro TYPE"*) echo "${TYPE}" ;; "-dnro RO"*) echo "${RO}" ;; "-nrpo NAME"*) printf '%s\n' /dev/x /dev/x1 /dev/x2 ;; esac; }
       disk_problem /dev/x "${4:-auto}" )
 }
 assert_eq "a disk" "" "$(_problem disk 0 "")"

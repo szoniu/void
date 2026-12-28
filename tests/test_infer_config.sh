@@ -26,7 +26,7 @@ source "${LIB_DIR}/config.sh"
 
 # The installed systems are directories: ${ROOTS}/mnt/<partition>. Commands are
 # replaced, not installer functions, so the way to them is the real one.
-findmnt() { local d="${ROOTS}/mnt/${*: -1:1}"; d="${ROOTS}/mnt/${d##*/}"; if [[ -d "${d}" ]]; then echo "${d}"; fi; }
+findmnt() { local d="${ROOTS}/mnt/${*: -1:1}"; d="${ROOTS}/mnt/${d##*/}"; if [[ -d "${d}" ]]; then echo "${d} /"; fi; }
 blkid() { sed -n "s/^$2 //p" "${UUID_MAP:-/dev/null}"; }
 
 PASS=0

@@ -491,14 +491,8 @@ disk_plan_shrink() {
         ",${new_size}MiB"$'\n' \
         sfdisk --force --no-reread -N "${part_num}" "${disk}"
 
-    # Re-read partition table (partprobe preferred, blockdev as fallback)
-    if command -v partprobe &>/dev/null; then
-        disk_plan_add "Re-read partition table on ${disk}" \
-            partprobe "${disk}"
-    else
-        disk_plan_add "Re-read partition table on ${disk}" \
-            blockdev --rereadpt "${disk}"
-    fi
+    # Re-reading the table is not planned here: disk_execute_plan does it after
+    # every sfdisk and checks the result.
 }
 
 # _disk_plan_dualboot_root — queue LUKS (if enabled) and mkfs for ROOT_PARTITION
@@ -506,7 +500,8 @@ _disk_plan_dualboot_root() {
     # LUKS goes between partitioning and mkfs: the filesystem is created inside
     # the container, not on the bare partition.
     if [[ "${LUKS_ENABLED:-no}" == "yes" ]]; then
-        LUKS_PARTITION="${ROOT_PARTITION}"
+        # A config saved by an earlier attempt names the mapping, not the partition
+        if [[ "${ROOT_PARTITION}" != /dev/mapper/* ]]; then LUKS_PARTITION="${ROOT_PARTITION}"; fi
         _plan_luks_setup "${LUKS_PARTITION}"
         ROOT_PARTITION="/dev/mapper/${LUKS_NAME:-cryptroot}"
         export LUKS_PARTITION
@@ -531,6 +526,18 @@ disk_plan_dualboot() {
         ext4|btrfs|xfs) ;;
         *) die "Unsupported FILESYSTEM '${FILESYSTEM}' — nothing has been changed on ${disk}" ;;
     esac
+
+    # The partition number goes to sfdisk together with TARGET_DISK. From another
+    # disk (a hand-written config) it would resize whatever has that number here.
+    local part
+    for part in "${SHRINK_PARTITION:-}" "${LUKS_PARTITION:-}" "${ROOT_PARTITION:-}"; do
+        [[ -n "${part}" && "${part}" != /dev/mapper/* ]] || continue
+        same_device "$(whole_disk_of "${part}")" "${disk}" || \
+            die "${part} is not on ${disk} — nothing has been changed"
+    done
+    if [[ "${ROOT_PARTITION:-}" == /dev/mapper/* && -z "${LUKS_PARTITION:-}" ]]; then
+        die "The configuration does not say which partition ${ROOT_PARTITION} is on — nothing has been changed"
+    fi
 
     # Shrink existing partition first if requested
     if [[ -n "${SHRINK_PARTITION:-}" ]]; then
@@ -606,31 +613,42 @@ cleanup_target_disk() {
 
     einfo "Cleaning up ${disk} (unmounting partitions, deactivating swap)..."
 
-    local listing devices dev kind mnt source
+    local listing devices mounts dev kind mnt source
     listing=$(_devices_to_release) \
         || die "Cannot examine ${disk} — refusing to change it"
+    # Dual-boot into free space: nothing to let go of
+    [[ -n "${listing}" ]] || return 0
     devices=$(awk '{ print $1 }' <<< "${listing}")
+    mounts=$(mounts_of "${devices}" | sort -r)
+
+    # Every reason to refuse comes before the first swapoff and umount. `/` sorts
+    # last, so found on the way it was reported after /home had been taken away
+    # from the running system.
+    if grep -x '/' <<< "${mounts}" >/dev/null; then
+        die "${disk} holds the system this installer is running from — nothing was changed"
+    fi
+    _refuse_holders "${listing}" crypt
 
     # Swap: these partitions, and swap files on their filesystems
     while read -r dev kind; do
-        [[ -z "${dev}" ]] && continue
+        printf -v dev '%b' "${dev}"    # a space is written as \040
         source="${dev}"
         if [[ "${kind}" == "file" ]]; then
             source=$(findmnt -nro SOURCE -T "${dev}" 2>/dev/null) || source=""
         fi
-        grep -xF -- "${source%%\[*}" <<< "${devices}" >/dev/null || continue
-        if swapoff "${dev}" 2>/dev/null; then einfo "Deactivated swap: ${dev}"; fi
+        source="${source%%\[*}"
+        [[ -n "${source}" ]] || continue
+        grep -xF -- "${source}" <<< "${devices}" >/dev/null || continue
+        swapoff "${dev}" 2>/dev/null || die "Cannot turn off swap on ${dev} — nothing was written"
+        einfo "Deactivated swap: ${dev}"
     done < <(awk 'NR > 1 { print $1, $2 }' "${PROC_SWAPS:-/proc/swaps}" 2>/dev/null)
 
     # Mounts, nested ones first
     while IFS= read -r mnt; do
         [[ -z "${mnt}" ]] && continue
-        printf -v mnt '%b' "${mnt}"    # a space in a mount point is written as \040
-        [[ "${mnt}" != "/" ]] || die "${disk} holds the system this installer is running from — nothing was changed"
+        printf -v mnt '%b' "${mnt}"
         if umount "${mnt}" 2>/dev/null || umount -l "${mnt}" 2>/dev/null; then einfo "Unmounted: ${mnt}"; fi
-    done < <(awk -v list="${devices}" '
-        BEGIN { n = split(list, d, "\n"); for (i = 1; i <= n; i++) on[d[i]] = 1 }
-        ($1 in on) { print $2 }' "${PROC_MOUNTS:-/proc/mounts}" 2>/dev/null | sort -r)
+    done <<< "${mounts}"
 
     # Open LUKS containers, under whatever name
     while read -r dev kind; do
@@ -639,17 +657,43 @@ cleanup_target_disk() {
         cryptsetup close "${dev##*/}" 2>/dev/null || true
     done <<< "${listing}"
 
-    # Whatever is still stacked there keeps the old partitions busy: the kernel
-    # would refuse the new table and formatting would hit the old boundaries.
-    local holders
     listing=$(_devices_to_release) \
         || die "Cannot examine ${disk} — refusing to change it"
-    holders=$(awk 'NF && $2 != "disk" && $2 != "part" { print $1 " (" $2 ")" }' <<< "${listing}" | sort -u | paste -sd' ' -)
-    if [[ -n "${holders}" ]]; then
-        die "${disk} is still in use by: ${holders}. Release it (LVM: vgchange -an, RAID: mdadm --stop) and start again. Nothing was changed."
-    fi
+    _refuse_holders "${listing}"
+    if [[ "${PARTITION_SCHEME:-auto}" != "dual-boot" ]]; then _refuse_busy_disk "${disk}"; fi
 
     einfo "Cleanup of ${disk} complete"
+}
+
+# _refuse_holders — Stop when something is stacked on the partitions
+# $1 — "device type" lines, $2 — a type that is fine (it is going to be closed)
+#
+# It would keep the old partitions busy: the kernel would refuse the new table and
+# formatting would hit the old boundaries.
+_refuse_holders() {
+    local holders
+    holders=$(awk -v ok="${2:-}" 'NF && $2 != "disk" && $2 != "part" && $2 != ok { print $1 " (" $2 ")" }' <<< "$1" | \
+        sort -u | paste -sd' ' -)
+    [[ -n "${holders}" ]] || return 0
+    die "${TARGET_DISK} is still in use by: ${holders}. Release it (LVM: vgchange -an, RAID: mdadm --stop) and start again. Nothing was written."
+}
+
+# _refuse_busy_disk — Stop when a partition is in use behind a lazy unmount
+#
+# A shell or a copy running on it survives `umount -l`, and then the kernel would
+# not take the new table. Asking it to re-read the OLD one is a harmless way to
+# find out while nothing has been written.
+_refuse_busy_disk() {
+    local disk="$1" try out=""
+    for try in 1 2 3 4 5; do
+        udevadm settle --timeout=5 >/dev/null 2>&1 || true
+        out=$(LC_ALL=C blockdev --rereadpt "${disk}" 2>&1) && return 0
+        # Anything but "busy" is not an answer to this question
+        [[ "${out,,}" == *busy* ]] || return 0
+        einfo "${disk} is still busy (try ${try})"
+        sleep 1
+    done
+    die "A program is still using a partition of ${disk}. Close it (lsof, fuser -vm) and start again. Nothing was written."
 }
 
 # release_mountpoint — Unmount whatever an earlier attempt left at MOUNTPOINT
@@ -717,7 +761,7 @@ _kernel_sees_table() {
         # sysfs counts in 512-byte units, sfdisk in sectors of the disk
         if [[ "${line}" =~ ^sector-size:\ *([0-9]+) ]]; then factor=$(( BASH_REMATCH[1] / 512 )); fi
         # MBR extended partition: the kernel shows only its first sectors
-        if [[ "${line}" =~ type=\ *(5|f|85)(,|$) ]]; then continue; fi
+        if [[ "${line}" =~ type=\ *0?(5|f|85)(,|$) ]]; then continue; fi
         [[ "${line}" =~ ${re} ]] || continue
         part="${BASH_REMATCH[1]##*/}" start="${BASH_REMATCH[2]}" size="${BASH_REMATCH[3]}"
         seen=1
@@ -736,13 +780,11 @@ _kernel_sees_table() {
 _reread_partition_table() {
     local try
     for try in 1 2 3 4 5; do
-        if command -v partprobe &>/dev/null; then
-            partprobe "${TARGET_DISK}" 2>/dev/null || true
-        elif ! blockdev --rereadpt "${TARGET_DISK}" 2>/dev/null && command -v partx &>/dev/null; then
-            # Refused while any partition is in use, which in dual-boot can be a
-            # mounted ESP; partx updates them one by one.
+        # Re-reading as a whole is refused while any partition is in use, which in
+        # dual-boot can be a mounted ESP. partx updates them one by one.
+        partprobe "${TARGET_DISK}" 2>/dev/null || \
+            blockdev --rereadpt "${TARGET_DISK}" 2>/dev/null || \
             partx --update "${TARGET_DISK}" 2>/dev/null || true
-        fi
         udevadm settle --timeout=5 >/dev/null 2>&1 || true
         if _kernel_sees_table; then return 0; fi
         einfo "The kernel does not see the new partition table yet (try ${try})"
@@ -1121,7 +1163,9 @@ unmount_filesystems() {
     # on top of it.
     if [[ -n "${mapping}" ]]; then
         luks_close "${mapping}"
-    elif [[ "${LUKS_ENABLED:-no}" == "yes" ]]; then
+    elif [[ "${LUKS_ENABLED:-no}" == "yes" ]] && \
+         same_device "$(luks_backing_device "${LUKS_NAME:-cryptroot}")" "${LUKS_PARTITION:-}"; then
+        # By name alone it could be a container of another disk
         luks_close
     fi
 

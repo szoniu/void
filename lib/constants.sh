@@ -124,8 +124,9 @@ readonly -a CONFIG_VARS=(
     ROOT_PARTITION
     SWAP_PARTITION
     BOOT_PARTITION  # reserved for future separate /boot support
-    ESP_UUID        # recorded after partitioning; how --resume knows an ESP
-    SWAP_UUID       # or swap on another disk after the device names changed
+    ROOT_UUID       # recorded after partitioning: whose configuration this is,
+    ESP_UUID        # and how --resume knows an ESP or swap on another disk
+    SWAP_UUID       # after the device names changed
     HYBRID_GPU
     IGPU_VENDOR
     IGPU_DEVICE_NAME

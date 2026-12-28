@@ -264,7 +264,12 @@ checkpoint_set() {
     # What the checkpoint stands for goes to the disk first. After a power cut the
     # checkpoint of the ROOTFS was there, but 1174 of its files were empty, bash
     # among them, and --resume had no shell to go on with.
+    # The ESP is a filesystem of its own, with the boot loader on it.
     sync -f "${CHECKPOINT_DIR}" 2>/dev/null || sync
+    local esp
+    for esp in "${MOUNTPOINT}/boot/efi" /boot/efi; do
+        if [[ -d "${esp}" ]]; then sync -f "${esp}" 2>/dev/null || true; fi
+    done
     if [[ -n "${meta}" ]]; then
         printf '%s\n' "${meta}" > "${CHECKPOINT_DIR}/${name}"
     else
@@ -365,6 +370,22 @@ whole_disk_of() {
     if [[ -n "${disk}" ]]; then echo "${disk}"; else _partition_to_disk "$1"; fi
 }
 
+# is_on_partition — is device $1 the partition $2, or built on it (LUKS, LVM)?
+is_on_partition() {
+    [[ -n "$1" && -n "$2" ]] || return 1
+    same_device "$1" "$2" || \
+        lsblk -nsrpo NAME "$1" 2>/dev/null | grep -xF -- "$2" >/dev/null
+}
+
+# mounts_of — Where the devices listed in $1 (one per line) are mounted
+# As in /proc/mounts: a space is written \040. Not lsblk MOUNTPOINT: for a btrfs
+# with subvolumes that shows one mount out of many, and it need not be `/`.
+mounts_of() {
+    awk -v list="$1" '
+        BEGIN { n = split(list, d, "\n"); for (i = 1; i <= n; i++) if (d[i] != "") on[d[i]] = 1 }
+        ($1 in on) { print $2 }' "${PROC_MOUNTS:-/proc/mounts}" 2>/dev/null
+}
+
 # same_device — do two paths name the same device?
 same_device() {
     [[ -n "$1" && -n "$2" && "$(readlink -f "$1" 2>/dev/null)" == "$(readlink -f "$2" 2>/dev/null)" ]]
@@ -382,7 +403,7 @@ disk_problem() {
     # Erasing the disk the installer is running from. In dual-boot it is fine:
     # only the new partition is formatted.
     [[ "${scheme}" == "auto" ]] || return 0
-    mounts=$(lsblk -nro MOUNTPOINT "${disk}" 2>/dev/null) || mounts=""
+    mounts=$(mounts_of "$(lsblk -nrpo NAME "${disk}" 2>/dev/null || true)") || mounts=""
     if grep -Ex '/|/usr|/run/initramfs/.*|/run/live/.*|/run/archiso/.*|/lib/live/.*|/usr/lib/live/.*|/iso|/cdrom' <<< "${mounts}" >/dev/null; then
         echo "holds the running live system"
     fi
@@ -928,6 +949,10 @@ infer_config_from_partition() {
     FILESYSTEM="${fstype}"
 
     with_installed_root "${part}" "${fstype}" _infer_all || true
+
+    # crypttab is written later than fstab, so its absence proves nothing. An open
+    # container under the root does.
+    luks_from_mapping "${part}" || true
 
     # With LUKS the root is /dev/mapper/<name>; the disk is under the container
     TARGET_DISK=$(_partition_to_disk "${LUKS_PARTITION:-${ROOT_PARTITION}}")

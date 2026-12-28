@@ -78,14 +78,18 @@ blkid() {
         "-U "*)               _table | awk -v u="$2" '$4 == u { print $1; exit }' ;;
     esac
 }
-MOUNTED=""                  # "device=directory" of something mounted already
-findmnt() { if [[ -n "${MOUNTED}" && "${*: -1}" == "${MOUNTED%%=*}" ]]; then echo "${MOUNTED#*=}"; fi; }
+MOUNTED=""                  # "device=directory root-of-it" lines: what is mounted already
+findmnt() {
+    [[ -n "${MOUNTED}" && "${*: -1}" == "${MOUNTED%%=*}" ]] || return 1
+    if [[ "$*" == *FSROOT* ]]; then echo "${MOUNTED#*=}"; else awk '{ print $1 }' <<< "${MOUNTED#*=}"; fi
+}
 mount() {
     local opts="$2" dev="$3" src
     [[ "${opts}" == ro || "${opts}" == ro,* ]] || { echo "WRITABLE: $*" >> "${T}/mount.log"; return 1; }
     src="${DEV}/${dev##*/}"
     if [[ "${dev}" == /dev/mapper/* ]]; then src="${DEV}/$(awk -v n="${dev##*/}" '$2 == n { print $1 }' "${OPENED}" | sed 's|.*/||')"; fi
     [[ "${opts}" == *subvol=@* ]] && src+="/@"
+    [[ "${opts}" != *subvolid=5* || -d "${DEV}/${dev##*/}" ]] || return 32
     [[ -d "${src}" ]] || return 32
     cp -a "${src}/." "$4/"
 }
@@ -115,10 +119,11 @@ dialog_passwordbox() {
     echo "${a}"
 }
 
+NAME=void-test-root         # not cryptroot: the machine running this may have one
 _reset() {
     rm -rf "${DEV}" "${CHECKPOINT_DIR}" "${CONFIG_FILE}" "${T}/asked"
     : > "${TAB}"; : > "${OPENED}"; : > "${T}/answers"
-    MOUNTED="" _LUKS_PASSPHRASE="" LUKS_NAME=cryptroot
+    MOUNTED="" _LUKS_PASSPHRASE="" LUKS_NAME="${NAME}" DRY_RUN=0; unset ROOT_UUID
 }
 # _disk <disk> <partition:fstype:uuid>...
 _disk() {
@@ -167,8 +172,14 @@ _reset; _disk nvme0n1 nvme0n1p2:btrfs:R1; _install nvme0n1p2 /@ 1
 assert_eq "btrfs: installation inside @" "0 /dev/nvme0n1p2" "$(_resume)"
 _reset; _disk nvme0n1 nvme0n1p2:btrfs:R1; _install nvme0n1p2 "" 1
 assert_eq "btrfs without subvolumes" "0 /dev/nvme0n1p2" "$(_resume)"
-_reset; _disk sda sda2:btrfs:R1; _install sda2 /@ 1; MOUNTED="/dev/sda2=${DEV}/sda2"
+_reset; _disk sda sda2:btrfs:R1; _install sda2 /@ 1; MOUNTED="/dev/sda2=${DEV}/sda2 /"
 assert_eq "btrfs top level already mounted by the live medium" "0 /dev/sda2" "$(_resume)"
+_reset; _disk sda sda2:btrfs:R1; _install sda2 /@ 1; mkdir -p "${DEV}/sda2/@home"
+MOUNTED="/dev/sda2=${DEV}/sda2/@home /@home"
+assert_eq "only @home is mounted: @ is looked for all the same" "0 /dev/sda2" "$(_resume)"
+_reset; _disk sda sda2:ext4:R1; _install sda2 "" 1; mv "${DEV}/sda2" "${DEV}/My disk"
+MOUNTED="/dev/sda2=${DEV}/My\\x20disk /"
+assert_eq "a space in the mount point" "0 /dev/sda2" "$(_resume)"
 
 echo "=== Scan: what is not an interrupted installation ==="
 # /tmp of a finished system is a tmpfs, so its checkpoints stay on the disk for
@@ -180,7 +191,7 @@ _reset; _disk sda sda2:ext4:R1; _install sda2 "" 0 "disks finalize"
 assert_eq "…also with only the inner end marker" "2 " "$(_resume)"
 _reset; _disk sda sda2:ext4:R1; _install sda2 "" 1 "preflight"
 assert_eq "stopped before the disks phase: nothing to resume there" "2 " "$(_resume)"
-_reset; _disk sda sda2:ext4:R1; _install sda2 "" 1; MOUNTED="/dev/sda2=${DEV}/sda2"$'\n/'
+_reset; _disk sda sda2:ext4:R1; _install sda2 "" 1; MOUNTED="/dev/sda2=${DEV}/sda2 /"$'\n/ /'
 assert_eq "never the system the installer runs from" "2 " "$(_resume)"
 _reset; _disk sda sda2:ext4:R1; _install sda2 "" 1
 mv "${DEV}/sda2${CHECKPOINT_DIR_SUFFIX}" "${DEV}/sda2/planted"
@@ -195,6 +206,27 @@ _foreign() { ( eval "$(declare -f _is_resumable | sed 's/-O "${conf}"/-n ""/')";
 _reset; _disk sda sda2:ext4:R1; _install sda2 "" 1
 assert_eq "nor a config that is not root's" "2 " "$(_foreign)"
 
+# --resume run from an installed Linux used to leave its copies in /tmp there, and
+# with the same partition number they passed for an installation on THAT disk
+_reset; _disk sda sda1:vfat:EHOST sda2:ext4:HOST; _install sda2 "" 1
+printf "ROOT_UUID='R2'\n" >> "${DEV}/sda2${CONFIG_ON_TARGET}"
+_disk sdb sdb1:vfat:E1 sdb2:ext4:R2; _install sdb2 "" 1; printf "ROOT_UUID='R2'\n" >> "${DEV}/sdb2${CONFIG_ON_TARGET}"
+assert_eq "a config that belongs to another filesystem is passed over" "0 /dev/sdb2" "$(_resume)"
+_reset; _disk sda sda2:ext4:R1; _install sda2 "" 1; printf "TARGET_DI" > "${DEV}/sda2${CONFIG_ON_TARGET}"
+assert_eq "half a config (a crash while it was written) is no config" "1 /dev/sda2" "$(_resume)"
+
+echo "=== Two interrupted installations ==="
+# Choosing another disk in the wizard of --resume leaves the first one on purpose
+_two_found() { _reset; _disk sda sda2:ext4:R1; _install sda2 "" 1; _disk sdb sdb2:ext4:R2; _install sdb2 "" 1; }
+_two_found; dialog_menu() { printf '%s\n' "$@" > "${T}/menu"; echo /dev/sdb2; }
+assert_eq "asks which, and takes that one" "0 /dev/sdb2" "$(_resume)"
+assert_contains "…naming the disk and the host" "/dev/sda: from-disk, last step: " "$(cat "${T}/menu")"
+_two_found; dialog_menu() { return 1; }
+assert_eq "Cancel: code 3" "3 " "$(_resume)"
+_two_found; dialog_menu() { echo "asked" > "${T}/menu"; echo /dev/sdb2; }; rm -f "${T}/menu"
+assert_eq "unattended: code 3 instead of a guess" "3  " "$(NON_INTERACTIVE=1 _resume) $(cat "${T}/menu" 2>/dev/null || true)"
+unset -f dialog_menu
+
 echo "=== Scan changes nothing ==="
 assert_eq "no writable mount" "no" "$([[ -e "${T}/mount.log" ]] && echo yes || echo no)"
 assert_eq "no directory left behind" "" "$(find "${T}" -maxdepth 1 -name 'void-resume.*')"
@@ -205,19 +237,20 @@ assert_eq "old checkpoints from /tmp do not mix with those from the disk" "disks
 
 echo "=== Encrypted installation after a reboot ==="
 _reset; _disk sda sda2:crypto_LUKS:L1; _install sda2 "" 1; echo sda2 > "${T}/answers"
-assert_eq "unlocked and found" "0 /dev/mapper/cryptroot" "$(_resume)"
+assert_eq "unlocked and found" "0 /dev/mapper/${NAME}" "$(_resume)"
 _reset; _disk sda sda2:crypto_LUKS:L1; _install sda2 "" 1; printf '%s\n' wrong bad sda2 > "${T}/answers"
-assert_eq "third try is good" "0 /dev/mapper/cryptroot" "$(_resume)"
+assert_eq "third try is good" "0 /dev/mapper/${NAME}" "$(_resume)"
 _reset; _disk sda sda2:crypto_LUKS:L1; _install sda2 "" 1; printf '%s\n' a b c > "${T}/answers"
 rc=0; try_resume_from_disk >/dev/null 2>&1 || rc=$?
-assert_eq "wrong passphrase: code 3, not 'nothing found'" "3 [/dev/sda2]" "${rc} [${RESUME_LOCKED}]"
+assert_eq "wrong passphrase: code 3, not 'nothing found'" "3" "${rc}"
+assert_contains "…naming the partition" "not unlocked: /dev/sda2" "${RESUME_PROBLEM}"
 assert_eq "…after three questions" "3" "$(grep -c asked "${T}/asked")"
 _reset; _disk sda sda2:crypto_LUKS:L1; _install sda2 "" 1; echo cancel > "${T}/answers"
 assert_eq "Cancel: code 3 as well" "3 " "$(_resume)"
 _reset; _disk sda sda2:crypto_LUKS:L1; mkdir -p "${DEV}/sda2/etc"; _disk sdb sdb2:crypto_LUKS:L2; _install sdb2 "" 1
 printf '%s\n' sda2 sdb2 > "${T}/answers"
-assert_eq "two encrypted disks: the first one has nothing, the second is taken" "0 /dev/mapper/cryptroot" "$(_resume)"
-assert_eq "…and the first container is closed again" "/dev/sdb2 cryptroot" "$(cat "${OPENED}")"
+assert_eq "two encrypted disks: the first one has nothing, the second is taken" "0 /dev/mapper/${NAME}" "$(_resume)"
+assert_eq "…and the first container is closed again" "/dev/sdb2 ${NAME}" "$(cat "${OPENED}")"
 _reset; _disk sda sda2:crypto_LUKS:L1; mkdir -p "${DEV}/sda2/etc"; echo sda2 > "${T}/answers"
 assert_eq "unlocked, but empty: really nothing" "2 " "$(_resume)"
 _reset; _disk sda sda2:crypto_LUKS:L1; _disk sdb sdb2:ext4:R1; _install sdb2 "" 1
@@ -225,6 +258,17 @@ assert_eq "found without encryption: nobody asks about the other disk" "0 /dev/s
     "$(_resume) $([[ -e "${T}/asked" ]] && echo yes || echo no)"
 
 # ---------------------------------------------------------------------------
+# A right passphrase cannot work while the name belongs to another disk
+_reset; _disk sda sda2:crypto_LUKS:L1; _install sda2 "" 1; echo sda2 > "${T}/answers"
+if [[ -e /dev/mapper/control ]]; then
+    LUKS_NAME=control; rc=0; try_resume_from_disk >/dev/null 2>&1 || rc=$?
+    assert_eq "the name is taken: code 3 without asking for a passphrase" "3 no" "${rc} $([[ -e "${T}/asked" ]] && echo yes || echo no)"
+    assert_contains "…with the reason and the way out" "LUKS_NAME=" "${RESUME_PROBLEM}"
+fi
+_reset; _disk sda sda2:crypto_LUKS:L1; _install sda2 "" 1; echo sda2 > "${T}/answers"
+rc=0; DRY_RUN=1 try_resume_from_disk >/dev/null 2>&1 || rc=$?
+assert_eq "a dry run opens nothing" "3 0" "${rc} $(wc -l < "${OPENED}")"
+
 echo "=== Device names after a reboot (void#44) ==="
 # The config was written when the disk was /dev/sda. _rebase <devices function>
 # <found> [VAR=value...] prints the result and the names used from now on.
@@ -246,7 +290,7 @@ _rebase() {
 _same()    { _disk sda sda1:vfat:E1 sda2:ext4:R1; }
 _moved()   { _disk sda sda1:vfat:XX sda2:ext4:XY; _disk sdb sdb1:vfat:E1 sdb2:ext4:R1; }
 _nvme()    { _disk nvme1n1 nvme1n1p1:vfat:E1 nvme1n1p2:ext4:R1; }
-_crypt()   { _disk sda sda1:vfat:XX; _disk sdc sdc1:vfat:E1 sdc2:crypto_LUKS:L1; echo "/dev/sdc2 cryptroot" > "${OPENED}"; }
+_crypt()   { _disk sda sda1:vfat:XX; _disk sdc sdc1:vfat:E1 sdc2:crypto_LUKS:L1; echo "/dev/sdc2 ${NAME}" > "${OPENED}"; }
 _swapped() { _disk sda sda1:vfat:XX; _disk sdb sdb1:vfat:E1 sdb2:ext4:R1 sdb3:swap:S1; }
 
 assert_eq "nothing moved" "ok /dev/sda esp=/dev/sda1 root=/dev/sda2 luks= swap=" "$(_rebase _same /dev/sda2)"
@@ -255,8 +299,8 @@ assert_eq "the disk is sdb now: every name follows the partition that was found"
 assert_eq "NVMe" "ok /dev/nvme1n1 esp=/dev/nvme1n1p1 root=/dev/nvme1n1p2 luks= swap=" \
     "$(_rebase _nvme /dev/nvme1n1p2 TARGET_DISK=/dev/nvme0n1 ESP_PARTITION=/dev/nvme0n1p1 ROOT_PARTITION=/dev/nvme0n1p2)"
 assert_eq "encrypted root: the disk is taken from under the mapping" \
-    "ok /dev/sdc esp=/dev/sdc1 root=/dev/mapper/cryptroot luks=/dev/sdc2 swap=" \
-    "$(_rebase _crypt /dev/mapper/cryptroot ROOT_PARTITION=/dev/mapper/cryptroot LUKS_PARTITION=/dev/sda2 LUKS_ENABLED=yes)"
+    "ok /dev/sdc esp=/dev/sdc1 root=/dev/mapper/${NAME} luks=/dev/sdc2 swap=" \
+    "$(_rebase _crypt /dev/mapper/${NAME} ROOT_PARTITION=/dev/mapper/${NAME} LUKS_PARTITION=/dev/sda2 LUKS_ENABLED=yes)"
 assert_eq "swap partition moves along" "ok /dev/sdb esp=/dev/sdb1 root=/dev/sdb2 luks= swap=/dev/sdb3" \
     "$(_rebase _swapped /dev/sdb2 SWAP_TYPE=partition SWAP_PARTITION=/dev/sda3)"
 
@@ -264,14 +308,29 @@ assert_eq "another partition number: the config does not fit" "stop" "$(_rebase 
 assert_contains "…and it says so" "the installation is on '/dev/sdb1'" "$(cat "${T}/err")"
 assert_eq "no root in the config" "stop" "$(_rebase _same /dev/sda2 ROOT_PARTITION=)"
 assert_eq "config says encrypted, the partition is not" "stop" \
-    "$(_rebase _same /dev/sda2 LUKS_ENABLED=yes LUKS_PARTITION=/dev/sda2 ROOT_PARTITION=/dev/mapper/cryptroot)"
+    "$(_rebase _same /dev/sda2 LUKS_ENABLED=yes LUKS_PARTITION=/dev/sda2 ROOT_PARTITION=/dev/mapper/${NAME})"
 _shut() { _crypt; : > "${OPENED}"; }
 assert_eq "the container is closed: a reason, not a silent exit" "stop" \
-    "$(_rebase _shut /dev/mapper/cryptroot ROOT_PARTITION=/dev/mapper/cryptroot LUKS_PARTITION=/dev/sda2 LUKS_ENABLED=yes)"
+    "$(_rebase _shut /dev/mapper/${NAME} ROOT_PARTITION=/dev/mapper/${NAME} LUKS_PARTITION=/dev/sda2 LUKS_ENABLED=yes)"
 _lvm() { _disk sda sda1:vfat:E1; echo "/dev/mapper/vg-root lvm ext4 R1 /dev/sda" >> "${TAB}"; }
 assert_eq "manual scheme on LVM: the name does not depend on the disk order" \
     "ok /dev/sda esp=/dev/sda1 root=/dev/mapper/vg-root luks= swap=" \
     "$(_rebase _lvm /dev/mapper/vg-root ROOT_PARTITION=/dev/mapper/vg-root ESP_UUID=E1)"
+
+# Same device under another name. ROOT_UUID says whose config it is, so neither
+# the name nor the number matters.
+_md() { _disk sda sda1:vfat:E1; echo "/dev/md127 raid1 ext4 R1 /dev/sda" >> "${TAB}"; }
+assert_eq "an array renumbered at assembly, recognised by its UUID" \
+    "ok /dev/sda esp=/dev/sda1 root=/dev/md127 luks= swap=" \
+    "$(_rebase _md /dev/md127 ROOT_PARTITION=/dev/md0 ESP_UUID=E1 ROOT_UUID=R1)"
+_own() { _crypt; }
+assert_eq "own container of the manual scheme, opened by hand under another name" \
+    "ok /dev/sdc esp=/dev/sdc1 root=/dev/mapper/${NAME} luks= swap=" \
+    "$(_rebase _own "/dev/mapper/${NAME}" ROOT_PARTITION=/dev/mapper/myroot ESP_UUID=E1 ROOT_UUID=in-L1)"
+ln -sf /dev/null "${T}/by-label"
+assert_eq "a link in the config is the device it leads to" "ok" \
+    "$(_same_slot "${T}/by-label" /dev/null && echo ok || echo stop)"
+assert_eq "a UUID that is not this one does not excuse a wrong number" "stop" "$(_rebase _moved /dev/sdb1 ROOT_UUID=R1)"
 
 echo "=== Dual-boot: the ESP is on another disk ==="
 # Was: ESP on sda, root on sdb. Now a USB stick took sda and both have moved.
@@ -287,6 +346,8 @@ assert_eq "no UUID anywhere: stop, although /dev/sda1 exists and is an ESP" "sto
 assert_contains "…with a reason" "was on another disk" "$(cat "${T}/err")"
 assert_eq "even when the root kept its name" "stop" \
     "$(_rebase _two /dev/sdc5 TARGET_DISK=/dev/sdc ROOT_PARTITION=/dev/sdc5 ESP_PARTITION=/dev/sda1)"
+assert_eq "config and fstab name different ESPs: stop" "stop" \
+    "$(_rebase _two /dev/sdc5 "${_dual[@]}" ESP_UUID=E9 RESUME_FSTAB='UUID=E1 /boot/efi vfat x 0 2')"
 assert_eq "that disk is not connected: stop" "stop" "$(_rebase _gone /dev/sdc5 "${_dual[@]}" ESP_UUID=E1)"
 assert_eq "two partitions with that UUID (a cloned disk): stop" "stop" "$(_rebase _clone /dev/sdc5 "${_dual[@]}" ESP_UUID=E1)"
 assert_eq "same disk, but another ESP under that number: stop" "stop" "$(_rebase _moved /dev/sdb2 ESP_UUID=E9)"
@@ -298,31 +359,59 @@ echo "=== Wizard opened by --resume (void#48) ==="
 _abandon() {
     (
         _reset; _crypt; mkdir -p "${CHECKPOINT_DIR}"; touch "${CHECKPOINT_DIR}/disks"
-        RESUME_FOUND_PARTITION=/dev/mapper/cryptroot TARGET_DISK=/dev/sda MODE=resume
+        RESUME_FOUND_PARTITION="/dev/mapper/${NAME}" TARGET_DISK=/dev/sda MODE=resume
+        _PLAIN_CHECKPOINT_DIR="${T}/plain" _PLAIN_CONFIG_FILE="${T}/plain.conf"; mkdir -p "${T}/plain"; touch "${T}/plain/stale"
         unmount_filesystems() { echo unmount >> "${T}/trace"; }
         mountpoint() { ! grep -q unmount "${T}/trace"; }
         : > "${T}/trace"
         resume_abandon >/dev/null 2>&1
-        echo "$(cat "${T}/trace") mode=${MODE} found=${RESUME_FOUND_PARTITION} open=$(wc -l < "${OPENED}") checkpoints=$(_cps)"
+        echo "$(cat "${T}/trace") mode=${MODE} found=${RESUME_FOUND_PARTITION} open=$(wc -l < "${OPENED}") checkpoints=$(_cps) config=${CONFIG_FILE##*/}"
     )
 }
-assert_eq "another disk: old root unmounted, container closed, a new installation" \
-    "unmount mode=full found= open=0 checkpoints=" "$(_abandon)"
+assert_eq "another disk: old root unmounted, container closed, a new installation in the usual places" \
+    "unmount mode=full found= open=0 checkpoints= config=plain.conf" "$(_abandon)"
 _keeps() { ( RESUME_FOUND_PARTITION="$1" ROOT_PARTITION="$2"; resuming_in_wizard && echo resumes || echo new ); }
 assert_eq "found partition kept" "resumes" "$(_keeps /dev/sda2 /dev/sda2)"
 assert_eq "another root chosen" "new" "$(_keeps /dev/sda2 "")"
 assert_eq "nothing was found" "new" "$(_keeps "" "")"
+# _layout <found partition> <its filesystem> [VAR=value known from the installation...]
+# The screens have said: btrfs with subvolumes, snapshots, encryption with TRIM.
 _layout() {
-    ( _reset; _crypt; RESUME_FOUND_PARTITION="$1" RESUME_FOUND_FSTYPE=xfs FILESYSTEM=btrfs LUKS_ENABLED="$2" LUKS_PARTITION=""
-      resume_keep_layout; echo "${FILESYSTEM} ${LUKS_ENABLED} ${LUKS_PARTITION}" )
+    (
+        _reset; _crypt; mkdir -p "${DEV}/sdb2/@" "${DEV}/sdb2/@home" "${DEV}/sdb3/usr"
+        RESUME_FOUND_PARTITION="$1" RESUME_FOUND_FSTYPE="$2"; shift 2
+        unset BTRFS_SUBVOLUMES; for v in "$@"; do printf -v "${v%%=*}" '%s' "${v#*=}"; done
+        resume_remember
+        FILESYSTEM=btrfs BTRFS_SUBVOLUMES="${ANSWER-${BTRFS_DEFAULT_SUBVOLUMES}}" ENABLE_SNAPPER=yes LUKS_ENABLED=yes LUKS_PARTITION="" LUKS_ALLOW_DISCARDS=yes
+        resume_keep_layout
+        echo "${FILESYSTEM} [${BTRFS_SUBVOLUMES-none}] snapper=${ENABLE_SNAPPER} luks=${LUKS_ENABLED}:${LUKS_PARTITION} trim=${LUKS_ALLOW_DISCARDS}"
+    )
 }
-assert_eq "filesystem and encryption come from the disk, not from the screens" "xfs yes /dev/sdc2" "$(_layout /dev/mapper/cryptroot no)"
-assert_eq "…also when the screens said 'encrypt'" "xfs no " "$(_layout /dev/sdb2 yes)"
+assert_eq "plain xfs: everything that does not apply is off" "xfs [none] snapper=no luks=no: trim=no" "$(_layout /dev/sdb1 xfs)"
+assert_eq "encrypted: the partition comes from the mapping" "xfs [none] snapper=no luks=yes:/dev/sdc2 trim=yes" "$(_layout "/dev/mapper/${NAME}" xfs)"
+# Mounted without @home, the user's files would go into @ and vanish at boot
+assert_eq "btrfs, layout lost: the subvolumes that are there" "btrfs [@:/:@home:/home] snapper=no luks=no: trim=no" "$(_layout /dev/sdb2 btrfs)"
+assert_eq "…also when the screen said 'no subvolumes'" "btrfs [@:/:@home:/home] snapper=no luks=no: trim=no" "$(ANSWER="" _layout /dev/sdb2 btrfs)"
+assert_eq "btrfs without subvolumes: none are created next to it" "btrfs [] snapper=no luks=no: trim=no" "$(_layout /dev/sdb3 btrfs)"
+assert_eq "layout known from fstab: kept" "btrfs [@:/:@snapshots:/.snapshots] snapper=yes luks=no: trim=no" \
+    "$(_layout /dev/sdb2 btrfs "BTRFS_SUBVOLUMES=@:/:@snapshots:/.snapshots")"
+
+echo "=== Encrypted, interrupted between fstab and crypttab ==="
+_inferred() {
+    (
+        _reset; _crypt; mkdir -p "${DEV}/sdc2/etc" "${DEV}/sdc2/tmp"
+        printf 'UUID=in-L1 / ext4 x 0 1\nUUID=E1 /boot/efi vfat x 0 2\n' > "${DEV}/sdc2/etc/fstab"
+        unset LUKS_ENABLED LUKS_PARTITION PARTITION_SCHEME ESP_PARTITION
+        infer_config_from_partition "/dev/mapper/${NAME}" ext4 >/dev/null 2>&1
+        echo "$? luks=${LUKS_ENABLED:-} on ${LUKS_PARTITION:-} disk=${TARGET_DISK} ${PARTITION_SCHEME}"
+    )
+}
+assert_eq "still encrypted, and still one disk" "0 luks=yes on /dev/sdc2 disk=/dev/sdc auto" "$(_inferred)"
 
 echo "=== Partition names ==="
 for p in "/dev/sda2 /dev/sda" "/dev/sdp1 /dev/sdp" "/dev/nvme0n1p3 /dev/nvme0n1" "/dev/nvme0n1 /dev/nvme0n1" \
          "/dev/mmcblk0p1 /dev/mmcblk0" "/dev/mmcblk0 /dev/mmcblk0" "/dev/loop0p2 /dev/loop0" "/dev/nbd1p2 /dev/nbd1" \
-         "/dev/pmem0p1 /dev/pmem0" "/dev/vda1 /dev/vda" "/dev/md127p1 /dev/md127" "/dev/mapper/cryptroot /dev/mapper/cryptroot"; do
+         "/dev/pmem0p1 /dev/pmem0" "/dev/vda1 /dev/vda" "/dev/md127p1 /dev/md127" "/dev/mapper/${NAME} /dev/mapper/${NAME}"; do
     assert_eq "${p% *}" "${p#* }" "$(_partition_to_disk "${p% *}")"
 done
 assert_eq "path: sda" "/dev/sda3" "$(_partition_path /dev/sda 3)"

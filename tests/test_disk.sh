@@ -285,7 +285,7 @@ _release() {
     (
         LEFT="$1"; shift
         DRY_RUN=0 PROC_MOUNTS="${REL}/mounts" PROC_SWAPS="${REL}/swaps" TARGET_DISK=/dev/sda
-        PARTITION_SCHEME=auto SHRINK_PARTITION="" LUKS_PARTITION="" ROOT_PARTITION=""
+        PARTITION_SCHEME=auto SHRINK_PARTITION="" LUKS_PARTITION="" ROOT_PARTITION="" BUSY="" SWAPOFF=0
         for v in "$@"; do printf -v "${v%%=*}" '%s' "${v#*=}"; done
         rm -f "${REL}"/closed.* "${REL}/trace"; : > "${REL}/trace"
         _tree() {
@@ -298,10 +298,12 @@ _release() {
             esac
         }
         lsblk() { local d; for d in "${@:3}"; do _tree "${d}" || return 32; done; }
-        findmnt() { case "$*" in */mnt/v/*) echo '/dev/mapper/cryptroot[/@]' ;; *) echo /dev/sdb1 ;; esac; }
+        findmnt() { case "$*" in */mnt/v/*) echo '/dev/mapper/cryptroot[/@]' ;; *gone*) return 1 ;; *) echo /dev/sdb1 ;; esac; }
         umount() { echo "umount:${*: -1}" >> "${REL}/trace"; }
-        swapoff() { echo "swapoff:$1" >> "${REL}/trace"; }
+        swapoff() { echo "swapoff:$1" >> "${REL}/trace"; return "${SWAPOFF}"; }
         cryptsetup() { echo "$1:$2" >> "${REL}/trace"; touch "${REL}/closed.$2"; }
+        udevadm() { :; }; sleep() { :; }
+        blockdev() { if [[ -n "${BUSY:-}" ]]; then echo "blockdev: ioctl error on BLKRRPART: Device or resource busy" >&2; return 1; fi; }
         cleanup_target_disk
     ) >/dev/null 2>"${REL}/err" && echo ok || echo stop
 }
@@ -312,11 +314,21 @@ assert_eq "swap first, then mounts from the deepest, containers last; other disk
     "$(_trace)"
 assert_eq "an active volume group: stop while nothing is written" "stop" "$(_release '/dev/mapper/vg-root lvm')"
 assert_contains "…naming what holds the disk" "/dev/mapper/vg-root (lvm)" "$(cat "${REL}/err")"
+assert_eq "…before anything is unmounted" "" "$(_trace)"
+assert_eq "a program still uses a partition behind the lazy unmount: stop" "stop" "$(_release '' BUSY=1)"
+assert_contains "…with a reason" "still using a partition" "$(cat "${REL}/err")"
+assert_eq "…which in dual-boot is somebody else's business" "ok" "$(_release '' BUSY=1 PARTITION_SCHEME=dual-boot ROOT_PARTITION=/dev/sda2)"
+assert_eq "swap that cannot be turned off: stop" "stop" "$(_release '' SWAPOFF=1)"
 assert_eq "the disk cannot be examined: stop" "stop" "$(_release '' TARGET_DISK=/dev/sdq)"
 
 # Dual-boot shares the disk with other systems. The installer may even have been
 # started from one of them.
 assert_eq "dual-boot, new partition: nothing to release" "ok " "$(_release '' PARTITION_SCHEME=dual-boot) $(_trace)"
+# findmnt says nothing about a deleted or oddly named swap file, and an empty
+# pattern matches an empty list
+echo '/gone\040file file 1 0 -9' >> "${REL}/swaps"
+assert_eq "…not even a swap file nobody can place" "ok " \
+    "$(NOWHERE=1 _release '' PARTITION_SCHEME=dual-boot) $(_trace)"
 assert_eq "dual-boot on an existing partition: only that one" \
     "ok swapoff:/mnt/v/var/swapfile umount:/mnt/v/home umount:/mnt/v close:cryptroot" \
     "$(_release '' PARTITION_SCHEME=dual-boot ROOT_PARTITION=/dev/sda2) $(_trace)"
@@ -328,6 +340,10 @@ assert_eq "dual-boot with shrinking: the partition being shrunk" "ok umount:/run
 echo '/dev/sda3 / ext4 rw 0 0' >> "${REL}/mounts"
 assert_eq "the running system is on the disk: stop" "stop" "$(_release '')"
 assert_contains "…with a reason" "running from" "$(cat "${REL}/err")"
+# `/` sorts last: /home and swap used to be taken from the running system first
+assert_eq "…before it loses anything" "" "$(_trace)"
+assert_eq "the same when its partition is chosen in dual-boot" "stop " \
+    "$(_release '' PARTITION_SCHEME=dual-boot ROOT_PARTITION=/dev/sda3) $(_trace)"
 rm -rf "${REL}"
 
 echo ""
@@ -409,6 +425,18 @@ out=$(
 )
 assert_eq "the swap file goes off first, then the container that was mounted is closed" \
     "swapoff /nonexistent-target/var/swapfile|close other" "${out}"
+# _closed <what our name is on> — a plain root was mounted, the config says LUKS on /dev/sdz2
+_closed() {
+    (
+        DRY_RUN=0 SWAP_TYPE=zram LUKS_ENABLED=yes LUKS_NAME=ours LUKS_PARTITION=/dev/sdz2 MOUNTPOINT=/nonexistent-target
+        swap_is_active() { return 1; }; findmnt() { echo /dev/sdq2; }
+        eval "cryptsetup() { [[ \"\$1\" == status ]] && echo '  device: $1'; }"
+        luks_close() { echo "close ${1:-by name}"; }
+        unmount_filesystems 2>/dev/null
+    )
+}
+assert_eq "our own container is closed" "close by name" "$(_closed /dev/sdz2)"
+assert_eq "one of the same name on another disk is not" "" "$(_closed /dev/other3)"
 
 echo ""
 echo "=== Results ==="
