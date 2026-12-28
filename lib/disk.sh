@@ -946,7 +946,11 @@ mount_filesystems() {
 
     # Activate swap if partition
     if [[ "${SWAP_TYPE:-}" == "partition" && -n "${SWAP_PARTITION:-}" ]]; then
-        try "Activating swap" swapon "${SWAP_PARTITION}"
+        if swap_is_active "${SWAP_PARTITION}"; then
+            einfo "Swap ${SWAP_PARTITION} is already active"
+        else
+            try "Activating swap" swapon "${SWAP_PARTITION}"
+        fi
     fi
 
     einfo "Filesystems mounted at ${MOUNTPOINT}"

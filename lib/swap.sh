@@ -65,8 +65,18 @@ _setup_swap_partition() {
 
     einfo "Enabling swap partition: ${swap_part}"
 
+    # Normally there is nothing left to do: the disk plan has formatted the
+    # partition and mount_filesystems has switched it on. mkswap fails on an
+    # active one, and on an inactive one it would change the UUID that fstab
+    # already points at — so only a partition without a swap signature gets it.
     if [[ "${DRY_RUN:-0}" != "1" ]]; then
-        try "Formatting swap partition" mkswap "${swap_part}"
+        if swap_is_active "${swap_part}"; then
+            einfo "Swap partition ${swap_part} is already active"
+            return 0
+        fi
+        if [[ "$(blkid -s TYPE -o value "${swap_part}" 2>/dev/null || true)" != "swap" ]]; then
+            try "Formatting swap partition" mkswap "${swap_part}"
+        fi
         try "Activating swap partition" swapon "${swap_part}"
     fi
 
