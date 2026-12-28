@@ -1,0 +1,76 @@
+#!/usr/bin/env python3
+"""keys.py [-t seconds] [-u regex] -k 'regex=keys'... -- command... — answer dialogs.
+
+Runs a command on a pseudo-terminal and types an answer whenever its text shows
+up. In keys, \\r is Enter and \\e is Esc. Ends when the command does (its exit
+code) or when the -u text appears (0); 124 when the time is up. Prints the output
+without escape sequences.
+"""
+import argparse
+import os
+import pty
+import re
+import select
+import signal
+import struct
+import sys
+import time
+import fcntl
+import termios
+
+ESCAPES = re.compile(rb"\x1b(\[[0-9;?<>=]*[ -/]*[@-~]|\][^\x07\x1b]*(\x07|\x1b\\)|[@-_=>])|\r")
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("-t", type=int, default=120)
+    ap.add_argument("-u")
+    ap.add_argument("-k", action="append", default=[])
+    ap.add_argument("command", nargs="+")
+    a = ap.parse_args()
+    keys = []
+    for k in a.k:
+        pattern, _, answer = k.rpartition("=")
+        keys.append((re.compile(pattern.encode()), answer.replace("\\r", "\r").replace("\\e", "\x1b").encode()))
+    until = re.compile(a.u.encode()) if a.u else None
+
+    pid, fd = pty.fork()
+    if pid == 0:
+        os.execvp(a.command[0], a.command)
+    fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 45, 110, 0, 0))
+
+    seen, end, code = b"", time.time() + a.t, 124
+    while time.time() < end:
+        if select.select([fd], [], [], 0.7)[0]:
+            try:
+                data = os.read(fd, 65536)
+            except OSError:
+                data = b""
+            if not data:
+                code = os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
+                break
+            text = ESCAPES.sub(b"", data)
+            sys.stdout.buffer.write(text)
+            sys.stdout.flush()
+            seen += text
+            if until and until.search(seen):
+                code = 0
+                break
+            continue
+        # Quiet for a moment: the dialog is drawn and waits
+        for pattern, answer in keys:
+            if pattern.search(seen):
+                seen = b""
+                for c in answer:          # one by one, like a person
+                    os.write(fd, bytes([c]))
+                    time.sleep(0.03)
+                break
+    if code in (0, 124):
+        try:
+            os.kill(pid, signal.SIGHUP)
+        except ProcessLookupError:
+            pass
+    sys.exit(code)
+
+
+main()
