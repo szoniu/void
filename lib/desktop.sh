@@ -55,8 +55,12 @@ _install_gpu_drivers() {
                 _install_intel_drivers
             fi
             ;;
-        none|"")
-            einfo "No GPU drivers selected"
+        *)
+            # none, unknown or empty. The desktop still needs OpenGL, if only
+            # software rendering: without mesa-dri the SDDM greeter exits and
+            # leaves a black screen.
+            einfo "No specific GPU driver — installing mesa-dri for software rendering"
+            try "Installing generic Mesa drivers" xbps-install -y mesa-dri
             ;;
     esac
 }

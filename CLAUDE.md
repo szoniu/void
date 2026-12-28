@@ -577,6 +577,7 @@ Firmware is installed via `linux-firmware`, `linux-firmware-amd`, `linux-firmwar
 | NVIDIA | `nvidia` (from nonfree) | Requires nonfree repo, DRM KMS configured via modprobe.d |
 | AMD | `mesa-dri vulkan-loader mesa-vulkan-radeon` | Open source mesa stack |
 | Intel | `mesa-dri vulkan-loader mesa-vulkan-intel intel-video-accel` | Open source mesa + VA-API |
+| none, unknown | `mesa-dri` | Software rendering; without it the SDDM greeter exits and leaves a black screen (void#38) |
 
 NVIDIA DRM KMS is configured via `/etc/modprobe.d/nvidia.conf` with `options nvidia_drm modeset=1 fbdev=1`. Module loading is configured in `/etc/modules-load.d/nvidia.conf`.
 
