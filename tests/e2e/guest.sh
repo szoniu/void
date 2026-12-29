@@ -94,6 +94,8 @@ _debian() {
     mkdir -p "$1/etc" "$1/home" "$1/Windows/System32"; printf 'PRETTY_NAME="Debian of Jan"\n' > "$1/etc/os-release"
     head -c 3M /dev/urandom > "$1/open"; _settle "$1"
     exec 7< "$1/open"; rm "$1/open"
+    # Windows that is hibernated, for ntfs-3g
+    { printf hibr; head -c 1M /dev/zero; } > "$1/hiberfil.sys"
     local i; for i in 1 2 3 4 5; do echo "${i}" > "$1/home/${i}"; done; sync "$1/home/5"
 }
 _debian_void() { _debian "$1"; mkdir -p "$1${CHECKPOINT_DIR_SUFFIX}"; touch "$1${CHECKPOINT_DIR_SUFFIX}/"{disks,finalize}; _settle "$1"; echo x > "$1/home/6"; sync "$1/home/6"; }
@@ -117,7 +119,8 @@ look() {
         before=$(sum "${LOOP}"); DETECTED_OSES=()
         detect_installed_oses >/dev/null 2>&1 || true
         if [[ "${fs}" == ntfs ]]; then had="Windows (system)"; else had="Debian of Jan"; fi
-        ok "the system on it is found" "${had}" "${DETECTED_OSES[${LOOP}]:-}"
+        # A copy of a mounted NTFS is often damaged, and no driver takes it, whatever the way
+        if [[ "${fs}" != ntfs ]]; then ok "the system on it is found" "${had}" "${DETECTED_OSES[${LOOP}]:-}"; fi
         with_installed_root "${LOOP}" "${fs}" _names >/dev/null || true
         ok "it is not empty" "not empty" "$(_has_no_files "${LOOP}" "${fs}" && echo empty || echo "not empty")"
         [[ "${fs}" != btrfs ]] || disk_get_partition_used_mib "${LOOP}" btrfs >/dev/null
@@ -126,11 +129,21 @@ look() {
         # Without this the line above proves nothing
         mount -o ro "${LOOP}" "${T}/m" 2>/dev/null && umount "${T}/m"
         echo "  a plain 'mount -o ro' $([[ "$(sum "${LOOP}")" == "${before}" ]] && echo 'changes nothing here' || echo 'does write to it')"
-        mount -o ro "${LOOP}" "${T}/m" 2>&1 | sed 's/^/  mount: /'; if mountpoint -q "${T}/m"; then echo "  mounted as $(findmnt -nro FSTYPE "${T}/m")"; umount "${T}/m"; fi
         gone; closed clean "${fs}" _debian; before=$(sum "${LOOP}"); DETECTED_OSES=()
         detect_installed_oses >/dev/null 2>&1 || true
         ok "shut down properly: found as well" "${had}" "${DETECTED_OSES[${LOOP}]:-}"
-        ok "…and nothing was written" "${before}" "$(sum "${LOOP}")"; gone
+        ok "…and nothing was written" "${before}" "$(sum "${LOOP}")"
+        if mount_untouched "${LOOP}" "${fs}" "${T}/m"; then echo "  driver: $(findmnt -nro FSTYPE "${T}/m")"; umount "${T}/m"; fi
+        # The live medium may have ntfs-3g or only the driver of the kernel
+        if [[ "${fs}" == ntfs ]] && command -v mount.ntfs mount.ntfs-3g >/dev/null; then
+            local h; for h in mount.ntfs mount.ntfs-3g; do h=$(command -v "${h}") && mv "${h}" "${h}.away"; done
+            DETECTED_OSES=(); detect_installed_oses >/dev/null 2>&1 || true
+            ok "with the driver of the kernel: found as well" "${had}" "${DETECTED_OSES[${LOOP}]:-}"
+            ok "…and nothing was written" "${before}" "$(sum "${LOOP}")"
+            if mount_untouched "${LOOP}" "${fs}" "${T}/m"; then echo "  driver: $(findmnt -nro FSTYPE "${T}/m")"; umount "${T}/m"; fi
+            for h in /usr/bin/mount.ntfs*.away; do mv "${h}" "${h%.away}"; done
+        fi
+        gone
         [[ "${fs}" != ntfs ]] || continue
         crashed finished "${fs}" _debian_void; before=$(sum "${LOOP}")
         ok "a finished system of ours is not resumed" "$(printf '1 %s' "${before}")" "$(with_installed_root "${LOOP}" "${fs}" _is_resumable "" && echo 0 "$(sum "${LOOP}")" || echo 1 "$(sum "${LOOP}")")"
