@@ -90,7 +90,8 @@ if [[ "${KIND}" == luks ]]; then
 fi
 
 say "--resume"
-K=(-k "vda2 is encrypted=${PASSPHRASE}"'\r' -k 'Press any key=\r' -k 'Resume Installation=\r')
+# The other disk has a closed container, so without encryption there is a question first
+K=(-k "vda2 is encrypted=${PASSPHRASE}"'\r' -k 'Which Installation Should Be Resumed=\r' -k 'Press any key=\r' -k 'Resume Installation=\r')
 keys 1500 'Phase: Users' bash /root/void/install.sh --resume > "${VM_DIR}/resume.txt" && rc=0 || rc=$?
 grep -a -E 'Found|Disk:|EFI:|is /dev|is now|now \(' "${VM_DIR}/resume.txt" | sort -u | head -12 || true
 check "goes on, past the update that was cut off" 0 "${rc}"

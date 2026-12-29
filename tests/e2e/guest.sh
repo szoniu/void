@@ -3,7 +3,7 @@
 #
 #   guest.sh other         fill the disk "other" with somebody else's system
 #   guest.sh sums <disk>   checksum of every partition of a disk and of its table
-#   guest.sh steps         void#44-#48 step by step, on "target", "other", "shared"
+#   guest.sh steps         void#44-#48 and #55 step by step, on "target", "other", "shared"
 #
 # Disks are found by the serial number vm.sh gives them, never by /dev/vdX. No real
 # disk has such a number.
@@ -83,6 +83,9 @@ _unplug() {   # what a reboot forgets
     rm -rf "${CONFIG_FILE}" "${CHECKPOINT_DIR}"; _LUKS_PASSPHRASE=""
 }
 _passphrase() { eval "dialog_passwordbox() { echo '$1'; }"; }
+# The other disk has a closed container, so --resume asks which installation it is.
+# The first answer is the visible one.
+dialog_menu() { printf '%s\n' "$@" > "${T}/menu"; echo "$2"; }
 # --resume up to the point where the phases would start
 _resume() {
     NON_INTERACTIVE=0; try_resume_from_disk || return $(( 10 + $? ))
@@ -97,6 +100,71 @@ echo "=== btrfs, then --resume ==="
 ok "installed" 0 "$(step _auto "${TARGET}" btrfs)"; _unplug
 ok "found inside @" 0 "$(step _resume)"
 ok "with the names of this boot" "RESUMED ${TARGET} esp=${TARGET}1 root=${TARGET}2 luks=" "$(_said)"; _unplug
+has "the closed container of the other disk is offered as well" "look into the encrypted ${OTHER}3" "$(cat "${T}/menu")"
+
+echo "=== What the wizard of --resume reads from the disk (void#55) ==="
+_own_layout() { BTRFS_SUBVOLUMES="@:/:@home:/home:@games:/games:@snapshots:/.snapshots" _auto "${TARGET}" btrfs; mkdir "${MOUNTPOINT}/plain"; }
+ok "installed with a subvolume of the user's own" 0 "$(step _own_layout)"; _unplug
+# The config is lost and there is no fstab yet; the filesystem screen has said $1
+_layout() {
+    NON_INTERACTIVE=0; try_resume_from_disk; unset BTRFS_SUBVOLUMES; resume_remember; BTRFS_SUBVOLUMES="$1"
+    dialog_yesno() { printf '%b\n' "ASKED $2"; }
+    rc=0; resume_keep_layout || rc=$?; echo "LAYOUT ${rc} ${BTRFS_SUBVOLUMES}"
+}
+ok "not named on the screen" 0 "$(step _layout "@:/:@home:/home")"
+has "…it is asked about, by its real name" $'where\nthey are mounted:\n\n  @games\n\n' "$(cat "${T}/step")"
+has "…and the wizard goes back" "LAYOUT 1 @:/:@home:/home" "$(cat "${T}/step")"
+ok "named there" 0 "$(step _layout "@:/:@games:/games")"
+has "…all of them are mounted again" "LAYOUT 0 @:/:@games:/games:@home:/home:@snapshots:/.snapshots" "$(cat "${T}/step")"; _unplug
+
+echo "=== A finished system is not progress (void#55) ==="
+ok "an installation" 0 "$(step _auto "${TARGET}" ext4)"; _unplug
+_used_root() { PARTITION_SCHEME=manual ROOT_PARTITION="${TARGET}2" FILESYSTEM=ext4; _refuse_used_root; }
+ok "the manual scheme does not install over it" 1 "$(step _used_root)"
+has "…with a reason" "format the partition first" "$(cat "${T}/step")"
+mount "${TARGET}2" "${MOUNTPOINT}"
+_adopt() { MODE=install TARGET_DISK="${TARGET}" ROOT_PARTITION=""; _adopt_mounted_progress; }
+ok "interrupted and still mounted: progress" 0 "$(step _adopt)"
+touch "${MOUNTPOINT}${CHECKPOINT_DIR_SUFFIX}/finalize"
+ok "finished: not any more" 1 "$(step _adopt)"
+rm "${MOUNTPOINT}${CHECKPOINT_DIR_SUFFIX}/finalize"; _unplug
+
+echo "=== A filesystem that cannot be mounted (void#55) ==="
+dd if=/dev/zero of="${TARGET}2" bs=4096 seek=1 count=1 conv=notrunc status=none; sync; udevadm settle
+_passphrase "none of them"
+ok "--resume: code 3, not 'nothing found'" 13 "$(step _resume)"
+_problem() { NON_INTERACTIVE=0; try_resume_from_disk || echo "PROBLEM ${RESUME_PROBLEM}"; }
+step _problem >/dev/null
+has "…it is named" "could not be mounted: ${TARGET}2." "$(cat "${T}/step")"
+has "…next to the ones that are locked" "were not unlocked: ${OTHER}3" "$(cat "${T}/step")"; _unplug
+
+echo "=== Another system on the same disk, the config is lost (void#55) ==="
+wipefs -qa "${TARGET}"
+printf 'label: gpt\nstart=1MiB, size=300MiB, type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B\nsize=500MiB\n' | sfdisk -q "${TARGET}"; udevadm settle
+mkfs.vfat -F 32 "${TARGET}1" >/dev/null; mkfs.ext4 -q "${TARGET}2"; mkdir -p /mnt/theirs
+mount "${TARGET}2" /mnt/theirs; mkdir /mnt/theirs/etc; printf 'ID=debian\nPRETTY_NAME="Debian of Ala"\n' > /mnt/theirs/etc/os-release; umount /mnt/theirs
+_beside() {
+    TARGET_DISK="${TARGET}" PARTITION_SCHEME=dual-boot FILESYSTEM=ext4 ESP_PARTITION="${TARGET}1" ESP_REUSE=yes ROOT_PARTITION="" LUKS_PARTITION="" SHRINK_PARTITION="" LUKS_ENABLED=no
+    _disks; mkdir -p "${MOUNTPOINT}/etc"; printf 'ID=void\nPRETTY_NAME="Void"\n' > "${MOUNTPOINT}/etc/os-release"
+    FSTAB_ROOT="${MOUNTPOINT}" generate_fstab; rm "${MOUNTPOINT}${CONFIG_ON_TARGET}"
+}
+ok "installed next to it, as far as fstab" 0 "$(step _beside)"; _unplug
+_worked_out() {
+    unset PARTITION_SCHEME ESP_REUSE ESP_PARTITION SWAP_TYPE DETECTED_OSES_SERIALIZED; NON_INTERACTIVE=0
+    rc=0; try_resume_from_disk || rc=$?; infer_config_from_partition "${RESUME_FOUND_PARTITION}" "${RESUME_FOUND_FSTYPE}"
+    rebase_on_found_partition; refresh_detected_oses
+    echo "SCHEME ${rc} ${RESUME_FOUND_PARTITION} ${PARTITION_SCHEME} reuse=${ESP_REUSE:-no} ${!DETECTED_OSES[*]} linux=${LINUX_DETECTED}"
+}
+ok "worked out from the installed system" 0 "$(step _worked_out)"
+ok "…dual-boot with that one, and the half-installed Void is not on the list" \
+    "SCHEME 1 ${TARGET}3 dual-boot reuse=yes ${TARGET}2 linux=1" "$(grep -o 'SCHEME.*' "${T}/step" | sed "s|${OTHER}2 *||; s|  *linux| linux|")"; _unplug
+
+echo "=== --resume without root (void#55) ==="
+rm -rf /tmp/void-as-user; cp -R "${SCRIPT_DIR}" /tmp/void-as-user; chmod -R a+rX /tmp/void-as-user
+_as_user() { env -u LOG_FILE -u SKIPPED_LOG -u CONFIG_FILE -u CHECKPOINT_DIR LOG_FILE=/tmp/void-user.log chroot --userspec=65534:65534 / /bin/bash /tmp/void-as-user/install.sh --resume < /dev/null; }
+ok "stops" 1 "$(step _as_user)"
+has "…saying why" "run it as root" "$(cat "${T}/step")"; rm -rf /tmp/void-as-user
+untouched
 
 echo "=== LUKS twice on the same disk, with different passphrases (void#45) ==="
 ok "first" 0 "$(step _auto "${TARGET}" ext4 "first passphrase")"; _unplug
@@ -109,6 +177,12 @@ ok "…and the target is as it was" "${before}" "$(sums target)"
 _passphrase "second passphrase"
 ok "--resume with the right one" 0 "$(step _resume)"
 ok "…root on the mapping" "RESUMED ${TARGET} esp=${TARGET}1 root=/dev/mapper/cryptroot luks=${TARGET}2" "$(_said)"; _unplug
+# An older attempt without encryption on another disk used to be continued instead
+ok "one that is not encrypted on the shared disk" 0 "$(step _auto "${SHARED}" ext4)"; _unplug
+_encrypted() { dialog_menu() { echo encrypted; }; _resume; }
+ok "the encrypted one can still be chosen (void#55)" 0 "$(step _encrypted)"
+ok "…and is the one that goes on" "RESUMED ${TARGET} esp=${TARGET}1 root=/dev/mapper/cryptroot luks=${TARGET}2" "$(_said)"; _unplug
+wipefs -qa "${SHARED}2"
 untouched
 
 echo "=== Swap file switched on inside the chroot ==="

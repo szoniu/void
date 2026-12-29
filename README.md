@@ -373,7 +373,7 @@ Jeśli instalacja została przerwana (OOM kill, zawieszenie, utrata SSH, przerwa
 ```
 
 `--resume` automatycznie:
-1. Skanuje wszystkie partycje (ext4/btrfs/xfs) w poszukiwaniu danych z poprzedniej instalacji; gdy nic nie znajdzie, pyta o hasło do zaszyfrowanych i zagląda do środka (Esc = pomiń partycję)
+1. Skanuje wszystkie partycje (ext4/btrfs/xfs) w poszukiwaniu danych z poprzedniej instalacji; gdy nic nie znajdzie, pyta o hasło do zaszyfrowanych i zagląda do środka (Esc = pomiń partycję). Gdy znajdzie jawną instalację, a obok jest zaszyfrowana partycja, pyta, którą wybrać
 2. Odzyskuje checkpointy (informacje o ukończonych fazach) i plik konfiguracji
 3. Przelicza nazwy partycji na bieżące uruchomienie: po restarcie z innym pendrive'em `/dev/sda` bywa innym dyskiem
 4. Jeśli config nie przetrwał — próbuje go **odtworzyć z zainstalowanego systemu** (fstab, xbps.d, rc.conf, hostname, locale...)
@@ -393,11 +393,11 @@ Co przetrwało na dysku docelowym:
 
 Jeśli `--resume` się zatrzymał:
 
-- **„these encrypted ones were not unlocked"** — uruchom jeszcze raz i podaj hasło do partycji z instalacją.
+- **„were not unlocked"** — uruchom jeszcze raz i podaj hasło do partycji z instalacją.
 - **„does not match the disks"** — podłącz te same dyski, z którymi zaczynałeś, w tym ten z partycją EFI.
 - **„is in use by"** — nazwa kontenera jest zajęta przez inny dysk. Zamknij go (`cryptsetup close <nazwa>`) albo uruchom `LUKS_NAME=voidroot ./install.sh --resume`.
-- **„cannot be mounted"** — sprawdź system plików (`fsck` na odmontowanej partycji) i spróbuj ponownie.
-- **Chcesz zacząć od nowa** — `./install.sh`; dysk wybierasz i potwierdzasz w kreatorze.
+- **„cannot be mounted"** albo **„could not be mounted"** — do tej partycji nie dało się zajrzeć, więc instalacja może być właśnie na niej. Sprawdź system plików (`fsck` na odmontowanej partycji) i spróbuj ponownie.
+- **Chcesz zacząć od nowa** — `./install.sh`; dysk wybierasz i potwierdzasz w kreatorze. Przy partycjonowaniu ręcznym najpierw sformatuj partycję: na takiej, na której instalator już pracował, zatrzyma się.
 
 ### Drugie TTY — twój najlepszy przyjaciel
 
