@@ -759,8 +759,13 @@ detect_installed_oses() {
     serialize_detected_oses
 }
 
-# _note_unreadable <partition> — Nobody can say whether a system is on it
+# _note_unreadable <partition> — Nobody can say whether a system is on it, or another one
 _note_unreadable() {
+    local known="${DETECTED_OSES[$1]:-}"
+    if [[ -n "${known}" ]]; then
+        if [[ "${known}" != *"(and possibly others)" ]]; then DETECTED_OSES["$1"]="${known} (and possibly others)"; fi
+        return 0
+    fi
     if [[ " ${UNREADABLE_PARTITIONS:-} " != *" $1 "* ]]; then UNREADABLE_PARTITIONS+=" $1"; fi
 }
 
@@ -801,7 +806,8 @@ _os_name() {
     fi
     path=$(readlink -f "${path}") || return 0
     [[ "${path}" == "${base%/}/"* && -f "${path}" ]] || return 0
-    name=$(head -c 65536 "${path}" 2>/dev/null | sed -n 's/^PRETTY_NAME="\?\([^"]*\)"\?$/\1/p' | head -1 | tr -d '[:cntrl:]\\|') || true
+    name=$(head -c 65536 "${path}" 2>/dev/null | sed -n 's/^PRETTY_NAME="\?\([^"]*\)"\?$/\1/p' | head -1 | \
+        LC_ALL=C sed $'s/\302[\200-\237]//g' | tr -d '[:cntrl:]\\|') || true    # as in dialog_text, for the log as well
     printf '%s' "${name:0:80}"
 }
 
@@ -854,7 +860,7 @@ _detect_linux_on_partition() {
         if [[ "${needs_umount}" -eq 0 ]] || ! journal_is_empty "${part}" "${fstype}" "${tmp_mount}"; then unclear=1; fi
     fi
     if [[ "${needs_umount}" -eq 1 ]]; then rmdir "${tmp_mount}" 2>/dev/null || true; fi
-    if [[ -z "${names}" && ${unclear} -ne 0 ]]; then _note_unreadable "${part}"; fi
+    if [[ ${unclear} -ne 0 ]]; then _note_unreadable "${part}"; fi
     return 0
 }
 

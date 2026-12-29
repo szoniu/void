@@ -40,6 +40,7 @@ mount() {
     echo "${how} ${*:1:$#-1}" >> "${T}/mounts"
     if [[ -n "${MOUNT_FAILS}" ]]; then return 32; fi
     if [[ -n "${DIRTY}" && "${how}" == protected && "$2" != *no* ]]; then return 32; fi
+    if [[ -n "${NO_TOP:-}" && "$2" == *subvolid=5* ]]; then return 32; fi
     if [[ -n "${ONLY_TOP:-}" && "$2" != *subvolid=5* ]]; then cp -a "${ONLY_TOP}/." "${where}/"; return 0; fi
     if [[ "${how}" == protected ]]; then cp -a "${T}/plain/." "${where}/"; else cp -a "${T}/journal/." "${where}/"; fi
     if [[ -n "${DAMAGED:-}" ]]; then chmod 0 "${where}/${DAMAGED}"; fi
@@ -140,6 +141,12 @@ assert_eq "the usual place first, an old copy after it, and each name once" "[Fe
 mkdir -p "${T}/snapshot/etc"; echo 'PRETTY_NAME="openSUSE"' > "${T}/snapshot/etc/os-release"
 _fresh; _system root "Fedora"
 assert_eq "the one mounted by default and another next to it" "[openSUSE (also Fedora)]" "$(ONLY_TOP="${T}/snapshot" _scan)"
+_fresh; mkdir -p "${T}/plain/@rootfs"
+if [[ $(id -u) -ne 0 ]]; then
+    assert_eq "…or something next to it that cannot be read: said, and once" "[openSUSE (and possibly others)]" "$(DAMAGED=@rootfs ONLY_TOP="${T}/snapshot" _scan)"
+fi
+_fresh; _system root "Fedora"
+assert_eq "…or a second look that fails" "[openSUSE (and possibly others)]" "$(NO_TOP=1 ONLY_TOP="${T}/snapshot" _scan)"
 _fresh; _system . "Debian of 2019"; _system root "Fedora"
 assert_eq "one system at the top and one in a subvolume: both are named" "[Debian of 2019 (also Fedora)]" "$(_scan)"
 _fresh; mkdir -p "${T}/plain/@/etc" "${T}/plain/@/usr/lib"; echo 'PRETTY_NAME="On the disk"' > "${T}/plain/@/usr/lib/os-release"; ln -s /usr/lib/os-release "${T}/plain/@/etc/os-release"
@@ -151,6 +158,8 @@ _fresh; mkdir -p "${T}/plain/@/etc"; ln -s "../../../../../../../../..${T}/outsi
 assert_eq "…one that leads out of it is not followed" "[Unknown Linux distribution]" "$(_scan)"
 _fresh; _system @ "$(printf 'Bad\033[2J\\n|name%.0s' {1..40})"
 assert_eq "a name is text of a reasonable length" "80 no" "$(x=$(_scan); x="${x#[}"; x="${x%%]}"; echo "${#x} $([[ "${x}" == *[[:cntrl:]\\\|]* ]] && echo yes || echo no)")"
+_fresh; _system @ $'Deb\302\233ian \305\202'; _two=$(_scan)
+assert_eq "…without the control characters of two bytes, but with letters of two" $'[Debian \305\202]' "${_two}"
 _fresh; mkdir -p "${T}/plain/@/etc"; mkfifo "${T}/plain/@/etc/os-release"
 assert_eq "something else by that name is not read" "[Unknown Linux distribution]" "$(_scan)"
 # The live system has it mounted, and another disk below that place
