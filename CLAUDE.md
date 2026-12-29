@@ -752,6 +752,7 @@ bash tests/test_config.sh        # Config round-trip
 bash tests/test_hardware.sh      # GPU database
 bash tests/test_disk.sh          # Disk planning dry-run with sfdisk
 bash tests/test_checkpoint.sh    # Checkpoint validate + migrate
+bash tests/test_untouched.sh     # Looking at other systems' partitions writes nothing (void#56)
 bash tests/test_resume.sh        # Resume: scan, LUKS, device names of this boot, wizard
 bash tests/test_progress.sh      # When the disk may be partitioned and when never
 bash tests/test_interrupted.sh    # Packages after a power cut in a later phase (stubs with real xbps messages)
@@ -776,7 +777,7 @@ bash tests/test_preset_wizard.sh  # Preset skip, way back, package list, GECOS, 
 bash tests/shellcheck.sh         # Static analysis / lint (needs shellcheck)
 ```
 
-All tests are standalone — they do not require root or hardware. They use `DRY_RUN=1` and `NON_INTERACTIVE=1`. The full suite is 25 functional files (1460 assertions) + `shellcheck.sh` (lints all 79 `.sh` files; needs `shellcheck` installed).
+All tests are standalone — they do not require root or hardware. They use `DRY_RUN=1` and `NON_INTERACTIVE=1`. The full suite is 26 functional files (1500 assertions) + `shellcheck.sh` (lints all 80 `.sh` files; needs `shellcheck` installed).
 
 Real disks only in a virtual machine: `tests/e2e/vm.sh` (QEMU, live ISO, any number of disks; their order decides who is `/dev/vda`).
 
@@ -784,6 +785,7 @@ Real disks only in a virtual machine: `tests/e2e/vm.sh` (QEMU, live ISO, any num
 tests/e2e/vm.sh setup; for d in target:12 other:4 shared:14; do tests/e2e/vm.sh new ${d%:*} ${d#*:}; done
 tests/e2e/vm.sh live target other shared && tests/e2e/vm.sh upload
 tests/e2e/vm.sh ssh bash /root/void/tests/e2e/guest.sh other     # somebody else's system on "other"
+tests/e2e/vm.sh ssh bash /root/void/tests/e2e/guest.sh look      # void#56: checksums of ext4, xfs, btrfs, ntfs after a look
 tests/e2e/vm.sh ssh bash /root/void/tests/e2e/guest.sh steps     # void#44-#48, #55 step by step
 tests/e2e/two-disks.sh ext4      # whole installer, power cut, disks swapped, --resume (also: luks)
 tests/e2e/luks-boot.sh           # encrypted install up to GRUB, then cold starts from the disk (void#53)
@@ -975,6 +977,13 @@ Nothing to install, no membership in the `kvm` group. `VM_DIR`, `VM_NAME` and `S
 - **Swap in the manual scheme** is formatted only when the partition is blank; one with a filesystem is refused.
 - **Answers from an earlier pass through `screen_disk_select`** are unset once a scheme is chosen: a partition the user refused to `ERASE` stayed in `ROOT_PARTITION` and was formatted after choosing "new".
 - **Swap partition**: the disk plan formats it and `mount_filesystems` switches it on, so the `swap` phase must leave an active or already formatted one alone (`swap_is_active`, void#42).
+- **Looking at a partition goes through `mount_untouched`, never `mount -o ro`** (void#56): read-only mounts replay the
+  journal of ext4, xfs and btrfs, so they write, and under a hibernated system that destroys the filesystem. Only our own
+  *unfinished* installation (`_holds_unfinished`) and a partition without any file (`_has_no_files`) are mounted again with
+  the journal: a finished Void keeps its checkpoints, too, and may be hibernated. Without the journal one can see less than
+  there is, so "nothing found" never allows formatting. xfs keeps even synced directories in the journal for up to 30 s,
+  hence the freeze in `checkpoint_migrate_to_target`. A device in use is not set read-only. os-prober itself only uses
+  `grub-mount`, which does not write.
 - **os-prober mount/unmount cycle**: For accurate GRUB dual-boot detection, other OS partitions must be mounted before `grub-mkconfig`. The installer mounts detected OS partitions read-only in `/mnt/osprober-*`, runs grub-mkconfig, then unmounts them. Missing this step causes os-prober to miss Windows/Linux entries.
 - **`blkid` parsing without `eval`**: The ESP detection code in `hardware.sh` parses `blkid -o export` output line-by-line using `read` and `case` instead of `eval` — safe against injection via partition labels.
 - **Secure Boot shim download requires network**: `_setup_shim()` downloads shim RPM from Fedora koji. If network fails in chroot, `try` provides recovery. The shim is extracted with `bsdtar` (libarchive, in Void base).

@@ -18,16 +18,32 @@ RESUME_UNREADABLE=""
 
 # --- Looking at the disks (read-only) ---
 
+# _holds_unfinished — Has an installation of ours been interrupted in directory $1?
+# A finished one keeps its checkpoints as well, and it may be hibernated.
+_holds_unfinished() {
+    local dir="$1${CHECKPOINT_DIR_SUFFIX}"
+    [[ -d "${dir}" && ! -L "${dir}" && -O "${dir}" && ! -e "${dir}/chroot" && ! -e "${dir}/finalize" ]]
+}
+
 # _mount_installed_root — Mount the root of an installed system read-only
+#
+# Untouched first: this looks at every disk of the computer, and most of what is there
+# belongs to others (void#56). Only an interrupted installation of ours is mounted again
+# with its journal replayed, because after a power cut part of it is still in there. Its
+# directory is seen without that, see checkpoint_migrate_to_target.
 #
 # btrfs: subvol=@ FIRST. Mounting the top level always succeeds, so trying it
 # first never got to @, and an installation living there was invisible (void#36).
 _mount_installed_root() {
-    local part="$1" fstype="$2" mp="$3"
-    if [[ "${fstype}" == "btrfs" ]] && mount -o ro,subvol=@ "${part}" "${mp}" 2>/dev/null; then
-        return 0
+    local part="$1" fstype="$2" mp="$3" subvol=""
+    if [[ "${fstype}" == "btrfs" ]] && mount_untouched "${part}" "${fstype}" "${mp}" subvol=@; then
+        subvol=",subvol=@"
+    else
+        mount_untouched "${part}" "${fstype}" "${mp}" || return 1
     fi
-    mount -o ro "${part}" "${mp}" 2>/dev/null
+    _holds_unfinished "${mp}" || return 0
+    umount "${mp}" 2>/dev/null || return 1
+    mount -o "ro${subvol}" "${part}" "${mp}" 2>/dev/null
 }
 
 # _existing_root_mount — Where the root of partition $1 is mounted already
@@ -567,6 +583,7 @@ _is_btrfs_subvolume() {
 # Where they are mounted is known for those named in $2 (the answer given in the
 # wizard) and for the default layout. The names of the others follow, one per line:
 # left out without a word, their files would be missing from the finished system.
+# Our own interrupted installation, so with its journal replayed.
 _btrfs_layout_on_disk() {
     local mp idx known layout="" dir
     local -a pairs others=()

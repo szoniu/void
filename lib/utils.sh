@@ -10,6 +10,41 @@ btrfs_root_on_subvolume() {
     [[ "${FILESYSTEM:-}" == "btrfs" && -n "${BTRFS_SUBVOLUMES-@}" ]]
 }
 
+# mount_untouched <partition> <fstype> <dir> [option] — Look at a filesystem of
+# somebody else without writing to it (void#56). The option is a subvolume, as in
+# "subvol=@".
+#
+# "ro" alone does write: after an unclean shutdown ext4, xfs and btrfs replay their
+# journal first, read-only mount or not. Under a system that is only hibernated that
+# destroys the filesystem. ext4 also finishes deleting files that were still open, with
+# "noload" as well; only a device that is read-only itself keeps it from doing so. That
+# happens while mounting, so the device can be given back right after it.
+#
+# What is seen can be older than what the journal knows. Never take "nothing there" for
+# an answer that allows formatting.
+mount_untouched() {
+    local opts="ro" was rc=0
+    # In use: whoever mounted it has replayed the journal, and their writes must not fail
+    if findmnt -rn -S "$1" >/dev/null 2>&1; then
+        mount -o "ro${4:+,$4}" "$1" "$3" 2>/dev/null
+        return
+    fi
+    case "$2" in
+        ext3|ext4) opts+=",noload" ;;
+        xfs)       opts+=",norecovery" ;;
+        btrfs)     opts+=",rescue=nologreplay" ;;
+    esac
+    was=$(blockdev --getro "$1" 2>/dev/null) || was=""
+    case "${was}" in
+        0) blockdev --setro "$1" 2>/dev/null || return 1 ;;
+        1) ;;
+        *) return 1 ;;    # no way to protect it
+    esac
+    mount -o "${opts}${4:+,$4}" "$1" "$3" 2>/dev/null || rc=$?
+    if [[ "${was}" == "0" ]]; then blockdev --setrw "$1" 2>/dev/null || true; fi
+    return "${rc}"
+}
+
 # swap_is_active — is device $1 in use as swap right now?
 swap_is_active() {
     swapon --show=NAME --noheadings 2>/dev/null | grep -xF "$(readlink -f "$1")" >/dev/null
@@ -160,6 +195,7 @@ check_dependencies() {
         umount
         blkid
         lsblk
+        blockdev
         curl
         tar
         sha256sum
@@ -369,6 +405,11 @@ checkpoint_migrate_to_target() {
     rm -rf "${CHECKPOINT_DIR}"
     CHECKPOINT_DIR="${target_dir}"
     export CHECKPOINT_DIR
+    # --resume looks for this directory without replaying a journal. xfs keeps there what
+    # sync has written, for up to half a minute; freezing it puts everything in its place.
+    if [[ "${FILESYSTEM:-}" == "xfs" ]] && fsfreeze -f "${MOUNTPOINT}" 2>/dev/null; then
+        fsfreeze -u "${MOUNTPOINT}" || die "Cannot thaw ${MOUNTPOINT}: fsfreeze -u ${MOUNTPOINT}"
+    fi
 }
 
 # --- Config inference from installed partition ---

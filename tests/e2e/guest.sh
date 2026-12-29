@@ -3,6 +3,8 @@
 #
 #   guest.sh other         fill the disk "other" with somebody else's system
 #   guest.sh sums <disk>   checksum of every partition of a disk and of its table
+#   guest.sh look          void#56: filesystems the power was cut from keep every byte when the
+#                          installer looks at them (files on loop devices, no test disk needed)
 #   guest.sh steps         void#44-#48 and #55 step by step, on "target", "other", "shared"
 #
 # Disks are found by the serial number vm.sh gives them, never by /dev/vdX. No real
@@ -43,8 +45,8 @@ other() {
 case "${1:-}" in
     other) other; exit ;;
     sums)  sums "$2"; exit ;;
-    steps) ;;
-    *)     sed -n '4,6p' "$0" >&2; exit 2 ;;
+    steps|look) ;;
+    *)     sed -n '4,8p' "$0" >&2; exit 2 ;;
 esac
 
 # --- steps -------------------------------------------------------------------
@@ -63,6 +65,88 @@ has() { if [[ "$3" == *"$2"* ]]; then ok "$1" 1 1; else ok "$1" "…$2…" "${3:
 # In a subshell with errexit, as install.sh runs it. Not `( … ) || rc=$?`: that
 # switches errexit off inside, and a refusal in the middle went unnoticed.
 step() { set +e; ( set -e; "$@" ) > "${T}/step" 2>&1; echo $?; set -e; }
+
+# --- look (void#56) ----------------------------------------------------------
+# crashed <name> <fstype> <function> — a filesystem as it is after a power cut: made and
+# filled by the function while mounted, and its file copied before it is unmounted.
+# LOOP is the device with the copy.
+crashed() {
+    local img="${T}/$1.img" m="${T}/m"
+    local -a make=(-qf) how=(-o loop)
+    case "$2" in ext4) make=(-qF) ;; ntfs) make=(-QF); how+=(-t ntfs3) ;; esac
+    mkdir -p "${m}"; rm -f "${img}" "${img}.live"; truncate -s 400M "${img}.live"
+    "mkfs.$2" "${make[@]}" "${img}.live" >/dev/null 2>&1 || return 1
+    mount "${how[@]}" "${img}.live" "${m}" || return 1
+    "$3" "${m}"
+    cp --sparse=always "${img}.live" "${img}"; exec 7>&-
+    umount "${m}"; rm -f "${img}.live"
+    LOOP=$(losetup -f --show "${img}"); udevadm settle
+}
+gone() { local l; for l in $(losetup -nO NAME,BACK-FILE | awk -v t="${T}/" 'index($2, t) { print $1 }'); do umount -A "${l}" 2>/dev/null || true; losetup -d "${l}"; done; rm -f "${T}"/*.img*; }
+sum() { blockdev --flushbufs "$1"; cksum < "$1" | cut -d' ' -f1; }
+# closed <name> <fstype> <function> — the same, unmounted as it should be
+closed() { crashed "$@" && { mount "${LOOP}" "${T}/m" 2>/dev/null || mount -t ntfs3 "${LOOP}" "${T}/m"; } && umount "${T}/m"; udevadm settle; }
+# Everything in its place, as in a system that is older than half a minute
+_settle() { sync -f "$1"; if fsfreeze -f "$1" 2>/dev/null; then fsfreeze -u "$1"; fi; }
+# Somebody else's system: written out, then more work that is still in the journal, and
+# a file that is deleted but open
+_debian() {
+    mkdir -p "$1/etc" "$1/home" "$1/Windows/System32"; printf 'PRETTY_NAME="Debian of Jan"\n' > "$1/etc/os-release"
+    head -c 3M /dev/urandom > "$1/open"; _settle "$1"
+    exec 7< "$1/open"; rm "$1/open"
+    local i; for i in 1 2 3 4 5; do echo "${i}" > "$1/home/${i}"; done; sync "$1/home/5"
+}
+_debian_void() { _debian "$1"; mkdir -p "$1${CHECKPOINT_DIR_SUFFIX}"; touch "$1${CHECKPOINT_DIR_SUFFIX}/"{disks,finalize}; _settle "$1"; echo x > "$1/home/6"; sync "$1/home/6"; }
+# The disks phase as the installer does it, and the power is cut in the next one. A
+# checkpoint is written out by the one after it, so the last one is not there yet.
+_interrupted() {
+    MOUNTPOINT="$1"; CHECKPOINT_DIR="${T}/cp" FILESYSTEM="${fs}"; rm -rf "${CHECKPOINT_DIR}"
+    checkpoint_set preflight; checkpoint_migrate_to_target; checkpoint_set disks; checkpoint_set rootfs
+} >/dev/null 2>&1
+_just_made() { mkdir -p "$1/boot/efi"; sync -f "$1"; }
+_one_photo() { sync -f "$1"; echo data > "$1/photo"; sync "$1/photo"; }
+_names() { command ls "$1${CHECKPOINT_DIR_SUFFIX}" 2>/dev/null | paste -sd' ' - || true; }
+
+look() {
+    local fs before had
+    declare -gA DETECTED_OSES=(); BITLOCKER_PARTITIONS=""
+    for fs in ext4 xfs btrfs ntfs; do
+        echo "=== ${fs} ==="
+        if ! command -v "mkfs.${fs}" >/dev/null; then echo "  NOT TRIED: no mkfs.${fs} here"; continue; fi
+        if ! crashed other "${fs}" _debian; then echo "  NOT TRIED: cannot make or mount it"; gone; continue; fi
+        before=$(sum "${LOOP}"); DETECTED_OSES=()
+        detect_installed_oses >/dev/null 2>&1 || true
+        if [[ "${fs}" == ntfs ]]; then had="Windows (system)"; else had="Debian of Jan"; fi
+        ok "the system on it is found" "${had}" "${DETECTED_OSES[${LOOP}]:-}"
+        with_installed_root "${LOOP}" "${fs}" _names >/dev/null || true
+        ok "it is not empty" "not empty" "$(_has_no_files "${LOOP}" "${fs}" && echo empty || echo "not empty")"
+        [[ "${fs}" != btrfs ]] || disk_get_partition_used_mib "${LOOP}" btrfs >/dev/null
+        ok "nothing was written to it" "${before}" "$(sum "${LOOP}")"
+        ok "the device can be written to again" 0 "$(blockdev --getro "${LOOP}")"
+        # Without this the line above proves nothing
+        mount -o ro "${LOOP}" "${T}/m" 2>/dev/null && umount "${T}/m"
+        echo "  a plain 'mount -o ro' $([[ "$(sum "${LOOP}")" == "${before}" ]] && echo 'changes nothing here' || echo 'does write to it')"
+        mount -o ro "${LOOP}" "${T}/m" 2>&1 | sed 's/^/  mount: /'; if mountpoint -q "${T}/m"; then echo "  mounted as $(findmnt -nro FSTYPE "${T}/m")"; umount "${T}/m"; fi
+        gone; closed clean "${fs}" _debian; before=$(sum "${LOOP}"); DETECTED_OSES=()
+        detect_installed_oses >/dev/null 2>&1 || true
+        ok "shut down properly: found as well" "${had}" "${DETECTED_OSES[${LOOP}]:-}"
+        ok "…and nothing was written" "${before}" "$(sum "${LOOP}")"; gone
+        [[ "${fs}" != ntfs ]] || continue
+        crashed finished "${fs}" _debian_void; before=$(sum "${LOOP}")
+        ok "a finished system of ours is not resumed" "$(printf '1 %s' "${before}")" "$(with_installed_root "${LOOP}" "${fs}" _is_resumable "" && echo 0 "$(sum "${LOOP}")" || echo 1 "$(sum "${LOOP}")")"
+        gone
+        crashed ours "${fs}" _interrupted
+        ok "an installation of ours, seconds old, is found" "disks preflight" "$(with_installed_root "${LOOP}" "${fs}" _names)"
+        ok "…and can be resumed" yes "$(with_installed_root "${LOOP}" "${fs}" _is_resumable "" && echo yes || echo no)"
+        gone; crashed made "${fs}" _just_made
+        ok "a filesystem just made is empty" 0 "$(_has_no_files "${LOOP}" "${fs}" && echo 0 || echo 1)"
+        gone; crashed photo "${fs}" _one_photo
+        ok "one with a file only the journal knows of is not" 1 "$(_has_no_files "${LOOP}" "${fs}" && echo 0 || echo 1)"
+        gone
+    done
+    echo ""; echo "Passed: ${PASS}"; echo "Failed: ${FAIL}"; [[ ${FAIL} -eq 0 ]]
+}
+if [[ "$1" == look ]]; then : > "${T}/step"; trap 'gone; rm -rf "${T}"' EXIT; look; exit; fi
 
 TARGET=$(dev target) OTHER=$(dev other) SHARED=$(dev shared)
 OTHER_SUMS=$(sums other)

@@ -586,7 +586,9 @@ detect_esp() {
             # Check for Windows Boot Manager
             local tmp_mount
             tmp_mount=$(mktemp -d /tmp/esp-check-XXXXXX)
-            if mount -o ro "${part}" "${tmp_mount}" 2>/dev/null; then
+            # FAT has no journal that a read-only mount would replay. Nothing else is
+            # mounted here, whatever the type of the partition says.
+            if mount -t vfat -o ro "${part}" "${tmp_mount}" 2>/dev/null; then
                 if [[ -d "${tmp_mount}/EFI/Microsoft/Boot" ]]; then
                     WINDOWS_DETECTED=1
                     WINDOWS_ESP="${part}"
@@ -771,10 +773,7 @@ _detect_linux_on_partition() {
     else
         tmp_mount=$(mktemp -d /tmp/os-detect-XXXXXX)
 
-        local mount_opts="-o ro"
-        [[ -n "${subvol}" ]] && mount_opts="-o ro,subvol=${subvol}"
-
-        if ! mount ${mount_opts} "${part}" "${tmp_mount}" 2>/dev/null; then
+        if ! mount_untouched "${part}" "${fstype}" "${tmp_mount}" "${subvol:+subvol=${subvol}}"; then
             rmdir "${tmp_mount}" 2>/dev/null || true
             return
         fi
@@ -809,7 +808,7 @@ _detect_ntfs_on_partition() {
     else
         tmp_mount=$(mktemp -d /tmp/os-detect-XXXXXX)
 
-        if ! mount -o ro "${part}" "${tmp_mount}" 2>/dev/null; then
+        if ! mount_untouched "${part}" ntfs "${tmp_mount}"; then
             rmdir "${tmp_mount}" 2>/dev/null || true
             return
         fi

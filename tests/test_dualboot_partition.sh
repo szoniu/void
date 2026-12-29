@@ -91,7 +91,7 @@ STUB
 # partx does the same, for the case when partprobe refuses because the ESP is mounted
 sed 's|^\[\[ -z.*|[[ -z "\${KERNEL_BUSY:-}" ]] \|\| exit 1|' "${STUBS}/partprobe" > "${STUBS}/partx"
 sed -i 's|^\[\[ -z.*|[[ -z "\${KERNEL_BUSY:-}\${ESP_MOUNTED:-}" ]] \|\| exit 1|' "${STUBS}/partprobe"
-printf '#!/bin/sh\n[ "$1" = --getss ] && { echo 512; exit 0; }\n[ -z "${KERNEL_BUSY:-}${ESP_MOUNTED:-}" ] || { echo "blockdev: ioctl error on BLKRRPART: Device or resource busy" >&2; exit 1; }\n' > "${STUBS}/blockdev"
+printf '#!/bin/sh\n[ "$1" = --getss ] && { echo 512; exit 0; }\ncase "$1" in --getro) echo 0; exit 0 ;; --setro|--setrw) exit 0 ;; esac\n[ -z "${KERNEL_BUSY:-}${ESP_MOUNTED:-}" ] || { echo "blockdev: ioctl error on BLKRRPART: Device or resource busy" >&2; exit 1; }\n' > "${STUBS}/blockdev"
 chmod +x "${STUBS}"/*
 cleanup_target_disk() { :; }
 wait_for_block_device() { return 0; }

@@ -200,7 +200,7 @@ _mount_other_oses_for_osprober() {
         local mpoint="/mnt/osprober-${partname}"
         mkdir -p "${mpoint}"
 
-        if mount -o ro "${part}" "${mpoint}" 2>/dev/null; then
+        if mount_untouched "${part}" "$(blkid -s TYPE -o value "${part}" 2>/dev/null || true)" "${mpoint}"; then
             _OSPROBER_MOUNTS+=("${mpoint}")
             einfo "  Mounted ${part} at ${mpoint}"
         else
