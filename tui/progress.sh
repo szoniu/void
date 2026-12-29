@@ -15,6 +15,8 @@ readonly -a INSTALL_PHASES=(
 
 # 1 = the disk holds an installation being continued: mount it, never partition it
 _KEEP_DISK=0
+# Root of an installation the user has just refused to go on with
+_DECLINED_ROOT=""
 
 # _save_config_to_target — Persist config file to target disk for --resume recovery
 _save_config_to_target() {

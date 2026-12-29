@@ -358,7 +358,7 @@ _mbr_room() {
             for (i = 1; i <= n; i++) {
                 if (field[i] ~ /^start=/) start = substr(field[i], 7)
                 if (field[i] ~ /^size=/) size = substr(field[i], 6)
-                if (field[i] ~ /^type=(5|f|85)$/) inside = start " " start + size
+                if (field[i] ~ /^type=0?(5|f|F|85)$/) inside = sprintf("%s %.0f", start, start + size)
             }
         }
         END { print (!mbr || taken < 4) ? "any" : (inside != "" ? inside : "none") }'
@@ -931,7 +931,9 @@ _has_no_files() {
 swap_problem() {
     local dev="$1" kind var content
     kind=$(lsblk -dnro TYPE "${dev}" 2>/dev/null) || kind=""
-    if [[ -z "${kind}" ]]; then echo "is not a partition"; return 0; fi
+    case "${kind}" in
+        ""|disk|rom|loop) echo "is not a partition"; return 0 ;;
+    esac
     for var in ROOT_PARTITION ESP_PARTITION LUKS_PARTITION BOOT_PARTITION; do
         if same_device "${dev}" "${!var:-}"; then echo "is already the ${var%_PARTITION} partition"; return 0; fi
     done
@@ -948,6 +950,10 @@ _remember_created_root() {
     local rest
     CREATED_ROOT=$(_partition_identity "${TARGET_DISK}" "${ROOT_PARTITION}")
     export CREATED_ROOT
+    if [[ -z "${CREATED_ROOT}" ]]; then
+        ewarn "Could not describe the new partition: another --install will add one more"
+        return 0
+    fi
     [[ -f "${CONFIG_FILE}" ]] || return 0
     # Written into the file, not put in its place: it may be a link. $( ) and printf
     # give the last line an end when it had none.

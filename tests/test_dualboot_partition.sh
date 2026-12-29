@@ -136,7 +136,7 @@ _layout() {
         return 0
     fi
     if [[ "$1" == mbr3 ]]; then
-        printf 'label: dos\nstart=1MiB, size=512MiB\nsize=512MiB\nsize=512MiB\nsize=25GiB, type=5\nsize=1GiB\n' | "${SFDISK}" -q "${TARGET_DISK}"
+        printf 'label: dos\nstart=1MiB, size=512MiB\nsize=512MiB\nsize=512MiB\nsize=25001MiB, type=5\nsize=1GiB\n' | "${SFDISK}" -q "${TARGET_DISK}"
         return 0
     fi
     if [[ "$1" == mbr4 ]]; then
@@ -213,6 +213,8 @@ assert_eq "... all of it, as a Linux partition" "start=22017MiB size=39423MiB ty
     "$("${SFDISK}" --dump "${TEST_TMPDIR}/dysk" | sed -n 's|.*/dysk4 : start= *\([0-9]*\), size= *\([0-9]*\), type=\(.*\)|\1 \2 \3|p' | awk '{ printf "start=%dMiB size=%dMiB type=%s", $1/2048, $2/2048, $3 }')"
 
 assert_eq "MBR with four places taken: inside the extended partition" "mkfs.ext4 dysk6|ROOT=dysk6 LUKS=" "$(_run mbr3)"
+assert_eq "... up to its very end, whatever the number of the last sector looks like" "3145729 54349824" \
+    "$(_disk mbr3 >/dev/null; _mbr_room "${TARGET_DISK}" | awk '{ print $1 - 2047, $2 }')"
 assert_eq "MBR with four places taken and no extended one: stop" "ABORTED" "$(_run mbr4)"
 assert_eq "... before anything is changed" "said why, partitions: 4" "$(_refused "all four places taken")"
 assert_eq "... also before shrinking for a partition with no place" "ABORTED" "$(SHRINK=4 _run mbr3)"
@@ -347,6 +349,9 @@ done
 assert_eq "files, but its own user has just said not to resume it: used again" "${_ours}" "$(DECLINED=3 _again hole files)"
 assert_eq "the kernel kept the old table: noted all the same, used the next time" "${_ours}" \
     "$(FIRST_BUSY=1 _again hole blank)"
+assert_eq "a partition that cannot be described is not noted as nothing" "HOSTNAME='x' CREATED_ROOT='old'" "$(
+    CONFIG_FILE="${TEST_TMPDIR}/note.conf"; printf '%s\n' "HOSTNAME='x'" "CREATED_ROOT='old'" > "${CONFIG_FILE}"; _partition_identity() { :; }
+    TARGET_DISK=/dev/x ROOT_PARTITION=/dev/x3 _remember_created_root >/dev/null 2>&1; paste -sd' ' "${CONFIG_FILE}")"
 assert_eq "the partition was deleted by hand: a new one, as the first time" "${_ours}" \
     "$(_again hole finished '"${SFDISK}" -q --delete "${TARGET_DISK}" 3')"
 # Same number, another partition: never the one from the config
@@ -458,8 +463,8 @@ _manual() {
         # gum and dialog both draw on stdout
         dialog_yesno() { echo "╭── $1 ──╮"; case "$1" in Swap*) return "${swap_rc}" ;; *) return "${esp_rc}" ;; esac; }
         bash() { :; }; dd() { :; }
-        lsblk() { case "$*" in "-dnro TYPE "*gone) return 32 ;; "-dnro TYPE "*) echo part ;; esac; }
-        blkid() { case "${*: -1}" in *data) echo ext4 ;; *blank) return 2 ;; *table) return 0 ;; *[0-9]) echo swap ;; esac; }
+        lsblk() { case "$*" in "-dnro TYPE "*gone) return 32 ;; "-dnro TYPE /dev/sdb") echo disk ;; "-dnro TYPE "*) echo part ;; esac; }
+        blkid() { case "${*: -1}" in *data) echo ext4 ;; *blank|/dev/sdb) return 2 ;; *table) return 0 ;; *[0-9]) echo swap ;; esac; }
         AVAILABLE_DISKS=("${disk}|60G|test|nvme"); WINDOWS_DETECTED=0 LINUX_DETECTED=0 MACOS_DETECTED=0 RESUME_FOUND_PARTITION=""
         unset ESP_REUSE SWAP_PARTITION
         rc=0; screen_disk_select >/dev/null 2>&1 || rc=$?
@@ -478,6 +483,7 @@ assert_eq "... and says why" "1" "$(grep -c 'box:Not a Swap Partition' "${TEST_T
 assert_eq "a blank one is taken" "swap=/dev/blank" "$(_manual sda 0 1 "" "" /dev/blank | cut -d' ' -f4)"
 assert_eq "no such partition: asks again" "swap=/dev/sda3" "$(_manual sda 0 1 "" "" /dev/gone "" | cut -d' ' -f4)"
 assert_eq "a disk with a partition table: asks again" "swap=/dev/sda3" "$(_manual sda 0 1 "" "" /dev/table "" | cut -d' ' -f4)"
+assert_eq "a whole disk, though it is blank: asks again" "swap=/dev/sda3" "$(_manual sda 0 1 "" "" /dev/sdb "" | cut -d' ' -f4)"
 assert_eq "the root itself is not swap: asks again" "swap=/dev/sda3" "$(_manual sda 0 1 "" "" /dev/sda2 "" | cut -d' ' -f4)"
 assert_eq "refused, then Cancel: nothing of it is left" "rc=1 swap=" \
     "$(_manual sda 0 1 "" "" /dev/data CANCEL | awk '{ print $1, $4 }')"
