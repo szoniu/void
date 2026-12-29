@@ -214,6 +214,11 @@ assert_eq "…also when the disks checkpoint has gone missing" "mount rootfs chr
 assert_eq "still mounted, the config does not name it: stop, not FORMAT" "STOP" "$(_go install "" "" root yes LEFT=/dev/x2)"
 assert_contains "…and points to --resume" "install.sh --resume" "$(cat "${T}/err")"
 assert_eq "start fresh: partitions" "FORMAT mount rootfs chroot" "$(_go install "" "" root no LEFT=/dev/x2)"
+assert_eq "…and the dual-boot plan is told whose files those are" "/dev/x2" \
+    "$(_DECLINED_ROOT=""; ( MODE=install TARGET_DISK=/dev/x ROOT_PARTITION="" CHECKPOINT_DIR="${T}/none"
+        mkdir -p "${MOUNTPOINT}${CHECKPOINT_DIR_SUFFIX}"; touch "${MOUNTPOINT}${CHECKPOINT_DIR_SUFFIX}/disks"
+        _mounted_root_device() { echo /dev/x2; }; whole_disk_of() { echo /dev/x; }; dialog_yesno() { return 1; }
+        _detect_and_handle_resume >/dev/null 2>&1 || true; echo "${_DECLINED_ROOT}" ))"
 # Another disk is chosen now. Nobody asks about the old one and nothing on it is
 # touched, so --resume can still find it.
 assert_eq "left mounted from another disk: no question" "FORMAT mount rootfs chroot" "$(_go full "" "" root no LEFT=/dev/y2)"

@@ -16,6 +16,7 @@ readonly -a PRESET_HW_VARS=(
     ROOT_UUID
     ESP_UUID
     SWAP_UUID
+    CREATED_ROOT
     ESP_REUSE
     # Derived from THIS machine's panel resolution — a preset from a 4K MacBook
     # would otherwise install terminus-font and set ter-v32n on a 1366x768 laptop.

@@ -15,6 +15,8 @@ readonly -a INSTALL_PHASES=(
 
 # 1 = the disk holds an installation being continued: mount it, never partition it
 _KEEP_DISK=0
+# Root of an installation the user has just refused to go on with
+_DECLINED_ROOT=""
 
 # _save_config_to_target — Persist config file to target disk for --resume recovery
 _save_config_to_target() {
@@ -114,6 +116,9 @@ _detect_and_handle_resume() {
     if [[ "${MODE:-}" == "resume" ]]; then
         die "Nothing was changed. To install from scratch, run ./install.sh"
     fi
+    # Without its checkpoints that installation looks like a finished system, and the
+    # dual-boot plan would refuse to use its partition again
+    _DECLINED_ROOT=$(_mounted_root_device)
     checkpoint_clear
     return 1
 }

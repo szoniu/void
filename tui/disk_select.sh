@@ -472,7 +472,7 @@ Install on ${TARGET_DISK}?" \
     # whatever has that number on the disk selected now. unset, not "":
     # config_save writes empty values too.
     unset ROOT_PARTITION SHRINK_PARTITION SHRINK_PARTITION_FSTYPE SHRINK_NEW_SIZE_MIB \
-        LUKS_PARTITION SWAP_PARTITION ESP_PARTITION
+        LUKS_PARTITION SWAP_PARTITION ESP_PARTITION CREATED_ROOT
 
     case "${scheme}" in
         dual-boot)
@@ -599,20 +599,30 @@ You will then be asked to specify partition paths."
 
             ESP_PARTITION=$(dialog_inputbox "ESP Partition" \
                 "Enter the path to the ESP partition:" \
-                "/dev/${TARGET_DISK##*/}1") || return "${TUI_BACK}"
+                "$(_partition_path "${TARGET_DISK}" 1)") || return "${TUI_BACK}"
             ROOT_PARTITION=$(dialog_inputbox "Root Partition" \
                 "Enter the path to the root partition:" \
-                "/dev/${TARGET_DISK##*/}2") || return "${TUI_BACK}"
+                "$(_partition_path "${TARGET_DISK}" 2)") || return "${TUI_BACK}"
 
-            local has_swap
-            has_swap=$(dialog_yesno "Swap Partition" \
-                "Did you create a swap partition?" && echo "yes" || echo "no")
-            if [[ "${has_swap}" == "yes" ]]; then
-                SWAP_PARTITION=$(dialog_inputbox "Swap Partition" \
+            # The answer is the exit code. gum and dialog both draw on stdout, so
+            # "yes" caught together with the window never equalled "yes" (void#37).
+            local answer=0 swap_part problem
+            dialog_yesno "Swap Partition" "Did you create a swap partition?" || answer=$?
+            [[ ${answer} -le 1 ]] || return "${TUI_BACK}"
+            while [[ ${answer} -eq 0 ]]; do
+                swap_part=$(dialog_inputbox "Swap Partition" \
                     "Enter the path to the swap partition:" \
-                    "/dev/${TARGET_DISK##*/}3") || return "${TUI_BACK}"
-                export SWAP_PARTITION
-            fi
+                    "$(_partition_path "${TARGET_DISK}" 3)") || return "${TUI_BACK}"
+                # A blank one is formatted later, one with something on it never
+                problem=$(swap_problem "${swap_part}")
+                if [[ -z "${problem}" ]]; then
+                    SWAP_PARTITION="${swap_part}"
+                    export SWAP_PARTITION
+                    break
+                fi
+                dialog_msgbox "Not a Swap Partition" \
+                    "${swap_part} ${problem}.\n\nThe installer formats only a blank one. If this one is meant for swap, run mkswap on it in another console and enter it again, or enter another partition." || true
+            done
 
             # /dev/vg0/root and /dev/disk/by-id/... are links; --resume compares
             # with the names lsblk shows
@@ -623,11 +633,14 @@ You will then be asked to specify partition paths."
                 if [[ -n "${name}" ]]; then printf -v "${var}" '%s' "${name}"; fi
             done
 
-            local esp_reuse
-            esp_reuse=$(dialog_yesno "ESP Reuse" \
-                "Is this an existing ESP with other bootloaders? (e.g., Windows)" \
-                && echo "yes" || echo "no")
-            ESP_REUSE="${esp_reuse}"
+            answer=0
+            dialog_yesno "ESP Reuse" \
+                "Is this an existing ESP with other bootloaders? (e.g., Windows)" || answer=$?
+            case ${answer} in
+                0) ESP_REUSE="yes" ;;
+                1) ESP_REUSE="no" ;;
+                *) return "${TUI_BACK}" ;;
+            esac
 
             export ESP_PARTITION ROOT_PARTITION ESP_REUSE
             ;;

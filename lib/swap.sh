@@ -74,9 +74,13 @@ _setup_swap_partition() {
             einfo "Swap partition ${swap_part} is already active"
             return 0
         fi
-        if [[ "$(blkid -s TYPE -o value "${swap_part}" 2>/dev/null || true)" != "swap" ]]; then
-            try "Formatting swap partition" mkswap "${swap_part}"
-        fi
+        local content
+        content=$(_device_content "${swap_part}")
+        case "${content}" in
+            swap)  ;;
+            blank) try "Formatting swap partition" mkswap "${swap_part}" ;;
+            *)     ewarn "${swap_part} holds ${content}, not swap. It was not formatted and is not used"; return 0 ;;
+        esac
         try "Activating swap partition" swapon "${swap_part}"
     fi
 

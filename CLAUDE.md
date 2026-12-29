@@ -159,6 +159,7 @@ All config variables are defined in `CONFIG_VARS[]` in `lib/constants.sh`:
 | `ENABLE_IPTSD` | yes/no | iptsd touchscreen daemon enabled (Surface, opt-in) |
 | `ENABLE_SECUREBOOT` | yes/no | Secure Boot MOK signing enabled (opt-in) |
 | `ROOT_UUID`, `ESP_UUID`, `SWAP_UUID` | UUID | Recorded after partitioning; whose config this is, and how `--resume` recognises an ESP or swap on another disk |
+| `CREATED_ROOT` | label-id, start, size, UUID | Partition a dual-boot run has added; the next `--install` with this file uses it again |
 | `SHRINK_PARTITION` | /dev/sdXN | Partition to shrink (dual-boot) |
 | `SHRINK_PARTITION_FSTYPE` | ntfs/ext4/btrfs | Filesystem of partition to shrink |
 | `SHRINK_NEW_SIZE_MIB` | integer | New size after shrink (MiB) |
@@ -951,6 +952,19 @@ Nothing to install, no membership in the `kvm` group. `VM_DIR`, `VM_NAME` and `S
 - **`_infer_kernel_type` checks `/var/db/xbps/`**: XBPS package database lives in `/var/db/xbps/`. Installed package plist files follow the pattern `.linux-lts-6.1.XXX_1.x86_64.plist`. The inference function uses `ls` patterns to detect kernel type.
 - **NVIDIA on Void requires nonfree repo**: The `nvidia` driver package is in the nonfree repository. If the user selects NVIDIA but didn't enable nonfree, `_install_nvidia_drivers()` auto-enables the nonfree repo to prevent a confusing install failure.
 - **Dual-boot root partition (Forgejo nixos#3)**: never compute the number of the partition `sfdisk --append` creates. It takes the first free one, so with partitions 1, 2, 4 it is 3, while "count + 1" and "last line of the dump" are both 4 — somebody else's data. `disk_plan_dualboot` plans only the append; `_disk_resolve_appended_root` compares the partition table from right before and after it (`sfdisk --dump`, not `lsblk`: udev re-reads the table and the kernel briefly loses partitions) and aborts unless exactly one is new; LUKS and mkfs are queued after that. `tests/test_dualboot_partition.sh` runs this with the real `sfdisk` on an image file.
+- **`--install` again after a failed dual-boot** (void#49): the partition added by `sfdisk --append` is noted in the config
+  file as `CREATED_ROOT` (what it is, not what it is called) and used again, without shrinking twice. Only when it is blank
+  or holds an unfinished installation (`_require_unfinished`); a finished one, other files (btrfs: in any subvolume), a LUKS
+  container and whatever cannot be read stop the run before anything is changed, because nobody has typed `ERASE` for them.
+  It is noted right after `sfdisk`, before waiting for the kernel, which can end the run.
+- **"Blank" is an answer, not a missing one**: `_device_content` reads the device and asks `blkid -p`, where 2 means nothing
+  found and 8 means unclear. `blkid -s TYPE` alone says nothing for a disk with a partition table, and `mkswap` ruined it.
+- **MBR and `sfdisk --append`**: it takes the first free area, not the largest, and turns the GPT type into 0, "empty".
+  `disk_execute_plan` gives the start of the largest area and `type=83` there. With all four places in the table taken only
+  the inside of an extended partition counts (`_mbr_room`), and without one the plan stops before shrinking anything.
+- **An answer of `dialog_yesno` is its exit code, never its output**: gum and dialog draw on stdout, so
+  `$(dialog_yesno … && echo yes)` never equals `yes` (void#37). Codes: 0 yes, 1 no, anything else is Esc.
+- **Swap in the manual scheme** is formatted only when the partition is blank; one with a filesystem is refused.
 - **Answers from an earlier pass through `screen_disk_select`** are unset once a scheme is chosen: a partition the user refused to `ERASE` stayed in `ROOT_PARTITION` and was formatted after choosing "new".
 - **Swap partition**: the disk plan formats it and `mount_filesystems` switches it on, so the `swap` phase must leave an active or already formatted one alone (`swap_is_active`, void#42).
 - **os-prober mount/unmount cycle**: For accurate GRUB dual-boot detection, other OS partitions must be mounted before `grub-mkconfig`. The installer mounts detected OS partitions read-only in `/mnt/osprober-*`, runs grub-mkconfig, then unmounts them. Missing this step causes os-prober to miss Windows/Linux entries.

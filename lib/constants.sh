@@ -127,6 +127,7 @@ readonly -a CONFIG_VARS=(
     ROOT_UUID       # recorded after partitioning: whose configuration this is,
     ESP_UUID        # and how --resume knows an ESP or swap on another disk
     SWAP_UUID       # after the device names changed
+    CREATED_ROOT    # the partition a dual-boot run has added, for the next --install
     HYBRID_GPU
     IGPU_VENDOR
     IGPU_DEVICE_NAME
