@@ -247,6 +247,7 @@ assert_eq "one that did not get to the disk leaves the checkpoints where they we
 _used() {
     (
         with_installed_root() { local d="${T}/used"; rm -rf "${d}"; mkdir -p "${d}${CHECKPOINT_DIR_SUFFIX}"; local c; for c in ${HAS}; do touch "${d}${CHECKPOINT_DIR_SUFFIX}/${c}"; done; "${@:3}" "${d}"; }
+        blkid() { echo ext4; }
         if [[ "${1:-manual}" == manual ]]; then APPEARS="${HAS}"; fi
         _go install "" "${R}" root yes PARTITION_SCHEME="${1:-manual}"
     )
@@ -254,6 +255,9 @@ _used() {
 assert_eq "manual scheme, a finished system on the root partition: stop" "STOP" "$(HAS="disks finalize chroot" _used)"
 assert_contains "…with a reason" "format the partition" "$(cat "${T}/err")"
 assert_eq "…an interrupted one: the same, --resume is for that" "STOP" "$(HAS="disks users" _used)"
+# From the first checkpoint on, --resume has to find it without replaying the journal
+assert_eq "the checkpoints are put in their place right after the disks phase, and only then" "disks" \
+    "$( checkpoint_settle() { command ls -t "${CHECKPOINT_DIR}" | head -1 >> "${T}/settled"; }; : > "${T}/settled"; _go install "" "${R}" root yes >/dev/null 2>&1; paste -sd' ' - < "${T}/settled" )"
 assert_eq "…a clean one: goes on" "FORMAT mount rootfs chroot" "$(HAS="" _used)"
 assert_eq "the other schemes format it, so it does not matter" "FORMAT mount rootfs chroot" "$(HAS="disks finalize chroot" _used dual-boot)"
 # Another disk is chosen now. Nobody asks about the old one and nothing on it is

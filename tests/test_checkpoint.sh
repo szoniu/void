@@ -115,19 +115,19 @@ checkpoint_migrate_to_target
 assert_eq "Idempotent migrate succeeds" "true" "$(checkpoint_reached "disks" && echo true || echo false)"
 
 echo ""
-echo "=== Test: xfs puts the directory in its place, where --resume sees it without the journal ==="
-fsfreeze() { echo "$1 ${2/#${MOUNTPOINT}/TARGET} $([[ -f "${local_target}/disks" ]] && echo after || echo before)" >> "${TEST_TMPDIR}/freeze"; [[ "$1" != -f || -z "${NO_FREEZE:-}" ]]; }
-for _fs in xfs ext4 btrfs; do
-    CHECKPOINT_DIR="${TEST_TMPDIR}/checkpoints"; rm -rf "${local_target}"; : > "${TEST_TMPDIR}/freeze"
-    checkpoint_set "disks" >/dev/null 2>&1
-    FILESYSTEM="${_fs}" checkpoint_migrate_to_target
-    assert_eq "${_fs}" "$([[ "${_fs}" != xfs ]] || echo "-f TARGET after|-u TARGET after")" "$(paste -sd'|' - < "${TEST_TMPDIR}/freeze")"
-done
-CHECKPOINT_DIR="${TEST_TMPDIR}/checkpoints"; rm -rf "${local_target}"; : > "${TEST_TMPDIR}/freeze"
-checkpoint_set "disks" >/dev/null 2>&1
-NO_FREEZE=1 FILESYSTEM=xfs checkpoint_migrate_to_target
-assert_eq "what was not frozen is not thawed" "-f TARGET after" "$(paste -sd'|' - < "${TEST_TMPDIR}/freeze")"
-unset -f fsfreeze
+echo "=== Test: the checkpoints are put in their place, where --resume sees them without the journal ==="
+fsfreeze() { echo "$1 ${2/#${MOUNTPOINT}/TARGET}" >> "${TEST_TMPDIR}/freeze"; [[ "$1" != -f || -z "${NO_FREEZE:-}" ]]; }
+sync() { echo "sync" >> "${TEST_TMPDIR}/freeze"; }
+mountpoint() { [[ "${NOT_MOUNTED:-}" != 1 ]]; }
+_settle() { : > "${TEST_TMPDIR}/freeze"; ( DRY_RUN=0; FILESYSTEM="$1"; eval "${2:-}"; checkpoint_settle ) >/dev/null 2>&1; paste -sd'|' - < "${TEST_TMPDIR}/freeze"; }
+assert_eq "xfs" "sync|-f TARGET|-u TARGET" "$(_settle xfs)"
+assert_eq "ext4" "sync" "$(_settle ext4)"
+assert_eq "btrfs" "sync" "$(_settle btrfs)"
+assert_eq "what was not frozen is not thawed" "sync|-f TARGET" "$(_settle xfs NO_FREEZE=1)"
+# fsfreeze takes any directory: it would stop the disk of the running system
+assert_eq "a dry run freezes nothing" "" "$(_settle xfs DRY_RUN=1)"
+assert_eq "nor does a target that is not mounted" "sync" "$(_settle xfs NOT_MOUNTED=1)"
+unset -f fsfreeze sync mountpoint
 
 # Cleanup
 rm -rf "${TEST_TMPDIR}"

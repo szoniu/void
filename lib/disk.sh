@@ -420,7 +420,7 @@ disk_get_partition_used_mib() {
                 local used_bytes
                 used_bytes=$(btrfs filesystem usage -b "${tmpdir}" 2>/dev/null \
                     | sed -n 's/^[[:space:]]*Used:[[:space:]]*//p' | head -1) || true
-                umount "${tmpdir}" 2>/dev/null || true
+                release_untouched "${tmpdir}" || true
                 rmdir "${tmpdir}" 2>/dev/null || true
                 if [[ -n "${used_bytes}" ]]; then
                     echo $(( used_bytes / 1024 / 1024 ))
@@ -930,7 +930,8 @@ _has_no_files() {
         fi
         if [[ ${rc} -ne 0 ]]; then break; fi
         found=$(find "${mp}" ! -type d -print -quit 2>/dev/null) || rc=1
-        umount "${mp}" 2>/dev/null || umount -l "${mp}" 2>/dev/null || true
+        # Still open somewhere, the second look would show what the first one did
+        release_untouched "${mp}" || rc=1
         if [[ ${rc} -ne 0 || -n "${found}" ]]; then break; fi
     done
     rmdir "${mp}" 2>/dev/null || true

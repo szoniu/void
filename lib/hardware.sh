@@ -694,6 +694,8 @@ bitlocker_fstype_is_encrypted() {
 detect_installed_oses() {
     declare -gA DETECTED_OSES=()
     LINUX_DETECTED=0
+    # Filesystems nobody can say of whether a system is on them (void#56)
+    declare -g UNREADABLE_PARTITIONS=""
 
     einfo "Scanning for installed operating systems..."
 
@@ -775,6 +777,7 @@ _detect_linux_on_partition() {
 
         if ! mount_untouched "${part}" "${fstype}" "${tmp_mount}" "${subvol:+subvol=${subvol}}"; then
             rmdir "${tmp_mount}" 2>/dev/null || true
+            UNREADABLE_PARTITIONS+=" ${part}"
             return
         fi
         needs_umount=1
@@ -787,10 +790,15 @@ _detect_linux_on_partition() {
             DETECTED_OSES["${part}"]="${pretty_name}"
             LINUX_DETECTED=1
         fi
+    elif [[ "${needs_umount}" -eq 1 ]]; then
+        # Not found, but the journal may know more. Without a type the kernel mounts it
+        # only if there is nothing in the journal.
+        release_untouched "${tmp_mount}" || true
+        if ! mount_untouched "${part}" "" "${tmp_mount}" "${subvol:+subvol=${subvol}}"; then UNREADABLE_PARTITIONS+=" ${part}"; fi
     fi
 
     if [[ "${needs_umount}" -eq 1 ]]; then
-        umount "${tmp_mount}" 2>/dev/null || true
+        release_untouched "${tmp_mount}" || true
         rmdir "${tmp_mount}" 2>/dev/null || true
     fi
 }
@@ -810,6 +818,7 @@ _detect_ntfs_on_partition() {
 
         if ! mount_untouched "${part}" ntfs "${tmp_mount}"; then
             rmdir "${tmp_mount}" 2>/dev/null || true
+            UNREADABLE_PARTITIONS+=" ${part}"
             return
         fi
         needs_umount=1
@@ -822,7 +831,7 @@ _detect_ntfs_on_partition() {
     fi
 
     if [[ "${needs_umount}" -eq 1 ]]; then
-        umount "${tmp_mount}" 2>/dev/null || true
+        release_untouched "${tmp_mount}" || true
         rmdir "${tmp_mount}" 2>/dev/null || true
     fi
 }

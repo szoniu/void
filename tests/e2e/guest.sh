@@ -105,8 +105,12 @@ _debian_void() { _debian "$1"; mkdir -p "$1${CHECKPOINT_DIR_SUFFIX}"; touch "$1$
 # checkpoint is written out by the one after it, so the last one is not there yet.
 _interrupted() {
     MOUNTPOINT="$1"; CHECKPOINT_DIR="${T}/cp" FILESYSTEM="${fs}"; rm -rf "${CHECKPOINT_DIR}"
-    checkpoint_set preflight; checkpoint_migrate_to_target; checkpoint_set disks; checkpoint_set rootfs
+    checkpoint_set preflight; checkpoint_migrate_to_target; checkpoint_set disks; checkpoint_settle; checkpoint_set rootfs
 } >/dev/null 2>&1
+# A system the installer was only started from: preflight, and no config of its own
+_started_from() { _debian "$1"; mkdir -p "$1${CHECKPOINT_DIR_SUFFIX}"; touch "$1${CHECKPOINT_DIR_SUFFIX}/preflight"; _settle "$1"; echo x > "$1/home/6"; sync "$1/home/6"; }
+# A system whose os-release only the journal knows
+_upgraded() { mkdir -p "$1/etc" "$1/home"; echo x > "$1/home/1"; _settle "$1"; printf 'PRETTY_NAME="Debian of Jan"\n' > "$1/etc/os-release"; sync "$1/etc/os-release"; }
 _just_made() { mkdir -p "$1/boot/efi"; sync -f "$1"; }
 _one_photo() { sync -f "$1"; echo data > "$1/photo"; sync "$1/photo"; }
 _names() { command ls "$1${CHECKPOINT_DIR_SUFFIX}" 2>/dev/null | paste -sd' ' - || true; }
@@ -135,14 +139,17 @@ look() {
         detect_installed_oses >/dev/null 2>&1 || true
         ok "shut down properly: found as well" "${had}" "${DETECTED_OSES[${LOOP}]:-}"
         ok "…and nothing was written" "${before}" "$(sum "${LOOP}")"
-        if mount_untouched "${LOOP}" "${fs}" "${T}/m"; then echo "  driver: $(findmnt -nro FSTYPE "${T}/m")"; umount "${T}/m"; fi
+        if mount_untouched "${LOOP}" "${fs}" "${T}/m"; then
+            echo "  driver: $(findmnt -nro FSTYPE "${T}/m")"
+            ok "read-only while it is looked at" 1 "$(blockdev --getro "${LOOP}")"; release_untouched "${T}/m"
+        fi
         # The live medium may have ntfs-3g or only the driver of the kernel
-        if [[ "${fs}" == ntfs ]] && command -v mount.ntfs mount.ntfs-3g >/dev/null; then
-            local h; for h in mount.ntfs mount.ntfs-3g; do h=$(command -v "${h}") && mv "${h}" "${h}.away"; done
+        if [[ "${fs}" == ntfs && -e /usr/bin/ntfs-3g ]]; then
+            local h; for h in /usr/bin/mount.ntfs*; do mv "${h}" "${h}.away"; done
             DETECTED_OSES=(); detect_installed_oses >/dev/null 2>&1 || true
             ok "with the driver of the kernel: found as well" "${had}" "${DETECTED_OSES[${LOOP}]:-}"
             ok "…and nothing was written" "${before}" "$(sum "${LOOP}")"
-            if mount_untouched "${LOOP}" "${fs}" "${T}/m"; then echo "  driver: $(findmnt -nro FSTYPE "${T}/m")"; umount "${T}/m"; fi
+            if mount_untouched "${LOOP}" "${fs}" "${T}/m"; then echo "  driver: $(findmnt -nro FSTYPE "${T}/m")"; release_untouched "${T}/m"; fi
             for h in /usr/bin/mount.ntfs*.away; do mv "${h}" "${h%.away}"; done
         fi
         gone
@@ -150,7 +157,14 @@ look() {
         crashed finished "${fs}" _debian_void; before=$(sum "${LOOP}")
         ok "a finished system of ours is not resumed" "$(printf '1 %s' "${before}")" "$(with_installed_root "${LOOP}" "${fs}" _is_resumable "" && echo 0 "$(sum "${LOOP}")" || echo 1 "$(sum "${LOOP}")")"
         gone
-        crashed ours "${fs}" _interrupted
+        crashed from "${fs}" _started_from; before=$(sum "${LOOP}")
+        with_installed_root "${LOOP}" "${fs}" _names >/dev/null || true
+        ok "nor one the installer was only started from; nothing is written to it" "${before}" "$(sum "${LOOP}")"
+        gone; crashed upgraded "${fs}" _upgraded; before=$(sum "${LOOP}"); detect_installed_oses >/dev/null 2>&1 || true
+        ok "a system only the journal knows of: found, or erasing it takes more than a yes" yes \
+            "$([[ -n "${DETECTED_OSES[${LOOP}]:-}" || -n "$(_opaque_contents "${fs}" "${LOOP}")" ]] && echo yes || echo "no: ${UNREADABLE_PARTITIONS}")"
+        ok "…and nothing is written" "${before}" "$(sum "${LOOP}")"
+        gone; crashed ours "${fs}" _interrupted
         ok "an installation of ours, seconds old, is found" "disks preflight" "$(with_installed_root "${LOOP}" "${fs}" _names)"
         ok "…and can be resumed" yes "$(with_installed_root "${LOOP}" "${fs}" _is_resumable "" && echo yes || echo no)"
         gone; crashed made "${fs}" _just_made
@@ -172,7 +186,7 @@ SWAP_TYPE=zram LUKS_ALLOW_DISCARDS=no ESP_REUSE=no
 # What the disks phase does; the state is left on the disk, not in this shell
 _disks() {
     disk_plan_reset; rm -rf "${CHECKPOINT_DIR}"
-    disk_execute_plan; mount_filesystems; checkpoint_set preflight; checkpoint_migrate_to_target; _save_config_to_target; checkpoint_set disks
+    disk_execute_plan; mount_filesystems; checkpoint_set preflight; checkpoint_migrate_to_target; _save_config_to_target; checkpoint_set disks; checkpoint_settle
 }
 _auto() { TARGET_DISK="$1" PARTITION_SCHEME=auto FILESYSTEM="$2" ROOT_PARTITION="" LUKS_PARTITION=""
           _LUKS_PASSPHRASE="${3:-}"; if [[ -n "${3:-}" ]]; then LUKS_ENABLED=yes; else LUKS_ENABLED=no; fi; _disks; }

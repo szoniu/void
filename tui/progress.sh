@@ -101,7 +101,16 @@ _has_checkpoints() {
 # with new settings.
 _refuse_used_root() {
     [[ "${PARTITION_SCHEME:-auto}" == "manual" && -n "${ROOT_PARTITION:-}" && "${DRY_RUN:-0}" != "1" ]] || return 0
-    with_installed_root "${ROOT_PARTITION}" "${FILESYSTEM:-ext4}" _has_checkpoints || return 0
+    # The filesystem it has, whatever the config calls it. Without one there is nothing
+    # to look at, and mounting it says so.
+    local fstype rc=0
+    fstype=$(blkid -s TYPE -o value "${ROOT_PARTITION}" 2>/dev/null) || fstype=""
+    [[ -n "${fstype}" ]] || return 0
+    with_installed_root "${ROOT_PARTITION}" "${fstype}" _has_checkpoints || rc=$?
+    if [[ ${rc} -eq 32 ]]; then
+        die "${ROOT_PARTITION} (${fstype}) cannot be looked into, so it is not clear whether an installation is on it. Nothing was changed. Format the partition, or mount it once by hand."
+    fi
+    [[ ${rc} -eq 0 ]] || return 0
     die "${ROOT_PARTITION} holds an installation made by this installer, finished or interrupted, and manual partitioning does not format it. Nothing was changed. To go on with an interrupted one, run ./install.sh --resume. To install over it, format the partition first."
 }
 
@@ -430,4 +439,5 @@ _execute_phase() {
     maybe_exec "after_${phase_name}"
 
     checkpoint_set "${phase_name}"
+    if [[ "${phase_name}" == "disks" ]]; then checkpoint_settle; fi
 }

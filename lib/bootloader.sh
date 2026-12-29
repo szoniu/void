@@ -213,7 +213,7 @@ _mount_other_oses_for_osprober() {
 _unmount_osprober_mounts() {
     local mpoint
     for mpoint in "${_OSPROBER_MOUNTS[@]}"; do
-        umount "${mpoint}" 2>/dev/null || true
+        release_untouched "${mpoint}" || true
         rmdir "${mpoint}" 2>/dev/null || true
     done
     _OSPROBER_MOUNTS=()
