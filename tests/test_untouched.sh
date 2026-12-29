@@ -135,7 +135,12 @@ done
 _fresh; _system @rootfs Somebody
 assert_eq "mounted by default is another subvolume, without a system" "[Somebody]" "$(ONLY_TOP=1 _scan)"
 _fresh; _system a-backup "Debian of 2019"; _system root "Fedora"; _system zz "Fedora"
-assert_eq "the usual place first, an old copy after it, and each name once" "[Fedora, also Debian of 2019]" "$(_scan)"
+assert_eq "the usual place first, an old copy after it, and each name once" "[Fedora (also Debian of 2019)]" "$(_scan)"
+_fresh; mkdir -p "${T}/plain/@/etc"; mkfifo "${T}/plain/@/etc/os-release"
+assert_eq "something else by that name is not read" "[Unknown Linux distribution]" "$(_scan)"
+# The live system has it mounted, and another disk below that place
+_fresh; _system @home/nothing/here X; rm -rf "${T}/plain/@home"; mkdir -p "${T}/busy/mnt/debian/etc"; echo 'PRETTY_NAME="On another disk"' > "${T}/busy/mnt/debian/etc/os-release"
+assert_eq "what is mounted below it by somebody is not on it" "[]" "$( findmnt() { if [[ "$*" == *OPTIONS* ]]; then echo rw; else echo "${T}/busy"; fi; }; _scan )"
 _fresh; mkdir -p "${T}/plain/@/etc"; ln -s /etc/static/os-release "${T}/plain/@/etc/os-release"
 assert_eq "a link that leads nowhere from here (NixOS)" "[Unknown Linux distribution]" "$(_scan)"
 if [[ $(id -u) -ne 0 ]]; then    # root reads everything

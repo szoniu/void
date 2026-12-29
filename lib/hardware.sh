@@ -772,16 +772,16 @@ _journal_replayed() {
     [[ "${options}" != *nologreplay* && "${options}" != *norecovery* && "${options}" != *noload* ]]
 }
 
-# _os_releases <directory> <fstype> — Every etc/os-release below it, one per line
+# _os_releases <directory> <depth> — Every etc/os-release below it, one per line
 # Fails when something could not be read: then the list says nothing about the rest.
 #
 # In a btrfs each subvolume can hold a system: @ of openSUSE, Ubuntu and Void, root of
 # Fedora, @rootfs of Debian, or systems/arch of somebody with ideas of his own. Those
-# three first: what else is there may be an old copy.
+# three first: what else is there may be an old copy. Deeper than 2 only in a mount of our
+# own: below that of somebody else other disks can be mounted, and network ones.
 _os_releases() {
-    local list rc=0 depth=2
-    if [[ "$2" == "btrfs" ]]; then depth=4; fi
-    list=$(cd "$1" && find . -mindepth 2 -maxdepth "${depth}" -path '*/etc/os-release' 2>/dev/null) || rc=1
+    local list rc=0
+    list=$(cd "$1" && find . -mindepth 2 -maxdepth "$2" -path '*/etc/os-release' 2>/dev/null) || rc=1
     awk 'NF { n = 4; if ($0 ~ /^\.\/etc\//) n = 0; if ($0 ~ /^\.\/@\//) n = 1; if ($0 ~ /^\.\/root\//) n = 2; if ($0 ~ /^\.\/@rootfs\//) n = 3
               print n "\t" $0 }' <<< "${list}" | LC_ALL=C sort | cut -f2-
     return "${rc}"
@@ -793,7 +793,8 @@ _os_releases() {
 # found" has to mean that there is nothing.
 _detect_linux_on_partition() {
     local part="$1" fstype="$2" option="${3:-}"
-    local existing_mount="" tmp_mount needs_umount=0 unclear=0 files file name names="" replayed=0
+    local existing_mount="" tmp_mount needs_umount=0 unclear=0 files file name names="" replayed=0 depth=2
+    if [[ "${option}" == "subvolid=5" ]]; then depth=4; fi
 
     # Check if already mounted; that says nothing about the other subvolumes
     if [[ -z "${option}" ]]; then existing_mount=$(findmnt -n -o TARGET "${part}" 2>/dev/null | head -1) || true; fi
@@ -811,16 +812,20 @@ _detect_linux_on_partition() {
         needs_umount=1
     fi
 
-    files=$(_os_releases "${tmp_mount}" "${fstype}") || unclear=1
+    files=$(_os_releases "${tmp_mount}" "${depth}") || unclear=1
     while IFS= read -r file; do
         [[ -n "${file}" ]] || continue
-        name=$(sed -n 's/^PRETTY_NAME="\?\([^"]*\)"\?$/\1/p' "${tmp_mount}/${file}" 2>/dev/null | head -1) || true
+        name=""
+        # A file, and not a whole disk of it: what is there was written by somebody else
+        if [[ -f "${tmp_mount}/${file}" ]]; then
+            name=$(head -c 65536 "${tmp_mount}/${file}" 2>/dev/null | sed -n 's/^PRETTY_NAME="\?\([^"]*\)"\?$/\1/p' | head -1) || true
+        fi
         # Without a name (cut off by a crash, a link that leads nowhere from here) it is a
         # system all the same. This is what os-prober calls it: _verify_grub_config looks
         # for the first word in the menu.
         name="${name:-Unknown Linux distribution}"
         if [[ -z "${names}" ]]; then names="${name}"
-        elif [[ "${names}" != *"${name}"* ]]; then names+=", also ${name}"; fi
+        elif [[ "${names}" != *"${name}"* ]]; then names+=" (also ${name})"; fi
     done <<< "${files}"
     if [[ -n "${names}" ]]; then
         DETECTED_OSES["${part}"]="${names}"
