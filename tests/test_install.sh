@@ -69,6 +69,15 @@ echo "=== Checkpoints of the chroot (void#36) ==="
 out=$(CHECKPOINT_DIR=/mnt/void/tmp/void-installer-checkpoints _installer 'init_logging() { :; }; elog() { :; }; einfo() { :; }; config_load() { :; }
     deserialize_detected_oses() { :; }; _do_chroot_phases() { echo "DIR ${CHECKPOINT_DIR}"; }; main' __chroot_phase)
 assert_contains "are where the outer process looks for them" "DIR /tmp/void-installer-checkpoints" "${out}"
+# system_finalize used to clear them first: a crash before the last one was written
+# left a finished system without any, and the next run offered to format it
+source_finalize=$(sed -n '/^system_finalize()/,/^}/p' "${LIB_DIR}/system.sh")
+assert_eq "finishing does not clear them" "0" "$(grep -c 'checkpoint_clear\|void-installer.conf' <<< "${source_finalize}" || true)"
+: > "${T}/target.conf"
+out=$(CONFIG_ON_TARGET="${T}/target.conf" _installer 'checkpoint_reached() { [[ "$1" != finalize ]]; }; maybe_exec() { :; }; xbps_repair_interrupted() { :; }
+    rootfs_remove_tarball() { :; }; system_finalize() { :; }; checkpoint_set() { [[ -e "${CONFIG_ON_TARGET}" ]] && echo "SET $1 with config"; }; _do_chroot_phases')
+assert_contains "the config with its password hashes goes after the last checkpoint" "SET finalize with config" "${out}"
+assert_eq "…but it does go" "no" "$([[ -e "${T}/target.conf" ]] && echo yes || echo no)"
 # _inner <reached checkpoints> — the real chroot phases up to the kernel
 _inner() {
     _installer "xbps_update() { echo UPDATE; }; xbps_repair_interrupted() { echo REPAIR; }; rootfs_remove_tarball() { echo TARBALL; }

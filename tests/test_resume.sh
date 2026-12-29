@@ -156,6 +156,9 @@ assert_eq "the config is only for its owner" "rw-------" "$(command ls -l "${CON
 mkdir -p "${DEV}/sda2${MOUNTPOINT}${CHECKPOINT_DIR_SUFFIX}"; touch "${DEV}/sda2${MOUNTPOINT}${CHECKPOINT_DIR_SUFFIX}/users"
 _resume >/dev/null
 assert_eq "…also those an older installer left in the wrong place" "disks,preflight,rootfs_extract,users" "$(_cps)"
+echo new > "${DEV}/sda2${CHECKPOINT_DIR_SUFFIX}/users"; echo old > "${DEV}/sda2${MOUNTPOINT}${CHECKPOINT_DIR_SUFFIX}/users"
+_resume >/dev/null
+assert_eq "…which never replace a newer one" "new" "$(cat "${CHECKPOINT_DIR}/users")"
 echo "somebody's" > "${T}/elsewhere"; rm -f "${CONFIG_FILE}"; ln -s "${T}/elsewhere" "${CONFIG_FILE}"
 _resume >/dev/null
 assert_eq "a link waiting under its name is replaced, not followed" "somebody's" "$(cat "${T}/elsewhere")"

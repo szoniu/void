@@ -129,6 +129,17 @@ echo "=== A checkpoint found invalid is gone for good (void#36) ==="
 ) >/dev/null 2>&1
 assert_eq "the kernel of another type is installed again" "disks rootfs_extract users xbps_update" "$(cat "${T}/left")"
 
+echo "=== The same session, begun with an older installer ==="
+# Its checkpoints of the chroot are in the wrong place. Not seen, a system that is
+# nearly finished would lose everything newer than the ROOTFS.
+assert_eq "they are found and moved" "disks users yes" "$(
+    MODE=install ROOT_PARTITION=/dev/x2 TARGET_DISK=/dev/x CHECKPOINT_DIR="${T}/none" NON_INTERACTIVE=1; rm -rf "${MOUNTPOINT}"
+    mkdir -p "${MOUNTPOINT}${CHECKPOINT_DIR_SUFFIX}" "${MOUNTPOINT}${MOUNTPOINT}${CHECKPOINT_DIR_SUFFIX}"
+    touch "${MOUNTPOINT}${CHECKPOINT_DIR_SUFFIX}/disks" "${MOUNTPOINT}${MOUNTPOINT}${CHECKPOINT_DIR_SUFFIX}/users"
+    _mounted_root_device() { echo /dev/x2; }; is_on_partition() { return 0; }
+    _adopt_mounted_progress >/dev/null 2>&1
+    echo "$(command ls "${CHECKPOINT_DIR}" | paste -sd' ' -) $(xbps_update_done && echo yes || echo no)")"
+
 echo "=== What an interrupted update has written goes away first (void#51) ==="
 _interrupted() {
     (

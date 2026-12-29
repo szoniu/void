@@ -77,11 +77,9 @@ xbps_update() {
 #   - a damaged package counts as installed, a plain xbps-install ends with 0;
 #   - an empty file in /etc is taken for the user's own and left, also when the
 #     package is only about to be installed, and xbps-pkgdb says nothing about it;
-#   - a damaged download or repository index makes the next transaction fail.
-# Only packages of the interrupted phase are reinstalled: in the others a changed file
-# may be a setting made by a finished step, which would not be made again.
+#   - a damaged download makes the next transaction fail.
 xbps_repair_interrupted() {
-    local root="${XBPS_ROOT:-}" last="" inner=0 cp_name pkg plist
+    local root="${XBPS_ROOT:-}" last="" inner=0 cp_name pkg file
     for cp_name in "${CHECKPOINTS[@]}"; do
         if [[ "${cp_name}" == "xbps_update" ]]; then inner=1; fi
         if [[ ${inner} -eq 1 ]] && checkpoint_reached "${cp_name}" && \
@@ -91,27 +89,53 @@ xbps_repair_interrupted() {
     done
     [[ -n "${last}" ]] || return 0
 
-    einfo "Checking the packages installed after the last finished step..."
-    find "${root}/etc" -xdev -type f -empty -cnewer "${last}" -delete || ewarn "Not all empty files in /etc could be removed"
+    einfo "Checking the packages after the last finished step..."
+    # Their owners are reinstalled below, whichever step they are from: without
+    # /etc/pam.d/system-auth nobody can log in
+    local broken=" "
+    while IFS= read -r file; do
+        [[ -n "${file}" ]] || continue
+        rm -f "${file}"
+        pkg=$(xbps-query -o "${file#"${root}"}" 2>/dev/null | sed -n '1s/-[^-]*: .*//p') || pkg=""
+        if [[ -n "${pkg}" && "${broken}" != *" ${pkg} "* ]]; then broken+="${pkg} "; fi
+    done <<< "$(find "${root}/etc" -xdev -type f -empty -cnewer "${last}")"
     if [[ -d "${root}/var/cache/xbps" ]]; then
         find "${root}/var/cache/xbps" -xdev -type f -cnewer "${last}" -delete || ewarn "The package cache could not be cleaned"
     fi
-    rm -rf "${root}"/var/db/xbps/http*
-    try "Refreshing the package index" xbps-install -S
 
-    local -a broken=()
-    for pkg in $(_xbps_damaged_packages); do
-        plist="${root}/var/db/xbps/.${pkg}-files.plist"
-        if [[ -e "${plist}" && -z "$(find "${plist}" -cnewer "${last}")" ]]; then continue; fi
-        broken+=("${pkg}")
+    # The repository may have moved on since then, and new packages do not go with old
+    # libraries. No network is no reason to stop here: maybe nothing is missing.
+    xbps-install -Sy >> "${LOG_FILE}" 2>&1 || ewarn "The package index could not be refreshed"
+    try "Updating xbps" xbps-install -yu xbps
+    try "Updating packages" xbps-install -yu
+
+    local alone=" "
+    while read -r pkg file; do
+        [[ -n "${pkg}" && "${broken}${alone}" != *" ${pkg} "* ]] || continue
+        # By the file, not by the package. One changed before the last checkpoint is a
+        # setting of a finished step, which would not be made again; one that is gone
+        # was removed by it, unless the whole package is from the interrupted step.
+        if [[ -n "$(find "${root}${file}" "${root}/var/db/xbps/.${pkg}-files.plist" -maxdepth 0 -cnewer "${last}" 2>/dev/null)" ]]; then
+            broken+="${pkg} "
+        fi
+    done <<< "$(_xbps_faults)"
+    for pkg in $(_xbps_faults | cut -d' ' -f1 | sort -u); do
+        if [[ "${broken}" != *" ${pkg} "* ]]; then alone+="${pkg} "; fi
     done
+    if [[ "${alone}" != " " ]]; then einfo "Changed by a finished step, left alone:${alone% }"; fi
 
-    if [[ ${#broken[@]} -gt 0 ]]; then
-        ewarn "Damaged by the interruption: ${broken[*]}"
-        try "Reinstalling ${#broken[@]} damaged packages" xbps-install -fy "${broken[@]}"
+    if [[ "${broken}" != " " ]]; then
+        local -a list from=()
+        read -ra list <<< "$(printf '%s\n' ${broken} | sort | paste -sd' ')"
+        # Built by us, not in any repository (install_wwan_tools)
+        for pkg in "${list[@]}"; do
+            if [[ "$(xbps-query -p pkgver "${pkg}" 2>/dev/null)" == *-1.25.95.* ]]; then from=(-R "${DATA_DIR}/modemmanager"); fi
+        done
+        ewarn "Damaged by the interruption: ${list[*]}"
+        try "Reinstalling ${#list[@]} damaged packages" xbps-install -fy "${from[@]}" "${list[@]}"
         local left=""
-        for pkg in $(_xbps_damaged_packages); do
-            if [[ " ${broken[*]} " == *" ${pkg} "* ]]; then left+="${left:+ }${pkg}"; fi
+        for pkg in $(_xbps_faults | cut -d' ' -f1 | sort -u); do
+            if [[ "${broken}" == *" ${pkg} "* ]]; then left+="${left:+ }${pkg}"; fi
         done
         if [[ -n "${left}" ]]; then
             ewarn "Still damaged: ${left}"
@@ -119,13 +143,15 @@ xbps_repair_interrupted() {
                 "xbps-pkgdb -a" >> "${SKIPPED_LOG}" || true
         fi
     fi
-    # Those unpacked but not configured yet
-    try "Configuring packages" xbps-reconfigure -a
+    # Those unpacked but not configured yet. The finalize phase does all of them again
+    # and asks what to do when one fails.
+    xbps-reconfigure -a >> "${LOG_FILE}" 2>&1 || ewarn "Not every package could be configured"
 }
 
-# _xbps_damaged_packages — Names of the packages xbps-pkgdb finds fault with
-_xbps_damaged_packages() {
-    { xbps-pkgdb -a 2>&1 || true; } | sed -n 's/^ERROR: \([^: ]*\): .*/\1/p' | sort -u
+# _xbps_faults — "package file" for everything xbps-pkgdb finds fault with
+_xbps_faults() {
+    { xbps-pkgdb -a 2>&1 || true; } | \
+        sed -n 's/^ERROR: \([^: ]*\): \(hash mismatch for\|unexistent file\) \(\/.*[^.]\)\.\{0,1\}$/\1 \3/p' | sort -u
 }
 
 # xbps_install_base — Install essential base packages

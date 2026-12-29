@@ -67,6 +67,7 @@ _adopt_mounted_progress() {
     else
         same_device "$(whole_disk_of "${mounted}")" "${TARGET_DISK:-}" || return 1
     fi
+    checkpoint_adopt_nested "${MOUNTPOINT}" "${dir}" || return 1
     CHECKPOINT_DIR="${dir}"
     export CHECKPOINT_DIR
 }

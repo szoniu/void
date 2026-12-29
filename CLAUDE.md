@@ -619,8 +619,11 @@ an empty file in `/etc` is taken for the user's own and kept even by a package o
   tarball is unpacked over the rest. It therefore stays on the disk until the update is done (`rootfs_remove_tarball`).
   Whether that point is behind us is one question, `xbps_update_done`; past it nothing is ever unpacked over the system.
 - **Later: `xbps_repair_interrupted`** at every new entry to the chroot. Empty files in `/etc` newer than the last checkpoint
-  go, so do the package cache and the repository index, and `xbps-install -f` reinstalls what `xbps-pkgdb -a` finds damaged.
-  Only packages of the interrupted phase: in the others a changed file may be a setting of a finished step.
+  go and their packages are reinstalled, the system is updated (the repository may have moved on since), and
+  `xbps-install -f` mends what `xbps-pkgdb -a` finds damaged. What decides is the ctime of the damaged FILE: one changed
+  before the last checkpoint is a setting of a finished step (zramen, a hidden session file) and is left alone.
+- **`finalize` is written before anything is cleaned up.** `system_finalize` used to clear the checkpoints first; once they
+  were in the right place, a crash at that moment left a finished system that the next run offered to format.
 
 `tests/e2e/xbps-repair.sh` runs both against the real xbps in Docker (a few minutes, no root on the host).
 
@@ -741,6 +744,7 @@ bash tests/test_disk.sh          # Disk planning dry-run with sfdisk
 bash tests/test_checkpoint.sh    # Checkpoint validate + migrate
 bash tests/test_resume.sh        # Resume: scan, LUKS, device names of this boot, wizard
 bash tests/test_progress.sh      # When the disk may be partitioned and when never
+bash tests/test_interrupted.sh    # Packages after a power cut in a later phase (stubs with real xbps messages)
 bash tests/test_install.sh       # install.sh itself: traps, dry run, chroot arguments; void#47
 bash tests/test_multiboot.sh     # Multi-boot OS detection + serialization
 bash tests/test_infer_config.sh  # Config inference from installed system
@@ -756,13 +760,12 @@ bash tests/test_hybrid_gpu.sh    # GPU classification, hybrid setups, NVIDIA gen
 bash tests/test_peripherals.sh   # Peripheral opt-ins, resume recovery, Flatpak wiring
 bash tests/test_system.sh        # Service enablement, sudo drop-in, chroot leftovers
 bash tests/test_live_iso.sh       # Live ISO xbps/tools, gum preselection (real gum in a pty)
-bash tests/test_interrupted.sh    # Packages after a power cut in a later phase (stubs with real xbps messages)
 bash tests/test_secrets.sh        # Password hashes: not in the log, not in argv; log and preset 0600
 bash tests/test_preset_wizard.sh  # Preset skip, way back, package list, GECOS, btrfs layouts, GRUB rootflags
 bash tests/shellcheck.sh         # Static analysis / lint (needs shellcheck)
 ```
 
-All tests are standalone — they do not require root or hardware. They use `DRY_RUN=1` and `NON_INTERACTIVE=1`. The full suite is 24 functional files (1200 assertions) + `shellcheck.sh` (lints all 77 `.sh` files; needs `shellcheck` installed).
+All tests are standalone — they do not require root or hardware. They use `DRY_RUN=1` and `NON_INTERACTIVE=1`. The full suite is 23 functional files (1176 assertions) + `shellcheck.sh` (lints all 75 `.sh` files; needs `shellcheck` installed).
 
 Real disks only in a virtual machine: `tests/e2e/vm.sh` (QEMU, live ISO, any number of disks; their order decides who is `/dev/vda`).
 

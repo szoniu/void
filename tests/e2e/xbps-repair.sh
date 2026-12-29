@@ -74,7 +74,8 @@ cp /target/var/db/xbps/pkgdb-0.38.plist /tmp/pkgdb-full
 in_target 'xbps-install -y sddm'
 # sddm is unpacked, but the package database does not know about it yet
 cp /tmp/pkgdb-full /target/var/db/xbps/pkgdb-0.38.plist
-ALSO=$'etc/wgetrc\nusr/bin/nmcli\netc/pam.d/sddm' damage "${CHECKPOINT_DIR}/users" etc usr var/cache/xbps var/db/xbps
+# The last two are from the first update, damaged by the interrupted step all the same
+ALSO=$'etc/wgetrc\nusr/bin/nmcli\netc/pam.d/sddm\netc/pam.d/system-auth\nusr/bin/ssh' damage "${CHECKPOINT_DIR}/users" etc usr var/cache/xbps var/db/xbps
 in_target 'xbps-install -y sddm' || true
 check "without the repair: broken" "yes" "$([[ -n "$(problems)$(empty_conf)" ]] && echo yes || echo no)"
 in_target xbps_repair_interrupted
@@ -83,5 +84,6 @@ check "every package is whole, except the one changed by a finished step" \
     "ERROR: avahi: hash mismatch for ${changed}. ERROR: avahi: files check FAILED." "$(problems | paste -sd' ' -)"
 check "no empty configuration of a package" "" "$(empty_conf)"
 check "the login of sddm is there" "yes" "$([[ -s /target/etc/pam.d/sddm ]] && echo yes || echo no)"
+check "/etc/pam.d/system-auth is there" "yes" "$([[ -s /target/etc/pam.d/system-auth ]] && echo yes || echo no)"
 check "nothing skipped" "no" "$([[ -s /target/tmp/skipped ]] && echo yes || echo no)"
 if [[ ${BAD} -eq 0 ]]; then echo "ALL PASSED"; else tail -15 /tmp/chroot.log; echo "FAILED"; exit 1; fi

@@ -689,9 +689,8 @@ system_finalize() {
     _enable_service "agetty-tty3"
     _enable_service "udevd"
 
-    # Clean up
-    checkpoint_clear
-    rm -f /tmp/void-installer.conf
+    # Checkpoints and the config stay for now: without them a crash here would leave a
+    # finished system that the next run offers to format. See _do_chroot_phases.
 
     einfo "System finalization complete"
 }

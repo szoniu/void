@@ -101,6 +101,12 @@ assert_eq "disks checkpoint migrated" "true" "$([[ -f "${local_target}/disks" ]]
 assert_eq "rootfs_extract checkpoint migrated" "true" "$([[ -f "${local_target}/rootfs_extract" ]] && echo true || echo false)"
 assert_eq "Old dir removed" "false" "$([[ -d "${TEST_TMPDIR}/checkpoints" ]] && echo true || echo false)"
 
+# Left behind, they came back with every --resume, also after they were found invalid
+CHECKPOINT_DIR="${TEST_TMPDIR}/checkpoints"; mkdir -p "${CHECKPOINT_DIR}" "${MOUNTPOINT}${MOUNTPOINT}${CHECKPOINT_DIR_SUFFIX}"
+touch "${MOUNTPOINT}${MOUNTPOINT}${CHECKPOINT_DIR_SUFFIX}/kernel"
+checkpoint_migrate_to_target
+assert_eq "Those of an older installer in the wrong place are gone" "false" "$([[ -e "${MOUNTPOINT}${MOUNTPOINT%/*}" ]] && echo true || echo false)"
+
 echo ""
 echo "=== Test: checkpoint_migrate idempotency ==="
 
