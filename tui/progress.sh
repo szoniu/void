@@ -70,8 +70,30 @@ _adopt_mounted_progress() {
         same_device "$(whole_disk_of "${mounted}")" "${TARGET_DISK:-}" || return 1
     fi
     checkpoint_adopt_nested "${MOUNTPOINT}" "${dir}" || return 1
+    # A finished system mounted there is not progress: every phase counted as done and
+    # the run ended with "successfully installed" after doing nothing. Checkpoints from
+    # before the disks phase are none either.
+    if [[ -e "${dir}/chroot" || -e "${dir}/finalize" ]]; then return 1; fi
+    local plain="${CHECKPOINT_DIR}"
     CHECKPOINT_DIR="${dir}"
+    if ! _past_disks_phase; then CHECKPOINT_DIR="${plain}"; return 1; fi
     export CHECKPOINT_DIR
+}
+
+# _has_checkpoints — has this installer been at work in the root directory $1?
+_has_checkpoints() {
+    compgen -G "$1${CHECKPOINT_DIR_SUFFIX}/*" >/dev/null
+}
+
+# _refuse_used_root — The manual scheme does not install over an installation of ours
+#
+# It formats nothing, so the checkpoints that are on the partition would count as
+# those of this run: all phases skipped, or the rest of an old installation finished
+# with new settings.
+_refuse_used_root() {
+    [[ "${PARTITION_SCHEME:-auto}" == "manual" && -n "${ROOT_PARTITION:-}" && "${DRY_RUN:-0}" != "1" ]] || return 0
+    with_installed_root "${ROOT_PARTITION}" "${FILESYSTEM:-ext4}" _has_checkpoints || return 0
+    die "${ROOT_PARTITION} holds an installation made by this installer, finished or interrupted, and manual partitioning does not format it. Nothing was changed. To go on with an interrupted one, run ./install.sh --resume. To install over it, format the partition first."
 }
 
 # _detect_and_handle_resume — Check for previous progress and ask user
@@ -81,7 +103,7 @@ _detect_and_handle_resume() {
         # Checkpoints in /tmp are from a run that did not get to the disk, so there
         # is nothing to resume: later ones move to the disk being installed.
         rm -rf "${CHECKPOINT_DIR}"
-        _adopt_mounted_progress && _past_disks_phase || return 1
+        _adopt_mounted_progress || return 1
     fi
 
     # List completed checkpoints for display
@@ -175,6 +197,7 @@ screen_progress() {
 
     # Check for previous progress and handle resume
     if ! _detect_and_handle_resume; then
+        _refuse_used_root
         einfo "Starting fresh installation"
         # Steps skipped in an earlier attempt say nothing about this one
         rm -f "${SKIPPED_LOG}"

@@ -448,6 +448,32 @@ assert_eq "... nor the passphrase it was unlocked with" "rc=0" \
 assert_eq "another disk by mistake, then the right one: still resumes" "${_kept}" \
     "$(RESUME_FOUND_PARTITION=/dev/dysk5 _wizard /dev/inny auto /dev/dysk)"
 
+# _kept_as <other systems> <swap partitions on the disk> [VAR=value known from the installation...]
+_kept_as() {
+    (
+        eval "declare -A DETECTED_OSES=($1)"; swaps="$2"; shift 2
+        unset SWAP_TYPE SWAP_PARTITION PARTITION_SCHEME ESP_REUSE LUKS_PARTITION
+        for v in "$@"; do printf -v "${v%%=*}" '%s' "${v#*=}"; done
+        RESUME_FOUND_PARTITION=/dev/dysk5 ESP_PARTITION=/dev/dysk1 TARGET_DISK=/dev/dysk
+        dialog_msgbox() { :; }
+        lsblk() { case "$*" in "-nsrpo NAME,TYPE "*) echo "$(_partition_to_disk "${*: -1}") disk" ;; "-lnpo PATH,FSTYPE "*) for p in ${swaps}; do echo "${p} swap"; done ;; esac; }
+        resume_remember; if [[ -n "${PRESET_SWAP:-}" ]]; then SWAP_TYPE="${PRESET_SWAP}"; fi
+        _keep_resumed_disk /dev/dysk >/dev/null 2>&1
+        echo "${PARTITION_SCHEME} reuse=${ESP_REUSE:-} swap=${SWAP_TYPE:-}:${SWAP_PARTITION:-}"
+    )
+}
+assert_eq "Windows on the same disk: dual-boot, or GRUB would not look for it" "dual-boot reuse=yes swap=:" "$(_kept_as "[/dev/dysk3]=Windows" "")"
+assert_eq "... only the half-installed Void there: it is not another system" "auto reuse= swap=:" "$(_kept_as "[/dev/dysk5]=Void" "")"
+assert_eq "... another system on another disk: this one was erased as a whole" "auto reuse= swap=:" "$(_kept_as "[/dev/inny3]=Windows" "")"
+# Before the fstab phase nothing says what was chosen, but the auto scheme makes a
+# swap partition only when asked to. The screen that comes next offers what is set here.
+assert_eq "a swap partition the auto scheme has made is offered, not 'none'" "auto reuse= swap=partition:/dev/dysk2" "$(_kept_as "" /dev/dysk2)"
+assert_eq "... next to another system it can be theirs" "dual-boot reuse=yes swap=:" "$(_kept_as "[/dev/dysk3]=Linux" /dev/dysk2)"
+assert_eq "what the installation says about swap wins over a preset" "auto reuse= swap=partition:/dev/dysk2" \
+    "$(PRESET_SWAP=zram _kept_as "" "" SWAP_TYPE=partition SWAP_PARTITION=/dev/dysk2)"
+assert_eq "... also when only the partition is known" "auto reuse= swap=:/dev/dysk9" "$(_kept_as "" /dev/dysk2 SWAP_PARTITION=/dev/dysk9)"
+assert_eq "... and when it says nothing, the preset does" "auto reuse= swap=file:" "$(PRESET_SWAP="file" _kept_as "" "")"
+
 echo "=== Manual partitioning (void#37) ==="
 # _manual <disk> <code of the swap question> <code of the ESP question> <answers...>
 _manual() {

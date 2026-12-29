@@ -171,6 +171,13 @@ _reset; _disk sda sda1:ext4:R1; mkdir -p "${DEV}/sda1/etc"
 assert_eq "nothing: code 2" "2 " "$(_resume)"
 _reset; _disk sda sda1:swap:R1; _install sda1 "" 1
 assert_eq "unsupported filesystem is skipped" "2 " "$(_resume)"
+# A filesystem that cannot be mounted may be the very one that is looked for
+_reset; _disk sda sda1:ext4:R1 sda2:btrfs:R2; mkdir -p "${DEV}/sda1/etc"
+rc=0; try_resume_from_disk >/dev/null 2>&1 || rc=$?
+assert_eq "a partition that cannot be mounted: code 3, not 'nothing found'" "3" "${rc}"
+assert_contains "…naming it" "could not be mounted: /dev/sda2." "${RESUME_PROBLEM}"
+_reset; _disk sda sda1:ext4:R1 sda2:ext4:R2; _install sda2 "" 1
+assert_eq "…and known about when another one is taken" "0 /dev/sda2 /dev/sda1" "$(try_resume_from_disk >/dev/null 2>&1; echo "$? ${RESUME_FOUND_PARTITION} ${RESUME_UNREADABLE:-}")"
 _reset; _disk sda sda1:ext4:R1 sda2:ext4:R2; mkdir -p "${DEV}/sda1"; _install sda2 "" 1
 assert_eq "goes on when the first partition has nothing" "0 /dev/sda2" "$(_resume)"
 
@@ -219,11 +226,22 @@ _reset; _disk sda sda1:vfat:EHOST sda2:ext4:HOST; _install sda2 "" 1
 printf "ROOT_UUID='R2'\n" >> "${DEV}/sda2${CONFIG_ON_TARGET}"
 _disk sdb sdb1:vfat:E1 sdb2:ext4:R2; _install sdb2 "" 1; printf "ROOT_UUID='R2'\n" >> "${DEV}/sdb2${CONFIG_ON_TARGET}"
 assert_eq "a config that belongs to another filesystem is passed over" "0 /dev/sdb2" "$(_resume)"
+# config_save writes '…', but config_load takes "…" as well
+_reset; _disk sda sda1:vfat:E1 sda2:ext4:R1; _install sda2 "" 1
+printf 'ROOT_PARTITION="/dev/sda2"\nESP_PARTITION="/dev/sda1"\nROOT_UUID="R2"\n' >> "${DEV}/sda2${CONFIG_ON_TARGET}"
+assert_eq "…or stopped at later, when it is not in our own spelling" "stop" "$(
+    try_resume_from_disk >/dev/null 2>&1 || { echo stop; exit 0; }
+    config_load "${CONFIG_FILE}" >/dev/null 2>&1; rebase_on_found_partition >/dev/null 2>&1 && echo "goes on" || echo stop)"
 _reset; _disk sda sda2:ext4:R1; _install sda2 "" 1; printf "TARGET_DI" > "${DEV}/sda2${CONFIG_ON_TARGET}"
 assert_eq "half a config (a crash while it was written) is no config" "1 /dev/sda2" "$(_resume)"
 _reset; _disk sda sda2:ext4:R1; _install sda2 "" 1
 printf "TARGET_DISK='/dev/sda'\nHOSTNAME='cut of" > "${DEV}/sda2${CONFIG_ON_TARGET}"
 assert_eq "…also when it is cut off further on" "1 /dev/sda2 no" "$(_resume) $([[ -e "${CONFIG_FILE}" ]] && echo yes || echo no)"
+
+# It is read as root before anybody has said that this is the right disk (void#40)
+_reset; _disk sda sda2:ext4:R1; _install sda2 "" 1; printf 'LOCALE=$(touch %s)\nKEYMAP="`touch %s`"\n' "${T}/ran" "${T}/ran" >> "${DEV}/sda2${CONFIG_ON_TARGET}"
+_resume >/dev/null; config_load "${CONFIG_FILE}" >/dev/null 2>&1 || true
+assert_eq "a command in it does not run" "no" "$([[ -e "${T}/ran" ]] && echo yes || echo no)"
 
 echo "=== Two interrupted installations ==="
 # Choosing another disk in the wizard of --resume leaves the first one on purpose
@@ -269,9 +287,33 @@ assert_eq "two encrypted disks: the first one has nothing, the second is taken" 
 assert_eq "…and the first container is closed again" "/dev/sdb2 ${NAME}" "$(cat "${OPENED}")"
 _reset; _disk sda sda2:crypto_LUKS:L1; mkdir -p "${DEV}/sda2/etc"; echo sda2 > "${T}/answers"
 assert_eq "unlocked, but empty: really nothing" "2 " "$(_resume)"
-_reset; _disk sda sda2:crypto_LUKS:L1; _disk sdb sdb2:ext4:R1; _install sdb2 "" 1
-assert_eq "found without encryption: nobody asks about the other disk" "0 /dev/sdb2 no" \
+_reset; _disk sda sda2:crypto_LUKS:L1; echo sda2 > "${T}/answers"
+rc=0; try_resume_from_disk >/dev/null 2>&1 || rc=$?
+assert_eq "unlocked, but what is inside cannot be mounted: the partition is named, not the closed container" "3 1" \
+    "${rc} $(grep -c 'could not be mounted: /dev/sda2[.]' <<< "${RESUME_PROBLEM}")"
+
+echo "=== An encrypted disk next to an installation that is not encrypted ==="
+# The visible one used to be taken without a word. It can be an old attempt, and the
+# one the user means is behind a passphrase nobody has asked for.
+_both() { _reset; rm -f "${T}/menu"; _disk sda sda2:crypto_LUKS:L1; _install sda2 "" 1; _disk sdb sdb2:ext4:R1; _install sdb2 "" 1; }
+_both; dialog_menu() { printf '%s\n' "$@" > "${T}/menu"; echo "$2"; }
+assert_eq "the visible one comes first and needs no passphrase" "0 /dev/sdb2 no" \
     "$(_resume) $([[ -e "${T}/asked" ]] && echo yes || echo no)"
+assert_contains "…and the menu says what else there is" "look into the encrypted /dev/sda2" "$(cat "${T}/menu" 2>/dev/null)"
+_both; dialog_menu() { echo encrypted; }; echo sda2 > "${T}/answers"
+assert_eq "the encrypted one can be chosen" "0 /dev/mapper/${NAME}" "$(_resume)"
+_both; echo cancel > "${T}/answers"
+rc=0; try_resume_from_disk >/dev/null 2>&1 || rc=$?
+assert_eq "…and when it stays locked, the other one is not taken instead" "3 " "${rc} ${RESUME_FOUND_PARTITION}"
+assert_eq "…nor is it said that there is none" "0" "$(grep -c 'No interrupted installation on the unencrypted' <<< "${RESUME_PROBLEM}" || true)"
+_both; rm -rf "${DEV:?}/sda2"; mkdir -p "${DEV}/sda2/etc"; echo sda2 > "${T}/answers"
+rc=0; try_resume_from_disk >/dev/null 2>&1 || rc=$?
+assert_eq "nothing inside: code 3 with a reason, and it is closed again" "3 1 0" \
+    "${rc} $(grep -c 'inside /dev/sda2' <<< "${RESUME_PROBLEM}") $(wc -l < "${OPENED}")"
+_both; dialog_menu() { echo asked > "${T}/menu"; }
+assert_eq "unattended: the visible one, without a question" "0 /dev/sdb2 no" "$(NON_INTERACTIVE=1 _resume) $([[ -e "${T}/menu" ]] && echo yes || echo no)"
+_both; assert_eq "a dry run opens nothing, so it does not offer to" "0 /dev/sdb2 no" "$(DRY_RUN=1 _resume) $([[ -e "${T}/menu" ]] && echo yes || echo no)"
+unset -f dialog_menu
 
 # ---------------------------------------------------------------------------
 # A right passphrase cannot work while the name belongs to another disk
@@ -346,6 +388,7 @@ assert_eq "own container of the manual scheme, opened by hand under another name
 ln -sf /dev/null "${T}/by-label"
 assert_eq "a link in the config is the device it leads to" "ok" \
     "$(_same_slot "${T}/by-label" /dev/null && echo ok || echo stop)"
+assert_eq "the right number does not excuse a UUID that is not this one" "stop" "$(_rebase _moved /dev/sdb2 ROOT_UUID=R9)"
 assert_eq "a UUID that is not this one does not excuse a wrong number" "stop" "$(_rebase _moved /dev/sdb1 ROOT_UUID=R1)"
 
 echo "=== Dual-boot: the ESP is on another disk ==="
@@ -416,6 +459,44 @@ assert_eq "btrfs without subvolumes: none are created next to it" "btrfs [] snap
 assert_eq "layout known from fstab: kept" "btrfs [@:/:@snapshots:/.snapshots] snapper=yes luks=no: trim=no" \
     "$(_layout /dev/sdb2 btrfs "BTRFS_SUBVOLUMES=@:/:@snapshots:/.snapshots")"
 
+# A subvolume is told by its inode number; here by a file in it
+_is_btrfs_subvolume() { [[ -e "$1/.subvolume" ]]; }
+# _own <answer of the filesystem screen> [leave] — @, @home, the user's own @opt and a plain directory
+_own() {
+    (
+        _reset; _moved; mkdir -p "${DEV}/sdb2/@" "${DEV}/sdb2/@home" "${DEV}/sdb2/${OWN:-@opt}" "${DEV}/sdb2/plain"; touch "${DEV}/sdb2/${OWN:-@opt}/.subvolume"
+        RESUME_FOUND_PARTITION=/dev/sdb2 RESUME_FOUND_FSTYPE=btrfs; unset BTRFS_SUBVOLUMES; resume_remember; BTRFS_SUBVOLUMES="$1"; : > "${T}/said"
+        leave="${2:-}"; dialog_yesno() { printf '%b\n' "$2" > "${T}/said"; [[ -z "${leave}" ]]; }
+        rc=0; resume_keep_layout >/dev/null 2>&1 || rc=$?; echo "${rc} ${BTRFS_SUBVOLUMES}"
+    )
+}
+assert_eq "a subvolume of the user's own is not dropped in silence: back to the screens, with the answer kept" \
+    "1 @:/:@home:/home:@x:/x" "$(_own "@:/:@home:/home:@x:/x")"
+assert_eq "…it is named, a plain directory is not" "1 0" "$(grep -c '^  @opt$' "${T}/said" || true) $(grep -c plain "${T}/said" || true)"
+assert_eq "…also with a hidden name" "1 1" "$(OWN=.x _own "@:/:@home:/home" | cut -c1) $(grep -c '^  [.]x$' "${T}/said" || true)"
+assert_eq "it can belong to another system: left alone when told so" "0 @:/:@home:/home" "$(_own "@:/:@home:/home" leave)"
+assert_eq "named on the screen, it is mounted where the user wants it" "0 @:/:@opt:/opt:@home:/home" "$(_own "@:/:@opt:/opt")"
+assert_eq "a mount point typed in wins over the default one" "0 @:/:@home:/data:@opt:/opt" "$(_own "@:/:@home:/data:@opt:/opt")"
+
+assert_eq "back means back: the summary is not shown" "1 " \
+    "$( source "${SCRIPT_DIR}/tui/summary.sh"; resuming_in_wizard() { return 0; }; resume_keep_layout() { return 1; }; validate_config() { echo shown >&2; }
+        rc=0; out=$(screen_summary 2>&1) || rc=$?; echo "${rc} ${out}" )"
+
+# _swap <partitions of the disk...> — "swap partition" chosen in the wizard
+_swap() {
+    (
+        _reset; _disk sda "$@"; RESUME_FOUND_PARTITION=/dev/sda2 RESUME_FOUND_FSTYPE=ext4 SWAP_TYPE=partition SWAP_PARTITION=""; unset BTRFS_SUBVOLUMES
+        dialog_msgbox() { :; }
+        resume_keep_layout >/dev/null 2>&1; echo "${SWAP_TYPE}:${SWAP_PARTITION}"
+    )
+}
+assert_eq "swap partition: the one that is there" "partition:/dev/sda3" "$(_swap sda2:ext4:R1 sda3:swap:S1)"
+assert_eq "none there: no swap, and not a promise of one" "none:" "$(_swap sda2:ext4:R1)"
+assert_eq "two: nobody can tell which" "none:" "$(_swap sda2:ext4:R1 sda3:swap:S1 sda4:swap:S2)"
+# The installer knows no ext3, and the driver of ext4 mounts it
+_reset; _disk sda sda2:ext3:R1; _install sda2 "" 0
+assert_eq "ext3 goes under a name validate_config accepts" "ext4" "$(try_resume_from_disk >/dev/null 2>&1 || true; echo "${RESUME_FOUND_FSTYPE}")"
+
 echo "=== Encrypted, interrupted between fstab and crypttab ==="
 _inferred() {
     (
@@ -427,6 +508,11 @@ _inferred() {
     )
 }
 assert_eq "still encrypted, and still one disk" "0 luks=yes on /dev/sdc2 disk=/dev/sdc auto" "$(_inferred)"
+
+echo "=== One device or two ==="
+assert_eq "two paths that lead nowhere are not one device" "no" "$(same_device /no/such/a /no/other/b && echo yes || echo no)"
+assert_eq "…nor is a source that is not a path (NFS, ZFS)" "no" "$(same_device "server:/export" /no/such/a && echo yes || echo no)"
+assert_eq "one device under two names" "yes" "$(ln -sfn /dev/null "${T}/link"; same_device "${T}/link" /dev/null && echo yes || echo no)"
 
 echo "=== Partition names ==="
 for p in "/dev/sda2 /dev/sda" "/dev/sdp1 /dev/sdp" "/dev/nvme0n1p3 /dev/nvme0n1" "/dev/nvme0n1 /dev/nvme0n1" \
