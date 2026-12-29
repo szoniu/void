@@ -91,7 +91,7 @@ STUB
 # partx does the same, for the case when partprobe refuses because the ESP is mounted
 sed 's|^\[\[ -z.*|[[ -z "\${KERNEL_BUSY:-}" ]] \|\| exit 1|' "${STUBS}/partprobe" > "${STUBS}/partx"
 sed -i 's|^\[\[ -z.*|[[ -z "\${KERNEL_BUSY:-}\${ESP_MOUNTED:-}" ]] \|\| exit 1|' "${STUBS}/partprobe"
-printf '#!/bin/sh\n[ "$1" = --getss ] && { echo 512; exit 0; }\n[ -z "${KERNEL_BUSY:-}${ESP_MOUNTED:-}" ] || { echo "blockdev: ioctl error on BLKRRPART: Device or resource busy" >&2; exit 1; }\n' > "${STUBS}/blockdev"
+printf '#!/bin/sh\n[ "$1" = --getss ] && { echo 512; exit 0; }\ncase "$1" in --getro) echo 0; exit 0 ;; --setro|--setrw) exit 0 ;; esac\n[ -z "${KERNEL_BUSY:-}${ESP_MOUNTED:-}" ] || { echo "blockdev: ioctl error on BLKRRPART: Device or resource busy" >&2; exit 1; }\n' > "${STUBS}/blockdev"
 chmod +x "${STUBS}"/*
 cleanup_target_disk() { :; }
 wait_for_block_device() { return 0; }
@@ -542,6 +542,7 @@ echo "=== Erasing a whole disk: ERASE for what cannot be looked into ==="
 _erase="menu:Select Target Disk|menu:Partition Scheme|box:WARNING: Existing Operating Systems|type:Confirm Destruction => rc=0 auto esp= root="
 assert_eq "a closed container" "${_erase}" "$(FSTYPES='/dev/dysk1 vfat\n/dev/dysk2 crypto_LUKS\n' _screen /dev/dysk auto ERASE)"
 assert_eq "a system in an open one" "${_erase}" "$(OS_ON=/dev/mapper/cryptroot _screen /dev/dysk auto ERASE)"
+assert_eq "a filesystem that was not shut down properly" "${_erase}" "$(FSTYPES='/dev/dysk1 vfat\n/dev/dysk2 ext4\n' UNREADABLE_PARTITIONS=" /dev/dysk2" _screen /dev/dysk auto ERASE)"
 assert_eq "LVM" "${_erase}" "$(FSTYPES='/dev/dysk2 LVM2_member\n' _screen /dev/dysk auto ERASE)"
 _plain="menu:Select Target Disk|menu:Partition Scheme|ask:WARNING: Data Destruction => rc=0 auto esp= root="
 assert_eq "a system on another disk is not an obstacle" "${_plain}" "$(OS_ON=/dev/dyska2 _screen /dev/dysk auto)"

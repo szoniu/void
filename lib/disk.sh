@@ -416,11 +416,11 @@ disk_get_partition_used_mib() {
         btrfs)
             local tmpdir
             tmpdir=$(mktemp -d) || { echo 0; return 0; }
-            if mount -o ro "${part}" "${tmpdir}" 2>/dev/null; then
+            if mount_untouched "${part}" btrfs "${tmpdir}"; then
                 local used_bytes
                 used_bytes=$(btrfs filesystem usage -b "${tmpdir}" 2>/dev/null \
                     | sed -n 's/^[[:space:]]*Used:[[:space:]]*//p' | head -1) || true
-                umount "${tmpdir}" 2>/dev/null || true
+                release_untouched "${tmpdir}" || true
                 rmdir "${tmpdir}" 2>/dev/null || true
                 if [[ -n "${used_bytes}" ]]; then
                     echo $(( used_bytes / 1024 / 1024 ))
@@ -914,16 +914,26 @@ _device_content() {
 # That is what a run leaves that stopped right after mkfs. btrfs from its top level:
 # @ says nothing about the other subvolumes, and each of them looks like another
 # filesystem, so no -xdev. A search that fails has not proven anything.
+#
+# Two looks: the first writes nothing, and with a file in sight it was the last one.
+# The journal can know of files that are not in their place yet, so "nothing" counts
+# only after it has been replayed.
 _has_no_files() {
-    local mp found rc=0 opts="ro"
-    if [[ "$2" == "btrfs" ]]; then opts="ro,subvolid=5"; fi
+    local mp found="" rc=0 subvol="" look
+    if [[ "$2" == "btrfs" ]]; then subvol="subvolid=5"; fi
     mp=$(mktemp -d "${TMPDIR:-/tmp}/void-look.XXXXXX") || return 1
-    if mount -o "${opts}" "$1" "${mp}" 2>/dev/null; then
+    for look in untouched replayed; do
+        if [[ "${look}" == "untouched" ]]; then
+            mount_untouched "$1" "$2" "${mp}" "${subvol}" || rc=1
+        else
+            mount -o "ro${subvol:+,${subvol}}" "$1" "${mp}" 2>/dev/null || rc=1
+        fi
+        if [[ ${rc} -ne 0 ]]; then break; fi
         found=$(find "${mp}" ! -type d -print -quit 2>/dev/null) || rc=1
-        umount "${mp}" 2>/dev/null || umount -l "${mp}" 2>/dev/null || true
-    else
-        rc=1
-    fi
+        # Still open somewhere, the second look would show what the first one did
+        release_untouched "${mp}" || rc=1
+        if [[ ${rc} -ne 0 || -n "${found}" ]]; then break; fi
+    done
     rmdir "${mp}" 2>/dev/null || true
     [[ ${rc} -eq 0 && -z "${found}" ]]
 }

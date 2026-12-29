@@ -608,6 +608,7 @@ bash tests/test_config.sh        # Config round-trip
 bash tests/test_hardware.sh      # GPU database
 bash tests/test_disk.sh          # Disk planning dry-run z sfdisk
 bash tests/test_checkpoint.sh    # Checkpoint validate + migrate
+bash tests/test_untouched.sh     # Looking at other systems' partitions writes nothing
 bash tests/test_resume.sh        # Resume: skan, LUKS, nazwy dysków po restarcie
 bash tests/test_progress.sh      # Kiedy wolno partycjonować, a kiedy nigdy
 bash tests/test_install.sh       # install.sh: pułapki wyjścia, próba na sucho, argumenty chroota

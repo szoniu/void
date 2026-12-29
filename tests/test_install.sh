@@ -55,6 +55,15 @@ assert_eq "…and does not touch the mounts of a running installation" "0" "$(gr
 out=$(_installer 'chroot_teardown() { echo TEARDOWN; }; _CHROOT_MOUNTED=1; exit 0')
 assert_contains "its own mounts it does clean up" "TEARDOWN" "${out}"
 
+echo "=== Ctrl+C while a partition of somebody else is looked at (void#56) ==="
+# In a subshell, as most looks are. The partition must not stay read-only.
+_look='findmnt() { return 1; }; blockdev() { echo "$*" >> "${OUT}"; [[ "$1" != --getro ]] || echo 0; }; umount() { echo "umount $1" >> "${OUT}"; }
+mount() { kill -INT $$; sleep 1; }; mkdir "${OUT}.dir"; x=$(mount_untouched /dev/x1 ext4 "${OUT}.dir"); echo NOT-STOPPED'
+rm -rf "${T}/look" "${T}/look.dir"; export OUT="${T}/look"
+out=$(TMPDIR="${T}" _installer "${_look}" || true)
+assert_eq "cleanup unmounts it and gives it back" "--getro /dev/x1|--setro /dev/x1|umount ${T}/look.dir|--setrw /dev/x1" "$(paste -sd'|' - < "${T}/look")"
+assert_eq "…and leaves nothing behind" "" "$(find "${T}" -maxdepth 1 \( -name 'void-untouched*' -o -name look.dir \); grep -o NOT-STOPPED <<< "${out}" || true)"
+
 echo "=== The reason for stopping is on the screen ==="
 out=$(_installer 'exec 4>&2; exec 2>>"${LOG_FILE}"; die "the reason"' || true)
 assert_contains "also when stderr goes to the log" "the reason" "${out}"
