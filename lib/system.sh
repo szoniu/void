@@ -295,6 +295,8 @@ _finish_account() {
     fi
     [[ "${home}" == /home/?* ]] || return 0
     home="${SYS_ROOT:-}${home}"
+    # A link in a kept @home leads to a place of his own; its mode is not that of the link
+    [[ ! -L "${home}" ]] || return 0
     # useradd makes the directory with mode 0 as root, and only at the end gives it to the
     # user with HOME_MODE or what UMASK leaves. So what is there counts only if it is his.
     read -r owner mode < <(stat -c '%u %a' "${home}" 2>/dev/null || true) || true
