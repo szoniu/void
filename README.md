@@ -285,6 +285,14 @@ szyfrowany jest **root**, ESP zostaje jawny (tak wymaga UEFI).
 - Hasło **nie jest zapisywane nigdzie** — ani w pliku konfiguracji, ani w logu, ani
   w argumentach procesu. Dlatego `--resume` zapyta o nie ponownie.
 - **Nie ma odzyskiwania.** Zapomniane hasło = utracone dane.
+- **Instalacje sprzed 29.12.2026** mają w `/etc/default/grub` klucz bez końcówki `:/`
+  i przy każdym starcie montują po kolei wszystkie dyski w komputerze, szukając na nich
+  tego pliku. Poprawka (jako root):
+
+  ```bash
+  sed -i 's#rd.luks.key=/boot/luks-keyfile\([ "]\)#rd.luks.key=/boot/luks-keyfile:/\1#' /etc/default/grub
+  grub-mkconfig -o /boot/grub/grub.cfg
+  ```
 - Tryb partycjonowania `manual` nie jest wspierany — tam kontener zakładasz sam.
 
 ### TRIM na zaszyfrowanym dysku (opt-in)

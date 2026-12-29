@@ -646,6 +646,33 @@ LUKS_KEYFILE_TARGET="/nonexistent-keyfile"
 cmdline=$(luks_grub_cmdline)
 assert_contains "cmdline carries rd.luks.uuid" "rd.luks.uuid=1234abcd" "${cmdline}"
 assert_not_contains "no rd.luks.key when the keyfile is absent" "rd.luks.key" "${cmdline}"
+# dracut takes the key from the initramfs only when the part after the colon is "/".
+# Without it a udev rule mounts every block device of the machine, one after another,
+# to look for the file there (void#53).
+LUKS_KEYFILE_TARGET=$(mktemp)
+assert_eq "the keyfile is looked for in the initramfs, not on every disk" \
+    "rd.luks.uuid=${cmdline#rd.luks.uuid=} rd.luks.key=${LUKS_KEYFILE_TARGET}:/" "$(luks_grub_cmdline)"
+# The same through dracut's own parser, where it is installed: no rule that probes
+# devices, and the key registered for the initramfs itself.
+_keydev=/usr/lib/dracut/modules.d/70crypt/parse-keydev.sh
+if [[ -r "${_keydev}" ]]; then
+    _kd=$(mktemp -d)
+    (
+        cmdline=$(luks_grub_cmdline)
+        getargbool() { return 0; }; info() { :; }; warn() { echo "$*"; }; udevmatch() { return 1; }
+        getargs() { tr ' ' '\n' <<< "${cmdline}" | sed -n "s/^$1=//p"; }; getarg() { getargs "$1"; }
+        splitsep() { IFS="$1" read -r keypath keydev luksdev <<< "$2"; }
+        # shellcheck disable=SC1090
+        source <(sed "s|/etc/udev/rules.d|${_kd}|; s|/tmp/luks.keys|${_kd}/luks.keys|" "${_keydev}")
+    )
+    assert_eq "dracut reads it as a key in the initramfs" "*:/:${LUKS_KEYFILE_TARGET}" "$(cat "${_kd}/luks.keys" 2>/dev/null || true)"
+    assert_eq "…and probes no device for it" "0" "$(cat "${_kd}/65-luks-keydev.rules" 2>/dev/null | grep -c 'probe-keydev' || true)"
+    rm -rf "${_kd}"
+else
+    echo "  SKIP: dracut is not installed here — its parser was not asked"
+fi
+rm -f "${LUKS_KEYFILE_TARGET}"
+LUKS_KEYFILE_TARGET="/nonexistent-keyfile"
 
 LUKS_ENABLED="no"
 assert_eq "no cmdline when LUKS is off" "" "$(luks_grub_cmdline)"

@@ -401,6 +401,8 @@ docelowy okablowuje `lib/luks.sh` (faza chroot, po kernelu a przed bootloaderem)
   `/boot`, initramfs pytałby ponownie o roota). Jest bezpieczny **tylko** dlatego,
   że initramfs leży na zaszyfrowanym roocie — `_luks_keyfile_is_safe()` odmawia,
   gdy `BOOT_PARTITION` jest ustawione (osobny, niezaszyfrowany `/boot`).
+- **`rd.luks.key` musi się kończyć na `:/`** (void#53): dopiero to znaczy „klucz leży w initramfs”. Bez tego
+  dracut zakłada regułę udev, która przy starcie montuje każde urządzenie blokowe, także cudze, w poszukiwaniu pliku.
 - **Kolejność w planie jest krytyczna:** `luksFormat` → `luksOpen` → `mkfs`.
   mkfs przed otwarciem kontenera nadpisałby nagłówek LUKS.
 - **TRIM na zaszyfrowanym roocie jest OPT-IN** (`LUKS_ALLOW_DISCARDS`, domyślnie
@@ -759,7 +761,11 @@ tests/e2e/vm.sh live target other shared && tests/e2e/vm.sh upload
 tests/e2e/vm.sh ssh bash /root/void/tests/e2e/guest.sh other     # somebody else's system on "other"
 tests/e2e/vm.sh ssh bash /root/void/tests/e2e/guest.sh steps     # void#44-#48 step by step
 tests/e2e/two-disks.sh ext4      # whole installer, power cut, disks swapped, --resume (also: luks)
+tests/e2e/luks-boot.sh           # encrypted install up to GRUB, then cold starts from the disk (void#53)
 ```
+
+On a host without systemd QEMU runs in a Docker container: `tests/e2e/vm.sh image` once.
+Nothing to install, no membership in the `kvm` group. `VM_DIR`, `VM_NAME` and `SSH_PORT` keep machines of several sessions apart.
 
 ## Known patterns and pitfalls
 
