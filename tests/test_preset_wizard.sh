@@ -304,8 +304,8 @@ _account() {
 USERNAME="maciej" USER_FULLNAME="Maciej Szostak"
 assert_eq "useradd dostaje pełne imię jako jeden argument" \
     "[useradd][-m][-G][wheel][-s][/bin/bash][-c][Maciej Szostak][maciej]" "$(_account 0)"
-assert_eq "konto z przerwanej instalacji dostaje imię przez usermod" \
-    "[usermod][-c][Maciej Szostak][maciej]" "$(_account 1)"
+assert_eq "konto z przerwanej instalacji dostaje grupy, powłokę i imię przez usermod" \
+    "[usermod][-G][wheel][-s][/bin/bash][-c][Maciej Szostak][maciej]" "$(_account 1)"
 USER_FULLNAME=""
 assert_eq "bez pełnego imienia: useradd bez -c" \
     "[useradd][-m][-G][wheel][-s][/bin/bash][maciej]" "$(_account 0)"
@@ -340,7 +340,7 @@ _btrfs_mounts() {
 
 BTRFS_SUBVOLUMES="@:/:@home:/home"
 assert_eq "układ @/@home: utworzony i zamontowany" \
-    "mount /dev/fake2 T|create @|create @home|umount|mount -o subvol=@,compress=zstd,noatime /dev/fake2 T|mount -o subvol=@home,compress=zstd,noatime /dev/fake2 T/home
+    "mount /dev/fake2 T|create @|create @home|umount|mount -o subvol=@,compress=zstd,noatime /dev/fake2 T|mount --make-private T|mount -o subvol=@home,compress=zstd,noatime /dev/fake2 T/home
 układ=[@:/:@home:/home]" "$(_btrfs_mounts 0)"
 
 # Zmienna nieustawiona znaczy to samo co w config_load i fstab: układ domyślny.
@@ -354,10 +354,10 @@ subvol=@," "$(_unset_mount)"
 
 BTRFS_SUBVOLUMES=""
 assert_eq "pusty układ: root bez subvol=, nic nie powstaje" \
-    "mount /dev/fake2 T|umount|mount -o compress=zstd,noatime /dev/fake2 T
+    "mount /dev/fake2 T|umount|mount -o compress=zstd,noatime /dev/fake2 T|mount --make-private T
 układ=[]" "$(_btrfs_mounts 0)"
 assert_eq "pusty układ, ale @ przygotował użytkownik: montowane @ i zapisane w układzie" \
-    "mount /dev/fake2 T|umount|mount -o subvol=@,compress=zstd,noatime /dev/fake2 T
+    "mount /dev/fake2 T|umount|mount -o subvol=@,compress=zstd,noatime /dev/fake2 T|mount --make-private T
 układ=[@:/]" "$(_btrfs_mounts 1)"
 
 # Drugi przebieg w tej samej sesji: root jest już zamontowany, a plik

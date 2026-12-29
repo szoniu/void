@@ -266,6 +266,7 @@ out=$( unset SWAP_PARTITION ESP_PARTITION; TARGET_DISK=/dev/known; printf "SWAP_
 assert_eq "partitions from the file are not taken over" "unset /dev/known UTC" "${out}"
 
 echo "=== Summary when an installation is being continued (void#48) ==="
+DIALOG_CMD=gum    # its countdown is a dialog_gauge; the other one needs a terminal
 # _summary <found partition> — the questions asked, then the filesystem it ends with
 _summary() {
     (
@@ -287,6 +288,19 @@ assert_eq "dual-boot: a system inside the container being formatted is not 'pres
     said=$( { screen_summary >/dev/null 2>&1; } 3>&1 )
     echo "$(grep -c Debian <<< "${said}" || true) $(grep -c Fedora <<< "${said}" || true)" )"
 assert_eq "a new installation is confirmed as before" "Installation Summary|WARNING|type: Confirm Installation ext4" "$(_summary "")"
+
+echo "=== Wi-Fi without the wizard (void#56) ==="
+# _offer <non-interactive> <works at try number> — how often the screen was shown
+_offer() { ( eval "$(sed -n '/^offer_network() {/,/^}/p' "${SCRIPT_DIR}/install.sh")"; NON_INTERACTIVE="$1" DRY_RUN=0; n=0
+             eval "screen_wifi_config() { n=\$(( n + 1 )); [[ \${n} -ge $2 ]]; }"
+             offer_network && echo "${n}" ); }
+assert_eq "works at once" "1" "$(_offer 0 1)"
+assert_eq "a wrong passphrase: once more" "2" "$(_offer 0 2)"
+assert_eq "three times at the most, then preflight decides" "3" "$(_offer 0 9)"
+assert_eq "nobody there: not asked" "0" "$(_offer 1 1)"
+# Every way to the phases that does not lead through the wizard
+assert_eq "--install and both ways of --resume ask before the phases" "3 3" "$(sed -n '/^main() {/,/^}/p' "${SCRIPT_DIR}/install.sh" | \
+    awk '$1 == "offer_network" { o++; last = NR } $1 == "screen_progress" && last == NR - 1 { p++ } END { print o, p }')"
 
 echo "=== The target has to be a disk one can erase ==="
 # _problem <type> <ro> <mount point> [scheme]

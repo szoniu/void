@@ -233,15 +233,17 @@ _gum_ask() {
     return "${rc}"
 }
 
-# _gum_read_key [characters] [seconds] — Print the key pressed, nothing for Enter
+# _gum_read_key [characters] [seconds] — Print the key pressed, nothing for Enter.
+# Fails when there is no terminal to read from (or the time is up): that is no Enter.
 #
 # In a subshell, always called as $( ): on Ctrl-C bash puts back the terminal that
 # `read -s` has found, and in the main shell it does so after the exit trap. The
 # terminal was left without echo then. The same goes for _gum_drain_tty.
 _gum_read_key() {
-    local key=""
-    IFS= read -rsn"${1:-1}" ${2:+-t "$2"} key </dev/tty 2>/dev/null || true
+    local key="" rc=0
+    IFS= read -rsn"${1:-1}" ${2:+-t "$2"} key </dev/tty 2>/dev/null || rc=1
     printf '%s' "${key}"
+    return "${rc}"
 }
 
 # Backtitle bar at top of screen — matches dialog's backtitle
@@ -293,11 +295,11 @@ dialog_msgbox() {
         # Read keypress, filtering out terminal escape responses (OSC 11, CPR)
         while true; do
             local _key=""
-            _key=$(_gum_read_key)
+            _key=$(_gum_read_key) || true
             if [[ "${_key}" == $'\e' ]]; then
                 # Check if more bytes follow (= escape sequence, not standalone ESC)
                 local _seq=""
-                _seq=$(_gum_read_key 20 0.05)
+                _seq=$(_gum_read_key 20 0.05) || true
                 if [[ -z "${_seq}" ]]; then
                     # Standalone ESC — user pressed ESC
                     return 1
@@ -339,20 +341,28 @@ dialog_yesno() {
             # All retries exhausted by phantom ESC — fallback to plain prompt
             _gum_drain_tty
             stty echo </dev/tty 2>/dev/null || true
-            local _key=""
-            while true; do
+            # Enter is the default and Esc goes back, as in the window. Both used to mean
+            # "no", which turned the encryption of the disk off (void#56).
+            local _key="" _seq _answer=""
+            while [[ -z "${_answer}" ]]; do
                 if [[ "${default}" == "defaultno" ]]; then
-                    printf '  [y]es / [N]o: ' >/dev/tty
+                    printf '  [y]es / [N]o (ESC to go back): ' >/dev/tty
                 else
-                    printf '  [Y]es / [N]o: ' >/dev/tty
+                    printf '  [Y]es / [n]o (ESC to go back): ' >/dev/tty
                 fi
-                _key=$(_gum_read_key)
+                _key=$(_gum_read_key) || { _answer=128; break; }
                 echo "" >/dev/tty
                 case "${_key}" in
-                    [Yy]) stty -echo </dev/tty 2>/dev/null || true; return 0 ;;
-                    [Nn]|$'\e'|"") stty -echo </dev/tty 2>/dev/null || true; return 1 ;;
+                    [Yy]) _answer=0 ;;
+                    [Nn]) _answer=1 ;;
+                    "")   if [[ "${default}" == "defaultno" ]]; then _answer=1; else _answer=0; fi ;;
+                    # As in dialog_msgbox: with more bytes behind it, it is not the key
+                    $'\e') _seq=$(_gum_read_key 20 0.05) || true
+                           if [[ -z "${_seq}" ]]; then _answer=128; fi ;;
                 esac
             done
+            stty -echo </dev/tty 2>/dev/null || true
+            return "${_answer}"
         fi
         # ESC/Ctrl+C/abort → return 128 (distinguishable from No=1)
         [[ ${_gum_rc} -ne 0 ]] && return 128

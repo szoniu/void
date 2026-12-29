@@ -680,6 +680,32 @@ assert_eq "mounting switches the swap on" "swapon /dev/testdisk2" "$(_swap_cmds 
 assert_eq "mounting again (resume) does not repeat swapon" "" "$(_swap_cmds active swap mount_filesystems)"
 
 echo ""
+echo "=== An account a power cut has left half made (void#56) ==="
+AT=$(mktemp -d)
+# _half <group line> [commands] — what is called, then the file from /etc/skel
+_half() {
+    ( export SYS_ROOT="${AT}/root"; rm -rf "${SYS_ROOT}"; mkdir -p "${SYS_ROOT}/etc/skel" "${SYS_ROOT}/home"; echo setting > "${SYS_ROOT}/etc/skel/.bashrc"
+      USERNAME=jan USER_FULLNAME="" USER_GROUPS=wheel ROOT_PASSWORD_HASH=x USER_PASSWORD_HASH=x PASSWD_FILE="${AT}/passwd" GROUP_FILE="${AT}/group"
+      printf 'root:x:0:0::/root:/bin/bash\njan:x:%s:Jan:/home/jan:/bin/bash\n' "${IDS:-1000:1000}" > "${PASSWD_FILE}"
+      printf 'wheel:x:10:\n%s' "$1" > "${GROUP_FILE}"; Z="${AT}/calls"; : > "${Z}"
+      _set_password_hash() { :; }; _configure_sudo_wheel() { :; }; xbps-install() { :; }; getent() { :; }; try() { shift; "$@"; }
+      id() { local i="${IDS:-1000}"; echo "${i%%:*}"; }; die() { echo "DIED $*" >> "${Z}"; exit 1; }
+      usermod() { echo "usermod $*" >> "${Z}"; }; groupadd() { echo "groupadd $*" >> "${Z}"; }; chown() { echo "chown ${*//${AT}/T}" >> "${Z}"; }; eval "${2:-}"
+      system_create_users >/dev/null 2>&1; : ) || true
+    cat "${AT}/calls" "${AT}/root/home/jan/.bashrc" 2>/dev/null || true
+}
+assert_eq "no group and no home directory: both are made" \
+    "usermod -G wheel -s /bin/bash jan|groupadd -g 1000 jan|chown -R 1000:1000 T/root/home/jan|setting" "$(_half '' | paste -sd'|' -)"
+assert_eq "a file cut off at zero is written again, the group is there" \
+    "usermod -G wheel -s /bin/bash jan|chown -R 1000:1000 T/root/home/jan|setting" \
+    "$(_half $'jan:x:1000:\n' 'mkdir -p "${SYS_ROOT}/home/jan"; : > "${SYS_ROOT}/home/jan/.bashrc"' | paste -sd'|' -)"
+_half $'jan:x:1000:\n' 'mkdir -p "${SYS_ROOT}/home/jan"; chmod 711 "${SYS_ROOT}/home/jan"' >/dev/null
+assert_eq "the mode of a home directory that exists stays" "711" "$(stat -c %a "${AT}/root/home/jan")"
+_half '' 'echo "HOME_MODE 0700" > "${SYS_ROOT}/etc/login.defs"' >/dev/null
+assert_eq "a new one gets the mode useradd would give it" "700" "$(stat -c %a "${AT}/root/home/jan")"
+assert_eq "an account of the system is not taken over" "DIED 'jan' is a system account of Void - choose another user name" "$(IDS=22:22 _half '')"
+rm -rf "${AT}"
+
 echo "=== Results ==="
 echo "Passed: ${PASS}"
 echo "Failed: ${FAIL}"

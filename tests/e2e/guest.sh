@@ -253,6 +253,17 @@ touch "${MOUNTPOINT}${CHECKPOINT_DIR_SUFFIX}/finalize"
 ok "finished: not any more" 1 "$(step _adopt)"
 rm "${MOUNTPOINT}${CHECKPOINT_DIR_SUFFIX}/finalize"; _unplug
 
+echo "=== An account the power cut has left half made (void#56) ==="
+# The real useradd and its files; a user of this live system that nobody else has
+useradd -m -s /bin/bash e2ejan; sed -i '/^e2ejan:/d' /etc/group /etc/gshadow; rm -rf /home/e2ejan
+_account() { USERNAME=e2ejan USER_FULLNAME="Jan Probny" USER_GROUPS=wheel,audio ROOT_PASSWORD_HASH="" USER_PASSWORD_HASH=""
+             xbps-install() { :; }; _configure_sudo_wheel() { :; }; system_create_users; }
+ok "goes on with it" 0 "$(step _account)"
+ok "home directory, its owner and mode as useradd makes them" "e2ejan:e2ejan $(useradd -m e2eref; stat -c %a /home/e2eref) yes" \
+    "$(stat -c '%U:%G %a' /home/e2ejan) $(cmp -s /home/e2ejan/.bash_profile /home/e2eref/.bash_profile && echo yes)"
+ok "in the groups, and can log in" "/home/e2ejan audio e2ejan wheel" "$(su - e2ejan -c 'pwd; id -Gn | tr " " "\n" | sort' | paste -sd' ' -)"
+userdel -r e2ejan 2>/dev/null || true; userdel -r e2eref 2>/dev/null || true
+
 echo "=== A filesystem that cannot be mounted (void#55) ==="
 dd if=/dev/zero of="${TARGET}2" bs=4096 seek=1 count=1 conv=notrunc status=none; sync; udevadm settle
 _passphrase "none of them"

@@ -990,6 +990,12 @@ Nothing to install, no membership in the `kvm` group. `VM_DIR`, `VM_NAME` and `S
   (`_os_releases`), not by a list of names: Debian has its root in `@rootfs`, Fedora in `root`. A read error there means
   "unknown", never "nothing". os-prober itself only uses `grub-mount`, which
   does not write.
+- **An account that exists is not a finished one** (void#56): `useradd` writes `/etc/passwd` to the disk at once, the group
+  and `/home/<user>` follow. After a power cut in between `--resume` finishes the rest (`_finish_account`).
+- **The mounted root is made private** (`_keep_mounts_here`) before anything is mounted below it: under systemd some twenty
+  services of the live medium get copies of all mounts and keep the disk, and the LUKS container, busy.
+- **Esc on a question goes back** (exit code over 1), it is never "no": on the encryption screen it left the disk
+  unencrypted. The plain question without gum follows the same rule, Enter is the default there, and no terminal is no consent.
 - **os-prober mount/unmount cycle**: For accurate GRUB dual-boot detection, other OS partitions must be mounted before `grub-mkconfig`. The installer mounts detected OS partitions read-only in `/mnt/osprober-*`, runs grub-mkconfig, then unmounts them. Missing this step causes os-prober to miss Windows/Linux entries.
 - **`blkid` parsing without `eval`**: The ESP detection code in `hardware.sh` parses `blkid -o export` output line-by-line using `read` and `case` instead of `eval` — safe against injection via partition labels.
 - **Secure Boot shim download requires network**: `_setup_shim()` downloads shim RPM from Fedora koji. If network fails in chroot, `try` provides recovery. The shim is extracted with `bsdtar` (libarchive, in Void base).
