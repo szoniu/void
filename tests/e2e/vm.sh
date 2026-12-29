@@ -6,12 +6,16 @@
 #   vm.sh copy <disk> <new disk>   copy-on-write copy of a disk
 #   vm.sh live <disk>...           start the live ISO; the first disk is /dev/vda,
 #                                  the second /dev/vdb — swap them to change names
+#   vm.sh disk <disk>...           cold start from the first disk, with the firmware
+#                                  settings the last live session left behind
 #   vm.sh ssh [command]            root in the machine
 #   vm.sh upload [repo]            copy the installer to /root/void in the machine
 #   vm.sh stop                     pull the plug (no shutdown in the guest)
+#   vm.sh image                    once, on a host without systemd: Docker image with QEMU
 #
 # Everything lives in $VM_DIR (disks are files) and listens on 127.0.0.1 only.
-# Partitioning always happens inside the machine, never on the host's disks.
+# Partitioning always happens inside the machine, never on the host's disks. QEMU
+# runs as a systemd user unit, or in a Docker container where there is no systemd.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -32,11 +36,33 @@ SSH_OPTS=(-i "${VM_DIR}/id_vm" -p "${SSH_PORT}" -o IdentitiesOnly=yes -o BatchMo
 die() { echo "vm.sh: $*" >&2; exit 1; }
 
 first_of() { local f; for f in "$@"; do if [[ -e "${f}" ]]; then echo "${f}"; return 0; fi; done; die "none of: $*"; }
+# In a container QEMU listens on all of ITS addresses; Docker publishes the port on
+# 127.0.0.1 of the host only.
+if command -v systemctl >/dev/null; then DOCKER=0 LISTEN=127.0.0.1; else DOCKER=1 LISTEN=""; fi
 qemu() { command -v qemu-system-x86_64 || first_of /usr/libexec/qemu-kvm; }
-ovmf() { first_of "/usr/share/edk2/ovmf/OVMF_$1.fd" "/usr/share/OVMF/OVMF_$1.fd" "/usr/share/edk2/x64/OVMF_$1.4m.fd"; }
+ovmf() {
+    if [[ ${DOCKER} -eq 1 ]]; then echo "/usr/share/edk2/ovmf/OVMF_$1.fd"; return; fi
+    first_of "/usr/share/edk2/ovmf/OVMF_$1.fd" "/usr/share/OVMF/OVMF_$1.fd" "/usr/share/edk2/x64/OVMF_$1.4m.fd"
+}
 # The name goes into a path and into QEMU options, where a comma separates fields
 disk() { [[ "${1:-}" =~ ^[a-z0-9-]{1,10}$ ]] || die "disk name: up to 10 of a-z 0-9 -"; echo "${VM_DIR}/$1.qcow2"; }
-running() { systemctl --user is-active --quiet "${NAME}.service"; }
+# Only our own machine, by its name — never a match on "qemu"
+running() {
+    if [[ ${DOCKER} -eq 1 ]]; then [[ "$(docker inspect -f '{{.State.Running}}' "${NAME}" 2>/dev/null)" == true ]]
+    else systemctl --user is-active --quiet "${NAME}.service"; fi
+}
+# tool <command...> — a QEMU tool from the host or from the image
+tool() {
+    if [[ ${DOCKER} -eq 0 ]]; then "$@"; return; fi
+    docker run --rm --network none --user "$(id -u):$(id -g)" -v "${VM_DIR}:${VM_DIR}" -w "${VM_DIR}" "${NAME}" "$@"
+}
+image() {
+    [[ ${DOCKER} -eq 1 ]] || die "there is systemd here, QEMU from a package is enough"
+    docker build -q -t "${NAME}" - <<'IMAGE'
+FROM docker.io/library/fedora:latest
+RUN dnf -y install --setopt=install_weak_deps=False qemu-system-x86-core qemu-img edk2-ovmf && dnf clean all
+IMAGE
+}
 
 setup() {
     mkdir -p "${VM_DIR}"; cd "${VM_DIR}"
@@ -55,12 +81,14 @@ setup() {
     echo "ready: ${VM_DIR}"
 }
 
-live() {
+start() {   # live|disk <disk>...
+    local mode="$1"; shift
     running && die "already running (vm.sh stop)"
-    [[ -w /dev/kvm ]] || die "no access to /dev/kvm"
+    # In a container the group comes with --group-add
+    [[ -w /dev/kvm || ( ${DOCKER} -eq 1 && -e /dev/kvm ) ]] || die "no access to /dev/kvm"
     [[ $# -gt 0 ]] || die "which disks?"
     cd "${VM_DIR}"
-    cp "$(ovmf VARS)" vars.fd; chmod u+w vars.fd
+    if [[ "${mode}" == live || ! -f vars.fd ]]; then tool cat "$(ovmf VARS)" > vars.fd; fi
 
     # shellcheck disable=SC2054  # commas belong to QEMU options
     local -a q=(
@@ -68,11 +96,13 @@ live() {
         -drive "if=pflash,format=raw,readonly=on,file=$(ovmf CODE)"
         -drive "if=pflash,format=raw,file=${VM_DIR}/vars.fd"
         -device virtio-rng-pci -display none
-        -netdev "user,id=n0,hostfwd=tcp:127.0.0.1:${SSH_PORT}-:22" -device virtio-net-pci,netdev=n0
+        -netdev "user,id=n0,hostfwd=tcp:${LISTEN}:${SSH_PORT}-:22" -device virtio-net-pci,netdev=n0
         -chardev "socket,id=s0,path=${VM_DIR}/serial.sock,server=on,wait=off,logfile=${VM_DIR}/serial.log"
         -serial chardev:s0
-        -cdrom "${VM_DIR}/${LIVE_ISO}" -kernel "${VM_DIR}/vmlinuz" -initrd "${VM_DIR}/initrd" -append "${LIVE_CMDLINE}"
     )
+    if [[ "${mode}" == live ]]; then
+        q+=(-cdrom "${VM_DIR}/${LIVE_ISO}" -kernel "${VM_DIR}/vmlinuz" -initrd "${VM_DIR}/initrd" -append "${LIVE_CMDLINE}")
+    fi
     local d file n=0
     for d in "$@"; do
         file=$(disk "${d}")
@@ -84,10 +114,22 @@ live() {
     done
 
     rm -f serial.sock serial.log
-    systemctl --user reset-failed "${NAME}.service" 2>/dev/null || true
-    systemd-run --user --quiet --collect --unit="${NAME}" "${LIMITS[@]}" -- "$(qemu)" "${q[@]}"
+    if [[ ${DOCKER} -eq 1 ]]; then
+        docker rm "${NAME}" >/dev/null 2>&1 || true
+        # The guest pings to see whether there is a network; QEMU passes that on only
+        # when its group may open a ping socket.
+        docker run -d --init --name "${NAME}" -p "127.0.0.1:${SSH_PORT}:${SSH_PORT}" \
+            --sysctl net.ipv4.ping_group_range="0 2147483647" --user "$(id -u):$(id -g)" \
+            --group-add "$(stat -c %g /dev/kvm)" --device /dev/kvm --cpus "${CPUS}" --cpu-shares 200 \
+            --memory 5g --memory-swap 5g -v "${VM_DIR}:${VM_DIR}" -w "${VM_DIR}" "${NAME}" qemu-system-x86_64 "${q[@]}" >/dev/null
+    else
+        systemctl --user reset-failed "${NAME}.service" 2>/dev/null || true
+        systemd-run --user --quiet --collect --unit="${NAME}" "${LIMITS[@]}" -- "$(qemu)" "${q[@]}"
+    fi
     sleep 2
-    running || { journalctl --user -u "${NAME}" -n 20 --no-pager >&2; die "QEMU did not start"; }
+    running || { if [[ ${DOCKER} -eq 1 ]]; then docker logs --tail 20 "${NAME}" >&2
+                 else journalctl --user -u "${NAME}" -n 20 --no-pager >&2; fi; die "QEMU did not start"; }
+    if [[ "${mode}" == disk ]]; then echo "cold start: $*"; return 0; fi
 
     python3 "${HERE}/konsola.py" "${VM_DIR}/serial.sock" "${VM_DIR}/id_vm.pub" root voidlinux
     for n in $(seq 1 30); do
@@ -95,6 +137,15 @@ live() {
         sleep 1
     done
     die "SSH does not answer"
+}
+
+stop() {
+    if running; then
+        if [[ ${DOCKER} -eq 1 ]]; then docker kill -s KILL "${NAME}" >/dev/null
+        else systemctl --user kill -s KILL "${NAME}.service"; fi
+    fi
+    for _ in $(seq 1 20); do running || return 0; sleep 0.5; done
+    die "still running"
 }
 
 upload() {
@@ -108,13 +159,14 @@ cmd="${1:-}"
 if [[ $# -gt 0 ]]; then shift; fi
 case "${cmd}" in
     setup)  setup ;;
-    new)    f=$(disk "$1"); rm -f "${f}"; qemu-img create -q -f qcow2 "${f}" "${2:?GB}G" ;;
-    copy)   f=$(disk "$2"); rm -f "${f}"; qemu-img create -q -f qcow2 -F qcow2 -b "$(disk "$1")" "${f}" ;;
-    live)   live "$@" ;;
+    image)  image ;;
+    new)    f=$(disk "$1"); rm -f "${f}"; tool qemu-img create -q -f qcow2 "${f}" "${2:?GB}G" ;;
+    copy)   f=$(disk "$2"); rm -f "${f}"; tool qemu-img create -q -f qcow2 -F qcow2 -b "$(disk "$1")" "${f}" ;;
+    live)   start live "$@" ;;
+    disk)   start disk "$@" ;;
     ssh)    exec ssh "${SSH_OPTS[@]}" root@127.0.0.1 "$@" ;;
     tty)    exec ssh -tt "${SSH_OPTS[@]}" root@127.0.0.1 "$@" ;;
     upload) upload "$@" ;;
-    stop)   if running; then systemctl --user kill -s KILL "${NAME}.service"; fi
-            for _ in $(seq 1 20); do running || exit 0; sleep 0.5; done; die "still running" ;;
-    *)      sed -n '2,16p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
+    stop)   stop ;;
+    *)      sed -n '2,18p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
 esac

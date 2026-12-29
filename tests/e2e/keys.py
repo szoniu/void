@@ -41,6 +41,9 @@ def main():
 
     seen, end, code = b"", time.time() + a.t, 124
     entered = 0  # when Enter was sent and nothing has come back since
+    # A text box redraws itself with every blink of its cursor: the same text over
+    # and over is as good as silence
+    recent, changed = [], time.time()
     while time.time() < end:
         if select.select([fd], [], [], 0.7)[0]:
             try:
@@ -55,11 +58,13 @@ def main():
             sys.stdout.flush()
             seen += text
             if text.strip():  # not just the echo of our own Enter
-                entered = 0
+                if text.strip() not in recent:
+                    recent, changed, entered = (recent + [text.strip()])[-4:], time.time(), 0
             if until and until.search(seen):
                 code = 0
                 break
-            continue
+            if time.time() - changed < 1.5:
+                continue
         # Quiet for a moment: the dialog is drawn and waits
         if entered and time.time() - entered > 3:
             # The installer drops keys pressed before a dialog is ready
@@ -67,7 +72,7 @@ def main():
             entered = time.time()
         for pattern, answer in keys:
             if pattern.search(seen):
-                seen = b""
+                seen, recent, changed = b"", [], time.time()
                 for c in answer:          # one by one, like a person
                     os.write(fd, bytes([c]))
                     time.sleep(0.03)

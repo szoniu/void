@@ -754,7 +754,11 @@ tests/e2e/vm.sh live target other shared && tests/e2e/vm.sh upload
 tests/e2e/vm.sh ssh bash /root/void/tests/e2e/guest.sh other     # somebody else's system on "other"
 tests/e2e/vm.sh ssh bash /root/void/tests/e2e/guest.sh steps     # void#44-#48 step by step
 tests/e2e/two-disks.sh ext4      # whole installer, power cut, disks swapped, --resume (also: luks)
+tests/e2e/luks-boot.sh           # encrypted install up to GRUB, then cold starts from the disk (void#53)
 ```
+
+On a host without systemd (void-oneau) QEMU runs in a Docker container: `VM_NAME=vm-void tests/e2e/vm.sh image` once.
+Nothing to install, no membership in the `kvm` group. `VM_DIR`, `VM_NAME` and `SSH_PORT` keep machines of several sessions apart.
 
 ## Known patterns and pitfalls
 
