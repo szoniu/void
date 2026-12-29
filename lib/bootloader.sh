@@ -176,6 +176,8 @@ DUALEOF
 # _mount_other_oses_for_osprober — Temporarily mount detected OS partitions
 # so os-prober can find them during grub-mkconfig
 _mount_other_oses_for_osprober() {
+    # From an earlier try: found mounted below, they would never be unmounted
+    if declare -p _OSPROBER_MOUNTS >/dev/null 2>&1; then _unmount_osprober_mounts; fi
     declare -ga _OSPROBER_MOUNTS=()
 
     # Nothing to do if no other OSes detected
@@ -200,7 +202,13 @@ _mount_other_oses_for_osprober() {
         local mpoint="/mnt/osprober-${partname}"
         mkdir -p "${mpoint}"
 
-        if mount_untouched "${part}" "$(blkid -s TYPE -o value "${part}" 2>/dev/null || true)" "${mpoint}"; then
+        # Without its filesystem nobody knows how to leave the journal alone
+        local fstype
+        fstype=$(blkid -s TYPE -o value "${part}" 2>/dev/null) || fstype=""
+        # The default subvolume of a btrfs, also with the system in another one: os-prober
+        # would write an entry for that without its subvolume, and it would not start. No
+        # entry and a warning (_verify_grub_config) is better.
+        if [[ -n "${fstype}" ]] && mount_untouched "${part}" "${fstype}" "${mpoint}"; then
             _OSPROBER_MOUNTS+=("${mpoint}")
             einfo "  Mounted ${part} at ${mpoint}"
         else
@@ -276,6 +284,9 @@ _verify_grub_config() {
 
     ewarn "GRUB may not have detected all operating systems:"
     ewarn "$(dialog_text "${missing_text}")"
+
+    # Nobody there to answer; it is in the log
+    [[ "${NON_INTERACTIVE:-0}" != "1" ]] || return 0
 
     # Interactive recovery menu
     if command -v "${DIALOG_CMD:-dialog}" &>/dev/null; then

@@ -29,6 +29,7 @@ assert_eq() {
 # IN_USE is a mounted device, DIRTY one whose journal the kernel would have to replay.
 LOCKED=0 IN_USE="" BLOCKDEV_FAILS="" MOUNT_FAILS="" DIRTY="" BUSY=""
 export SYSFS_ROOT="${T}/sys"
+cat > "${T}/stubs.sh" <<'STUBS'
 blockdev() {
     [[ -z "${BLOCKDEV_FAILS}" ]] || return 1
     case "$1" in --getro) echo "${LOCKED}" ;; --setro) echo 1 > "${T}/locked" ;; --setrw) echo 0 > "${T}/locked" ;; esac
@@ -51,6 +52,8 @@ umount() {
     echo "$(cat "${T}/locked")" > "${T}/locked-at-umount"
     if [[ "${d}" == "${T}"* || "${d}" == /tmp/os-detect-* || "${d}" == /tmp/esp-check-* ]]; then chmod -R u+rwx "${d}"; find "${d}" -mindepth 1 -delete; fi
 }
+STUBS
+source "${T}/stubs.sh"
 _fresh() {
     rm -rf "${T}/plain" "${T}/journal" "${T}/mounts"; mkdir -p "${T}/plain" "${T}/journal"; : > "${T}/mounts"
     echo 0 > "${T}/locked"; LOCKED=0 IN_USE="" BLOCKDEV_FAILS="" MOUNT_FAILS="" DIRTY="" BUSY=""
@@ -113,6 +116,8 @@ assert_eq "ext4, nothing found: the kernel is asked, and does not replay" "prote
 assert_eq "…it is clean: there is no system" "" "${UNREADABLE_PARTITIONS}"
 _fresh; BUSY=1; _detect_linux_on_partition /dev/x8 ext4 ""
 assert_eq "…still busy, so the kernel would not answer: unknown" " /dev/x8" "${UNREADABLE_PARTITIONS}"
+_fresh; BUSY=1; mkdir -p "${T}/look"
+assert_eq "…also when it gets busy only then" "1" "$(journal_is_empty /dev/x8 ext4 "${T}/look" && echo 0 || echo 1)"
 _fresh; mkdir -p "${T}/plain/etc"; : > "${T}/plain/etc/os-release"; _detect_linux_on_partition /dev/x9 ext4 ""
 assert_eq "os-release without a name is a system" "Unknown Linux distribution" "${DETECTED_OSES[/dev/x9]:-}"
 assert_eq "…whose name _verify_grub_config does not find in the entry of Void itself" "0" \
@@ -135,6 +140,13 @@ for _sub in @ root @rootfs "my system" systems/arch .hidden; do
 done
 _fresh; _system @rootfs Somebody
 assert_eq "mounted by default is another subvolume, without a system" "[Somebody]" "$(mkdir -p "${T}/empty-dir"; ONLY_TOP="${T}/empty-dir" _scan)"
+_fresh; mkdir -p "${T}/plain/@/etc" "${T}/plain/@nix/store/abc-etc/etc" "${T}/plain/store/def-etc/etc" "${T}/plain/store/.links"; : > "${T}/plain/@/etc/NIXOS"
+ln -s /etc/static/os-release "${T}/plain/@/etc/os-release"; echo 'PRETTY_NAME="Not a system"' | tee "${T}/plain/@nix/store/abc-etc/etc/os-release" > "${T}/plain/store/def-etc/etc/os-release"
+assert_eq "NixOS by its name, and nothing out of its store" "[NixOS]" "$(_scan)"
+_fresh; _system store "Somebody"; _system systems/store "Another"
+assert_eq "a system in a subvolume that is only called store" "[Somebody (also Another)]" "$(_scan)"
+_fresh; _system @ "Debian GNU/Linux 12"; _system old "Debian"
+assert_eq "a name that is the beginning of another is a name" "[Debian GNU/Linux 12 (also Debian)]" "$(_scan)"
 _fresh; _system a-backup "Debian of 2019"; _system root "Fedora"; _system zz "Fedora"
 assert_eq "the usual place first, an old copy after it, and each name once" "[Fedora (also Debian of 2019)]" "$(_scan)"
 # openSUSE starts from a snapshot far below the top level, only the first look sees it
@@ -181,6 +193,7 @@ _fresh; MOUNT_FAILS=1; assert_eq "one that cannot be mounted at all: named once"
 printf '\001' | dd of="${T}/btrfs.img" bs=1 seek=$(( 65536 + 96 )) conv=notrunc status=none
 _fresh; IN_USE="${T}/btrfs.img"; assert_eq "in use by the live system: a log is nothing unusual" "[]" "$(_scan)"
 _fresh; IN_USE="${T}/btrfs.img" IN_USE_HOW="ro,rescue=nologreplay"
+assert_eq "the second disk of one in use: nobody knows how it is mounted" "1" "$( mkdir -p "${T}/sys/fs/btrfs/u/devices"; touch "${T}/sys/fs/btrfs/u/devices/x2"; _journal_replayed /dev/x2 && echo 0 || echo 1 )"
 assert_eq "…unless it is mounted without the log" "[] ${T}/btrfs.img" "$(_scan)"; unset IN_USE_HOW
 unset -f lsblk; eval "$(declare -f _detect_esp | sed '1s/_detect_esp/detect_esp/')"
 # detect_installed_oses has started a new list
@@ -209,6 +222,18 @@ rmdir() { if [[ "$*" == *"/mnt/osprober-"* ]]; then return 0; fi; command rmdir 
 blkid() { echo xfs; }
 _fresh; MOUNT_FAILS=1; _mount_other_oses_for_osprober >/dev/null 2>&1
 assert_eq "by the filesystem they have" "protected -o ro,norecovery /dev/x1" "$(_mounts)"
+# With subvol= os-prober would write an entry that does not start, and it would count as found
+blkid() { echo btrfs; }; _fresh; MOUNT_FAILS=1; _mount_other_oses_for_osprober >/dev/null 2>&1
+assert_eq "a btrfs as it is mounted by default" "protected -o ro,rescue=nologreplay /dev/x1" "$(_mounts)"
+# "Try again" in _verify_grub_config: the second time it is mounted already
+mount() { echo 1 > "${T}/is-mounted"; }; umount() { rm -f "${T}/is-mounted"; }; findmnt() { [[ -e "${T}/is-mounted" ]]; }; _device_in_use() { return 1; }
+_fresh; _mount_other_oses_for_osprober >/dev/null 2>&1; _first=$(cat "${T}/locked"); _mount_other_oses_for_osprober >/dev/null 2>&1; _unmount_osprober_mounts
+assert_eq "tried again, then unmounted: not left mounted or read-only" "1 0 gone" "${_first} $(cat "${T}/locked") $([[ -e "${T}/is-mounted" ]] && echo mounted || echo gone)"
+blkid() { return 2; }; _fresh; _mount_other_oses_for_osprober >/dev/null 2>&1
+assert_eq "a filesystem nobody can name is not mounted" "0 gone" "${#_OSPROBER_MOUNTS[@]} $([[ -e "${T}/is-mounted" ]] && echo mounted || echo gone)"
+assert_eq "unattended: a missing entry is a warning, not a menu nobody answers" "1" \
+    "$(sed -n '/^_verify_grub_config()/,/^}/p' "${LIB_DIR}/bootloader.sh" | grep -B3 'Interactive recovery menu' | grep -c 'NON_INTERACTIVE:-0}" != "1" \]\] || return 0')"
+unset -f mount umount findmnt _device_in_use; source "${T}/stubs.sh"; source "${LIB_DIR}/utils.sh"
 unset -f mkdir rmdir blkid
 
 echo "=== Is there an installation of ours? ==="

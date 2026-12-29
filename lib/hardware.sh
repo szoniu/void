@@ -594,7 +594,7 @@ detect_esp() {
                     WINDOWS_ESP="${part}"
                     einfo "Windows Boot Manager found on ${part}"
                 fi
-                umount "${tmp_mount}" 2>/dev/null
+                umount "${tmp_mount}" 2>/dev/null || true
             fi
             rmdir "${tmp_mount}" 2>/dev/null || true
         fi
@@ -773,8 +773,9 @@ _note_unreadable() {
 _journal_replayed() {
     local options
     _device_in_use "$1" || return 1
+    # Nothing for the second disk of a btrfs: then nobody knows
     options=$(findmnt -rn -o OPTIONS -S "$1" 2>/dev/null) || options=""
-    [[ "${options}" != *nologreplay* && "${options}" != *norecovery* && "${options}" != *noload* ]]
+    [[ -n "${options}" && "${options}" != *nologreplay* && "${options}" != *norecovery* && "${options}" != *noload* ]]
 }
 
 # _os_releases <directory> <depth> — Every etc/os-release below it, one per line
@@ -783,10 +784,14 @@ _journal_replayed() {
 # In a btrfs each subvolume can hold a system: @ of openSUSE, Ubuntu and Void, root of
 # Fedora, @rootfs of Debian, or systems/arch of somebody with ideas of his own. Those
 # three first: what else is there may be an old copy. Deeper than 2 only in a mount of our
-# own: below that of somebody else other disks can be mounted, and network ones.
+# own: below that of somebody else other disks can be mounted, and network ones. Not into
+# a Nix store: it has tens of thousands of directories, and none of them is a system.
 _os_releases() {
     local list rc=0
-    list=$(cd "$1" && find . -mindepth 2 -maxdepth "$2" -path '*/etc/os-release' 2>/dev/null) || rc=1
+    local -a store=(-path '*/nix/store' -o -path '*/@nix/store')
+    # /nix on a btrfs of its own; any other directory can be called store
+    if [[ -d "$1/store/.links" ]]; then store+=(-o -path ./store); fi
+    list=$(cd "$1" && find . -maxdepth "$2" \( "${store[@]}" \) -prune -o -path '*/etc/os-release' -print 2>/dev/null) || rc=1
     awk 'NF { n = 4; if ($0 ~ /^\.\/etc\//) n = 0; if ($0 ~ /^\.\/@\//) n = 1; if ($0 ~ /^\.\/root\//) n = 2; if ($0 ~ /^\.\/@rootfs\//) n = 3
               print n "\t" $0 }' <<< "${list}" | LC_ALL=C sort | cut -f2-
     return "${rc}"
@@ -841,12 +846,16 @@ _detect_linux_on_partition() {
     while IFS= read -r file; do
         [[ -n "${file}" ]] || continue
         name=$(_os_name "${tmp_mount}" "${file}")
+        # NixOS: its os-release is a link into the store of the running system
+        if [[ -z "${name}" && -e "${tmp_mount}/${file%os-release}NIXOS" ]]; then name="NixOS"; fi
         # Without a name (cut off by a crash, a link that leads nowhere from here) it is a
         # system all the same. This is what os-prober calls it: _verify_grub_config looks
         # for the first word in the menu.
         name="${name:-Unknown Linux distribution}"
         if [[ -z "${names}" ]]; then names="${name}"
-        elif [[ "${names}" != *"${name}"* ]]; then names+=" (also ${name})"; fi
+        elif [[ "${names}" != "${name}" && "${names}" != "${name} (also "* && "${names}" != *"(also ${name})"* ]]; then
+            names+=" (also ${name})"
+        fi
     done <<< "${files}"
     if [[ -n "${names}" ]]; then
         DETECTED_OSES["${part}"]="${names}"
