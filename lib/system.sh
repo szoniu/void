@@ -320,17 +320,17 @@ _finish_account() {
 # not given away before the power went.
 _finish_home_entry() {
     local from="$1/$3" to="$2/$3" up="${3%/*}"
-    # A directory the user has put somewhere else, his dotfiles for one: not our business
+    # A directory the user has put somewhere else, his dotfiles for one, or something of
+    # his in its place: not our business
     while [[ "${up}" != "." ]]; do
-        [[ ! -L "$2/${up}" ]] || return 0
+        [[ -d "$2/${up}" && ! -L "$2/${up}" ]] || return 0
         up="${up%/*}"
     done
-    if [[ ! -e "${to}" && ! -L "${to}" ]] || [[ -f "${to}" && ! -L "${to}" && ! -s "${to}" ]]; then
-        if [[ -d "${from}" && ! -L "${from}" ]]; then
-            try "Creating ${to}" mkdir -m "$(stat -c %a "${from}")" "${to}"
-        else
-            try "Copying ${to}" cp -a "${from}" "${to}"
-        fi
+    if [[ ! -e "${to}" && ! -L "${to}" && -d "${from}" && ! -L "${from}" ]]; then
+        try "Creating ${to}" mkdir -m "$(stat -c %a "${from}")" "${to}"
+    elif [[ ! -d "${from}" || -L "${from}" ]] && \
+         { [[ ! -e "${to}" && ! -L "${to}" ]] || [[ -f "${to}" && ! -L "${to}" && ! -s "${to}" ]]; }; then
+        try "Copying ${to}" cp -a "${from}" "${to}"
     elif [[ "$(stat -c %u "${to}" 2>/dev/null)" != "0" ]]; then
         return 0
     fi

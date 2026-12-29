@@ -669,6 +669,7 @@ if locale -a 2>/dev/null | grep -ix 'en_US.utf-\?8' >/dev/null; then
     done
 fi
 assert_eq "an account that is there already is not judged" "0" "$( checkpoint_reached() { [[ "$1" == users ]]; }; USERNAME=_jan; validate_config resume 2>/dev/null | grep -c USERNAME || true )"
+assert_eq "nor a host name that is written already" "0" "$( checkpoint_reached() { [[ "$1" == system_config ]]; }; HOSTNAME=a_b; validate_config resume 2>/dev/null | grep -c HOSTNAME || true )"
 assert_eq "…one still to be made is" "1" "$( checkpoint_reached() { return 1; }; USERNAME=_jan; validate_config resume 2>/dev/null | grep -c USERNAME || true )"
 for _n in root nobody dbus sddm _jan Jan 2jan "jan kowalski" "a/b" "$(printf 'x%.0s' {1..33})"; do assert_eq "'${_n}' is not" "1" "$(_name "${_n}")"; done
 

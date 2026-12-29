@@ -709,6 +709,8 @@ assert_eq "…and keep their owner" "/jan" "$(sed -n "s/^chown .*${ME}:${MINE} /
 # ~/.config leads somewhere else: nothing is written there
 out=$(_half "jan:x:${MINE}:"$'\n' 'mkdir -p "${SYS_ROOT}/home/jan" "${AT}/dotfiles"; ln -s "${AT}/dotfiles" "${SYS_ROOT}/home/jan/.config"')
 assert_eq "a directory of his that is a link is not followed" "" "$(ls -A "${AT}/dotfiles")$(grep dotfiles "${AT}/calls" || true)"
+out=$(_half "jan:x:${MINE}:"$'\n' 'mkdir -p "${SYS_ROOT}/home/jan"; : > "${SYS_ROOT}/home/jan/.config"')
+assert_eq "an empty file of his where /etc/skel has a directory stays, and the rest goes on" "empty file, setting" "$([[ -f "${AT}/root/home/jan/.config" && ! -s "${AT}/root/home/jan/.config" ]] && echo "empty file"), $(tail -1 <<< "${out}")"
 # Stopped a second time: the file is there, but still belongs to root
 out=$(_half "jan:x:${MINE}:"$'\n' 'mkdir -p "${SYS_ROOT}/home/jan/.config"; echo x > "${SYS_ROOT}/home/jan/.bashrc"; stat() { case "$*" in *%u*.bashrc) echo 0 ;; *) command stat "$@" ;; esac; }')
 assert_eq "what still belongs to root is given to him" "1" "$(grep -c '/jan/./.bashrc$' "${AT}/calls" || true)"

@@ -363,7 +363,7 @@ validate_config() {
 
     # --- Format validation ---
     # Hostname: RFC 1123
-    if [[ -n "${HOSTNAME:-}" ]] && \
+    if [[ -n "${HOSTNAME:-}" ]] && _validate_phase_pending "${mode}" "system_config" && \
        ! _matches_ascii "${HOSTNAME}" '^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$'; then
         errors+=("HOSTNAME='${HOSTNAME}' — invalid (RFC 1123: alphanumeric + hyphens, 1-63 chars)")
     fi
