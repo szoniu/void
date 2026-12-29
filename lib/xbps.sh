@@ -149,9 +149,12 @@ xbps_repair_interrupted() {
 }
 
 # _xbps_faults — "package file" for everything xbps-pkgdb finds fault with
+#   ERROR: openssh: hash mismatch for /usr/bin/ssh.
+#   ERROR: avahi: unexistent file /etc/avahi/hosts
+#   ERROR: nspr: cannot read /var/db/xbps/.nspr-files.plist, ignoring...
 _xbps_faults() {
     { xbps-pkgdb -a 2>&1 || true; } | \
-        sed -n 's/^ERROR: \([^: ]*\): \(hash mismatch for\|unexistent file\) \(\/.*[^.]\)\.\{0,1\}$/\1 \3/p' | sort -u
+        sed -n 's/, ignoring\.*$//; s/\.$//; s/^ERROR: \([^: ]*\): [^/]* \(\/.*\)$/\1 \2/p' | sort -u
 }
 
 # xbps_install_base — Install essential base packages

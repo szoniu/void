@@ -50,6 +50,7 @@ ERROR: avahi: conf files check FAILED.
 Failed to check \`avahi'
 ERROR: pam-base: unexistent file /etc/pam.d/system-auth
 ERROR: file: hash mismatch for /usr/bin/file.
+ERROR: nspr: cannot read /var/db/xbps/.nspr-files.plist, ignoring...
 ERROR: mango: unexistent file /usr/share/wayland-sessions/mango.desktop.
 OUT
 exit 1
@@ -78,6 +79,7 @@ _repair() {
     # Files of packages from a finished step, written again by the interrupted one
     if [[ "$*" != *HEALTHY* ]]; then : > "${r}/etc/pam.d/system-auth"; : > "${r}/usr/bin/file"; fi
     echo set > "${r}/etc/hostname"; : > "${r}/home/jan/empty"
+    : > "${r}/var/db/xbps/.nspr-files.plist"
     for f in openssh avahi; do echo x > "${r}/var/db/xbps/.${f}-files.plist"; done
     echo x > "${r}/var/cache/xbps/openssh.xbps"; : > "${r}/var/db/xbps/https___repo/x86_64-repodata"
     touch "${T}/cp/preflight"        # every run sets it anew: it says nothing about packages
@@ -106,7 +108,7 @@ echo "=== Damaged packages ==="
 # file and pam-base are from a finished step too, but what is damaged is newer.
 _before="xbps-install -Sy|xbps-install -yu xbps|xbps-install -yu"
 assert_eq "update, forced reinstallation of what the interruption damaged, configuration" \
-    "${_before}|xbps-install -fy avahi file openssh pam-base|xbps-reconfigure -a" "$(paste -sd'|' "${T}/calls")"
+    "${_before}|xbps-install -fy avahi file nspr openssh pam-base|xbps-reconfigure -a" "$(paste -sd'|' "${T}/calls")"
 assert_eq "what was changed on purpose is named in the log" "1" "$(grep -c 'left alone: mango zramen' "${T}/out" || true)"
 assert_eq "all well: nothing for the last message" "no" "$([[ -e "${SKIPPED_LOG}" ]] && echo yes || echo no)"
 _repair HEALTHY=1

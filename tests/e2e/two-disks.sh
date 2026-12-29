@@ -20,7 +20,6 @@ check() { if [[ "$2" == "$3" ]]; then echo "  PASS: $1"; else echo "  FAIL: $1";
 BAD=0
 PASSPHRASE="correct horse"
 IN_CHROOT='Phase: XBPS update'
-LOG=/mnt/void/var/log/void-installer.log
 
 LUKS=no FS=ext4
 if [[ "${KIND}" == luks ]]; then LUKS=yes FS=btrfs; fi
@@ -49,12 +48,10 @@ vm ssh "cat > /root/two.conf" <<< "${CONFIG}"
 
 say "Installation (${KIND}), power cut in the chroot phase"
 K=(-k 'LUKS Passphrase='"${PASSPHRASE}"'\r' -k 'Confirm Passphrase='"${PASSPHRASE}"'\r')
-keys 420 "${IN_CHROOT}" bash /root/void/install.sh --install --config /root/two.conf | tail -4
-# Until packages are being unpacked, then no sync and no warning: this is what leaves
-# files that are there by name only (void#51)
-vm ssh "for _ in \$(seq 1 120); do grep -q '^bash-.*: unpacking\|^coreutils-.*: unpacking' ${LOG} && break; sleep 0.5; done; sleep ${CUT_AFTER:-3}
-        ls /mnt/void/tmp/void-installer-checkpoints | paste -sd' '; tail -1 ${LOG}"
-vm stop
+# The plug is pulled while packages are being unpacked, with no sync and no warning:
+# this is what leaves files that are there by name only (void#51)
+K+=(-d "${CUT_AFTER:-2}" -x "'${HERE}/vm.sh' stop")
+keys 900 'coreutils-[^ ]*: unpacking' bash /root/void/install.sh --install --config /root/two.conf | tail -3
 
 if [[ -n "${OLD}" ]]; then
     say "The old installer, disks swapped (on copies)"
