@@ -807,7 +807,7 @@ _os_name() {
     path=$(readlink -f "${path}") || return 0
     [[ "${path}" == "${base%/}/"* && -f "${path}" ]] || return 0
     name=$(head -c 65536 "${path}" 2>/dev/null | sed -n 's/^PRETTY_NAME="\?\([^"]*\)"\?$/\1/p' | head -1 | \
-        LC_ALL=C sed $'s/\302[\200-\237]//g' | tr -d '[:cntrl:]\\|') || true    # as in dialog_text, for the log as well
+        tr -d '[:cntrl:]\\|' | LC_ALL=C sed $'s/\302[\200-\237]//g') || true    # as in dialog_text, and in that order
     printf '%s' "${name:0:80}"
 }
 
