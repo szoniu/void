@@ -78,14 +78,16 @@ crashed() {
     "mkfs.$2" "${make[@]}" "${img}.live" >/dev/null 2>&1 || return 1
     mount "${how[@]}" "${img}.live" "${m}" || return 1
     "$3" "${m}"
-    cp --sparse=always "${img}.live" "${img}"; exec 7>&-
-    umount "${m}"; rm -f "${img}.live"
+    if [[ -n "${CLOSED:-}" ]]; then exec 7>&-; umount "${m}"; fi
+    cp --sparse=always "${img}.live" "${img}"
+    if [[ -z "${CLOSED:-}" ]]; then exec 7>&-; umount "${m}"; fi
+    rm -f "${img}.live"
     LOOP=$(losetup -f --show "${img}"); udevadm settle
 }
 gone() { local l; for l in $(losetup -nO NAME,BACK-FILE | awk -v t="${T}/" 'index($2, t) { print $1 }'); do umount -A "${l}" 2>/dev/null || true; losetup -d "${l}"; done; rm -f "${T}"/*.img*; }
 sum() { blockdev --flushbufs "$1"; cksum < "$1" | cut -d' ' -f1; }
 # closed <name> <fstype> <function> — the same, unmounted as it should be
-closed() { crashed "$@" && { mount "${LOOP}" "${T}/m" 2>/dev/null || mount -t ntfs3 "${LOOP}" "${T}/m"; } && umount "${T}/m"; udevadm settle; }
+closed() { CLOSED=1 crashed "$@"; }
 # Everything in its place, as in a system that is older than half a minute
 _settle() { sync -f "$1"; if fsfreeze -f "$1" 2>/dev/null; then fsfreeze -u "$1"; fi; }
 # Somebody else's system: written out, then more work that is still in the journal, and
