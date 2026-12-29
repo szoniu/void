@@ -225,8 +225,8 @@ Please use manual partitioning instead."
     done
 
     # Step 4: OS warning
-    if [[ -n "${DETECTED_OSES[${selected_part}]:-}" ]]; then
-        local os_name="${DETECTED_OSES[${selected_part}]}"
+    local os_name="${DETECTED_OSES[${selected_part}]:-$(_opaque_contents "${selected_fstype}" "${selected_part}")}"
+    if [[ -n "${os_name}" ]]; then
         dialog_yesno "WARNING: OS Detected" \
             "The partition ${selected_part} contains:\n\n\
   ${os_name}\n\n\

@@ -26,7 +26,7 @@ btrfs_root_on_subvolume() {
 # What is seen can be older than what the journal knows. Never take "nothing there" for
 # an answer that allows formatting.
 mount_untouched() {
-    local opts="ro" rc=0
+    local opts="ro" rc=0 was
     # In use: whoever mounted it has replayed the journal, and their writes must not fail
     if _device_in_use "$1"; then
         mount -o "ro${4:+,$4}" "$1" "$3" 2>/dev/null || return
@@ -37,7 +37,8 @@ mount_untouched() {
         xfs)       opts+=",norecovery" ;;
         btrfs)     opts+=",rescue=nologreplay" ;;
     esac
-    case "$(blockdev --getro "$1" 2>/dev/null)" in
+    was=$(blockdev --getro "$1" 2>/dev/null) || was=""
+    case "${was}" in
         0) # Noted first, so that cleanup can give it back after Ctrl+C. In a file,
            # because many looks are taken in a subshell.
            if [[ -z "${UNTOUCHED_LIST:-}" ]]; then UNTOUCHED_LIST=$(mktemp "${TMPDIR:-/tmp}/void-untouched.XXXXXX") || return 1; fi

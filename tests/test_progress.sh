@@ -247,7 +247,7 @@ assert_eq "one that did not get to the disk leaves the checkpoints where they we
 _used() {
     (
         with_installed_root() { local d="${T}/used"; rm -rf "${d}"; mkdir -p "${d}${CHECKPOINT_DIR_SUFFIX}"; local c; for c in ${HAS}; do touch "${d}${CHECKPOINT_DIR_SUFFIX}/${c}"; done; "${@:3}" "${d}"; }
-        blkid() { echo ext4; }
+        blkid() { echo ext4; }; dd() { :; }
         if [[ "${1:-manual}" == manual ]]; then APPEARS="${HAS}"; fi
         _go install "" "${R}" root yes PARTITION_SCHEME="${1:-manual}"
     )

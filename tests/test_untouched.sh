@@ -103,17 +103,32 @@ truncate -s 1M "${T}/btrfs.img"; _fresh; _detect_linux_on_partition "${T}/btrfs.
 assert_eq "…no log: there is no system" "" "${UNREADABLE_PARTITIONS}"
 printf '\001' | dd of="${T}/btrfs.img" bs=1 seek=$(( 65536 + 98 )) conv=notrunc status=none; _fresh; _detect_linux_on_partition "${T}/btrfs.img" btrfs ""
 assert_eq "…a log: it may know of one" " ${T}/btrfs.img" "${UNREADABLE_PARTITIONS}"
+_detect_linux_on_partition "${T}/btrfs.img" btrfs "@"
+assert_eq "…and it is named once, however often one looks" " ${T}/btrfs.img" "${UNREADABLE_PARTITIONS}"
 _fresh; _detect_linux_on_partition /dev/x8 ext4 ""
 assert_eq "ext4, nothing found: the kernel is asked, and does not replay" "protected -o ro,noload /dev/x8|protected -o ro /dev/x8" "$(_mounts)"
 assert_eq "…it is clean: there is no system" "" "${UNREADABLE_PARTITIONS}"
 _fresh; BUSY=1; _detect_linux_on_partition /dev/x8 ext4 ""
 assert_eq "…still busy, so the kernel would not answer: unknown" " /dev/x8" "${UNREADABLE_PARTITIONS}"
 _fresh; mkdir -p "${T}/plain/etc"; : > "${T}/plain/etc/os-release"; _detect_linux_on_partition /dev/x9 ext4 ""
-assert_eq "os-release without a name is a system" "Linux (unknown)" "${DETECTED_OSES[/dev/x9]:-}"
+assert_eq "os-release without a name is a system" "Unknown Linux distribution" "${DETECTED_OSES[/dev/x9]:-}"
+assert_eq "…whose name _verify_grub_config does not find in the entry of Void itself" "0" \
+    "$(grep -ci "$(awk '{ print $1 }' <<< "${DETECTED_OSES[/dev/x9]}")" <<< "menuentry 'Void GNU/Linux, with Linux 6.12' { linux /boot/vmlinuz }" || true)"
 _fresh; DIRTY=1; _detect_linux_on_partition /dev/x5 xfs ""
 assert_eq "not found, but the journal knows more" " /dev/x5" "${UNREADABLE_PARTITIONS}"
 _fresh; MOUNT_FAILS=1; _detect_linux_on_partition /dev/x6 ext4 ""; _detect_ntfs_on_partition /dev/x7
 assert_eq "cannot be mounted" " /dev/x6 /dev/x7" "${UNREADABLE_PARTITIONS}"
+# A clean btrfs for data: there is no @ and no root in it, and that is no reason to worry
+truncate -s 0 "${T}/btrfs.img"; truncate -s 1M "${T}/btrfs.img"; _fresh
+lsblk() { echo "${T}/btrfs.img btrfs"; }; eval "$(declare -f mount | sed '1s/mount/_mount/')"
+mount() { [[ "$*" != *subvol=* ]] || { echo "none ${*: -2:1} $2" >> "${T}/mounts"; return 32; }; _mount "$@"; }
+eval "$(declare -f detect_esp | sed '1s/detect_esp/_detect_esp/')"; detect_bitlocker() { :; }; detect_esp() { :; }; ESP_PARTITIONS=()
+detect_installed_oses >/dev/null 2>&1; assert_eq "a clean btrfs without a system: nothing to say" "" "${UNREADABLE_PARTITIONS}"
+assert_eq "…although @ and root of Fedora were looked for" "2" "$(grep -c '^none .*subvol=\(@\|root\)$' "${T}/mounts" || true)"
+_fresh; MOUNT_FAILS=1; detect_installed_oses >/dev/null 2>&1; assert_eq "one that cannot be mounted at all: named once" " ${T}/btrfs.img" "${UNREADABLE_PARTITIONS}"
+unset -f lsblk mount; eval "$(declare -f _mount | sed '1s/_mount/mount/')"; eval "$(declare -f _detect_esp | sed '1s/_detect_esp/detect_esp/')"
+# detect_installed_oses has started a new list
+UNREADABLE_PARTITIONS=" /dev/x6 /dev/x7"
 source "${SCRIPT_DIR}/tui/disk_select.sh"
 assert_eq "…so erasing them takes more than a yes" "ext4 that was not shut down properly, possibly a whole system" "$(_opaque_contents ext4 /dev/x6)"
 assert_eq "one next to it does not" "" "$(_opaque_contents ext4 /dev/x66)"
@@ -166,12 +181,13 @@ assert_eq "still busy after the first look: not mounted again, and not left moun
 
 echo "=== The manual scheme and an installation of ours (void#56) ==="
 source "${SCRIPT_DIR}/tui/progress.sh"
-_used() { ( PARTITION_SCHEME=manual ROOT_PARTITION=/dev/x1 FILESYSTEM=ext4; blkid() { echo "$1"; }; eval "blkid() { echo '$1'; }"; _refuse_used_root ) >/dev/null 2>&1 && echo "goes on" || echo refused; }
+_used() { ( PARTITION_SCHEME=manual ROOT_PARTITION=/dev/x1 FILESYSTEM=ext4; dd() { :; }; eval "blkid() { [[ -n '$1' ]] || return 2; echo '$1'; }"; _refuse_used_root ) >/dev/null 2>&1 && echo "goes on" || echo refused; }
 _fresh; _cp "${T}/plain" disks finalize
 assert_eq "found by the filesystem it has, not the one in the config" "refused protected -o ro,norecovery /dev/x1" "$(_used xfs) $(_mounts)"
 _fresh; assert_eq "nothing of ours" "goes on" "$(_used xfs)"
 _fresh; MOUNT_FAILS=1; assert_eq "cannot be looked into" "refused" "$(_used xfs)"
 _fresh; assert_eq "not formatted" "goes on " "$(_used '') $(_mounts)"
+_fresh; MOUNT_FAILS=1; assert_eq "nobody can say what it is" "refused" "$( ( PARTITION_SCHEME=manual ROOT_PARTITION=/dev/x1; dd() { :; }; blkid() { return 8; }; _refuse_used_root ) >/dev/null 2>&1 && echo "goes on" || echo refused )"
 
 echo "=== May a partition we have made be formatted? ==="
 _empty() { if _has_no_files "$1" "$2"; then echo empty; else echo "not empty"; fi; }

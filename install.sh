@@ -119,7 +119,7 @@ _DRY_DIR=""
 # a copy outlived a refused resume, and the next run took it for its own progress.
 _RESUME_DIR=""
 # Partitions that are read-only while they are looked at: cleanup gives them back
-UNTOUCHED_LIST=$(mktemp "${TMPDIR:-/tmp}/void-untouched.XXXXXX")
+UNTOUCHED_LIST=$(mktemp "${TMPDIR:-/tmp}/void-untouched.XXXXXX") || UNTOUCHED_LIST=""
 
 # --- Parse arguments ---
 MODE="full"

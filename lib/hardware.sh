@@ -727,10 +727,11 @@ detect_installed_oses() {
                 ;;
             btrfs)
                 _detect_linux_on_partition "${part}" "${fstype}" ""
-                if [[ -z "${DETECTED_OSES[${part}]:-}" ]]; then
-                    # btrfs fallback: try subvol=@  (openSUSE, Ubuntu)
-                    _detect_linux_on_partition "${part}" "${fstype}" "@"
-                fi
+                # btrfs fallback: @ (openSUSE, Ubuntu, Void), root (Fedora)
+                local sub
+                for sub in @ root; do
+                    if [[ -z "${DETECTED_OSES[${part}]:-}" ]]; then _detect_linux_on_partition "${part}" "${fstype}" "${sub}"; fi
+                done
                 ;;
             ntfs)
                 _detect_ntfs_on_partition "${part}"
@@ -777,7 +778,8 @@ _detect_linux_on_partition() {
 
         if ! mount_untouched "${part}" "${fstype}" "${tmp_mount}" "${subvol:+subvol=${subvol}}"; then
             rmdir "${tmp_mount}" 2>/dev/null || true
-            UNREADABLE_PARTITIONS+=" ${part}"
+            # Most btrfs have no such subvolume; the first look has said what there is to say
+            if [[ -z "${subvol}" ]]; then UNREADABLE_PARTITIONS+=" ${part}"; fi
             return
         fi
         needs_umount=1
@@ -786,8 +788,9 @@ _detect_linux_on_partition() {
     if [[ -f "${tmp_mount}/etc/os-release" ]]; then
         local pretty_name
         pretty_name=$(sed -n 's/^PRETTY_NAME="\?\([^"]*\)"\?$/\1/p' "${tmp_mount}/etc/os-release" | head -1) || true
-        # Without a name (cut off by a crash, for one) it is a system all the same
-        DETECTED_OSES["${part}"]="${pretty_name:-Linux (unknown)}"
+        # Without a name (cut off by a crash, for one) it is a system all the same. This is
+        # what os-prober calls it: _verify_grub_config looks for the first word in the menu.
+        DETECTED_OSES["${part}"]="${pretty_name:-Unknown Linux distribution}"
         LINUX_DETECTED=1
     fi
 
@@ -795,7 +798,7 @@ _detect_linux_on_partition() {
         local released=0
         release_untouched "${tmp_mount}" || released=1
         # Not found, but the journal may know more
-        if [[ -z "${DETECTED_OSES[${part}]:-}" ]] && \
+        if [[ -z "${DETECTED_OSES[${part}]:-}" && " ${UNREADABLE_PARTITIONS} " != *" ${part} "* ]] && \
            { [[ ${released} -ne 0 ]] || ! journal_is_empty "${part}" "${fstype}" "${tmp_mount}"; }; then
             UNREADABLE_PARTITIONS+=" ${part}"
         fi

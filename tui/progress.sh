@@ -101,11 +101,11 @@ _has_checkpoints() {
 # with new settings.
 _refuse_used_root() {
     [[ "${PARTITION_SCHEME:-auto}" == "manual" && -n "${ROOT_PARTITION:-}" && "${DRY_RUN:-0}" != "1" ]] || return 0
-    # The filesystem it has, whatever the config calls it. Without one there is nothing
-    # to look at, and mounting it says so.
+    # The filesystem it has now, whatever the config or the cache of blkid calls it.
+    # Without one there is nothing to look at, and mounting it says so.
     local fstype rc=0
-    fstype=$(blkid -s TYPE -o value "${ROOT_PARTITION}" 2>/dev/null) || fstype=""
-    [[ -n "${fstype}" ]] || return 0
+    fstype=$(_device_content "${ROOT_PARTITION}")
+    [[ "${fstype}" != "blank" ]] || return 0
     with_installed_root "${ROOT_PARTITION}" "${fstype}" _has_checkpoints || rc=$?
     if [[ ${rc} -eq 32 ]]; then
         die "${ROOT_PARTITION} (${fstype}) cannot be looked into, so it is not clear whether an installation is on it. Nothing was changed. Format the partition, or mount it once by hand."
