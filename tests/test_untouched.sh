@@ -95,15 +95,15 @@ _fresh; mkdir -p "${T}/plain/etc"; echo 'PRETTY_NAME="Debian of Jan"' > "${T}/pl
 _detect_linux_on_partition /dev/x1 ext4 ""
 assert_eq "found" "Debian of Jan" "${DETECTED_OSES[/dev/x1]:-}"
 assert_eq "…without writing to it" "protected -o ro,noload /dev/x1" "$(_mounts)"
-_fresh; _detect_linux_on_partition /dev/x2 btrfs "@"
-assert_eq "btrfs, in @: mounted once, a second disk of it would not be locked" "protected -o ro,rescue=nologreplay,subvol=@ /dev/x2" "$(_mounts)"
+_fresh; _detect_linux_on_partition /dev/x2 btrfs "subvolid=5"
+assert_eq "btrfs, its top level: mounted once, a second disk of it would not be locked" "protected -o ro,rescue=nologreplay,subvolid=5 /dev/x2" "$(_mounts)"
 assert_eq "…a superblock that cannot be read is no empty log" " /dev/x2" "${UNREADABLE_PARTITIONS}"
 # log_root of the superblock
 truncate -s 1M "${T}/btrfs.img"; _fresh; _detect_linux_on_partition "${T}/btrfs.img" btrfs ""
 assert_eq "…no log: there is no system" "" "${UNREADABLE_PARTITIONS}"
 printf '\001' | dd of="${T}/btrfs.img" bs=1 seek=$(( 65536 + 98 )) conv=notrunc status=none; _fresh; _detect_linux_on_partition "${T}/btrfs.img" btrfs ""
 assert_eq "…a log: it may know of one" " ${T}/btrfs.img" "${UNREADABLE_PARTITIONS}"
-_detect_linux_on_partition "${T}/btrfs.img" btrfs "@"
+_detect_linux_on_partition "${T}/btrfs.img" btrfs "subvolid=5"
 assert_eq "…and it is named once, however often one looks" " ${T}/btrfs.img" "${UNREADABLE_PARTITIONS}"
 _fresh; _detect_linux_on_partition /dev/x8 ext4 ""
 assert_eq "ext4, nothing found: the kernel is asked, and does not replay" "protected -o ro,noload /dev/x8|protected -o ro /dev/x8" "$(_mounts)"
@@ -118,15 +118,23 @@ _fresh; DIRTY=1; _detect_linux_on_partition /dev/x5 xfs ""
 assert_eq "not found, but the journal knows more" " /dev/x5" "${UNREADABLE_PARTITIONS}"
 _fresh; MOUNT_FAILS=1; _detect_linux_on_partition /dev/x6 ext4 ""; _detect_ntfs_on_partition /dev/x7
 assert_eq "cannot be mounted" " /dev/x6 /dev/x7" "${UNREADABLE_PARTITIONS}"
-# A clean btrfs for data: there is no @ and no root in it, and that is no reason to worry
-truncate -s 0 "${T}/btrfs.img"; truncate -s 1M "${T}/btrfs.img"; _fresh
-lsblk() { echo "${T}/btrfs.img btrfs"; }; eval "$(declare -f mount | sed '1s/mount/_mount/')"
-mount() { [[ "$*" != *subvol=* ]] || { echo "none ${*: -2:1} $2" >> "${T}/mounts"; return 32; }; _mount "$@"; }
-eval "$(declare -f detect_esp | sed '1s/detect_esp/_detect_esp/')"; detect_bitlocker() { :; }; detect_esp() { :; }; ESP_PARTITIONS=()
-detect_installed_oses >/dev/null 2>&1; assert_eq "a clean btrfs without a system: nothing to say" "" "${UNREADABLE_PARTITIONS}"
-assert_eq "…although @ and root of Fedora were looked for" "2" "$(grep -c '^none .*subvol=\(@\|root\)$' "${T}/mounts" || true)"
-_fresh; MOUNT_FAILS=1; detect_installed_oses >/dev/null 2>&1; assert_eq "one that cannot be mounted at all: named once" " ${T}/btrfs.img" "${UNREADABLE_PARTITIONS}"
-unset -f lsblk mount; eval "$(declare -f _mount | sed '1s/_mount/mount/')"; eval "$(declare -f _detect_esp | sed '1s/_detect_esp/detect_esp/')"
+# btrfs: the system can be in any subvolume of the top level
+truncate -s 0 "${T}/btrfs.img"; truncate -s 1M "${T}/btrfs.img"
+lsblk() { echo "${T}/btrfs.img btrfs"; }; eval "$(declare -f detect_esp | sed '1s/detect_esp/_detect_esp/')"; detect_bitlocker() { :; }; detect_esp() { :; }; ESP_PARTITIONS=()
+_scan() { detect_installed_oses >/dev/null 2>&1; echo "[${DETECTED_OSES[${T}/btrfs.img]:-}]${UNREADABLE_PARTITIONS}"; }
+_fresh; mkdir -p "${T}/plain/photos" "${T}/plain/@home/jan"
+assert_eq "a clean btrfs without a system: nothing to say" "[]" "$(_scan)"
+_fresh; assert_eq "…an empty one as well" "[]" "$(_scan)"
+for _sub in @ root @rootfs "my system"; do
+    _fresh; mkdir -p "${T}/plain/@home" "${T}/plain/${_sub}/etc"; echo 'PRETTY_NAME="Somebody"' > "${T}/plain/${_sub}/etc/os-release"
+    assert_eq "a system in '${_sub}'" "[Somebody]" "$(_scan)"
+done
+_fresh; mkdir -p "${T}/plain/@rootfs"
+assert_eq "a subvolume nobody can read: may be a system" "[] ${T}/btrfs.img" "$( ls() { [[ "$*" != *@rootfs* ]]; }; command() { if [[ "$1" == ls ]]; then shift; ls "$@"; else builtin command "$@"; fi; }; _scan )"
+_fresh; MOUNT_FAILS=1; assert_eq "one that cannot be mounted at all: named once" "[] ${T}/btrfs.img" "$(_scan)"
+printf '\001' | dd of="${T}/btrfs.img" bs=1 seek=$(( 65536 + 96 )) conv=notrunc status=none
+_fresh; IN_USE="${T}/btrfs.img"; assert_eq "in use by the live system: a log is nothing unusual" "[]" "$(_scan)"
+unset -f lsblk; eval "$(declare -f _detect_esp | sed '1s/_detect_esp/detect_esp/')"
 # detect_installed_oses has started a new list
 UNREADABLE_PARTITIONS=" /dev/x6 /dev/x7"
 source "${SCRIPT_DIR}/tui/disk_select.sh"

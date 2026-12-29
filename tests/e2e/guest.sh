@@ -109,6 +109,8 @@ _interrupted() {
 } >/dev/null 2>&1
 # A system the installer was only started from: preflight, and no config of its own
 _started_from() { _debian "$1"; mkdir -p "$1${CHECKPOINT_DIR_SUFFIX}"; touch "$1${CHECKPOINT_DIR_SUFFIX}/preflight"; _settle "$1"; echo x > "$1/home/6"; sync "$1/home/6"; }
+_data() { btrfs -q subvolume create "$1/photos" >/dev/null; echo x > "$1/photos/1"; }
+_in_rootfs() { btrfs -q subvolume create "$1/@rootfs" >/dev/null; _debian "$1/@rootfs"; }
 # A system whose os-release only the journal knows
 _upgraded() { mkdir -p "$1/etc" "$1/home"; echo x > "$1/home/1"; _settle "$1"; printf 'PRETTY_NAME="Debian of Jan"\n' > "$1/etc/os-release"; sync "$1/etc/os-release"; }
 _just_made() { mkdir -p "$1/boot/efi"; sync -f "$1"; }
@@ -164,6 +166,13 @@ look() {
         ok "a system only the journal knows of: found, or erasing it takes more than a yes" yes \
             "$([[ -n "${DETECTED_OSES[${LOOP}]:-}" || -n "$(_opaque_contents "${fs}" "${LOOP}")" ]] && echo yes || echo "no: ${UNREADABLE_PARTITIONS}")"
         ok "…and nothing is written" "${before}" "$(sum "${LOOP}")"
+        if [[ "${fs}" == btrfs ]]; then
+            gone; closed data btrfs _data; before=$(sum "${LOOP}"); detect_installed_oses >/dev/null 2>&1 || true
+            ok "a clean btrfs with data and no system: nothing to say" "[]" "[${DETECTED_OSES[${LOOP}]:-}$(_opaque_contents btrfs "${LOOP}")]"
+            gone; crashed sub btrfs _in_rootfs; before=$(sum "${LOOP}"); detect_installed_oses >/dev/null 2>&1 || true
+            ok "a system in a subvolume nobody has a list of" "Debian of Jan" "${DETECTED_OSES[${LOOP}]:-}"
+            ok "…and nothing is written" "${before}" "$(sum "${LOOP}")"
+        fi
         gone; crashed ours "${fs}" _interrupted
         ok "an installation of ours, seconds old, is found" "disks preflight" "$(with_installed_root "${LOOP}" "${fs}" _names)"
         ok "…and can be resumed" yes "$(with_installed_root "${LOOP}" "${fs}" _is_resumable "" && echo yes || echo no)"

@@ -727,11 +727,9 @@ detect_installed_oses() {
                 ;;
             btrfs)
                 _detect_linux_on_partition "${part}" "${fstype}" ""
-                # btrfs fallback: @ (openSUSE, Ubuntu, Void), root (Fedora)
-                local sub
-                for sub in @ root; do
-                    if [[ -z "${DETECTED_OSES[${part}]:-}" ]]; then _detect_linux_on_partition "${part}" "${fstype}" "${sub}"; fi
-                done
+                if [[ -z "${DETECTED_OSES[${part}]:-}" ]]; then
+                    _detect_linux_on_partition "${part}" "${fstype}" "subvolid=5"
+                fi
                 ;;
             ntfs)
                 _detect_ntfs_on_partition "${part}"
@@ -761,49 +759,62 @@ detect_installed_oses() {
     serialize_detected_oses
 }
 
-# _detect_linux_on_partition — Try to find /etc/os-release on a Linux partition
-# Args: partition fstype [subvol]
+# _note_unreadable <partition> — Nobody can say whether a system is on it
+_note_unreadable() {
+    if [[ " ${UNREADABLE_PARTITIONS:-} " != *" $1 "* ]]; then UNREADABLE_PARTITIONS+=" $1"; fi
+}
+
+# _detect_linux_on_partition <partition> <fstype> [mount option] — Find /etc/os-release
+#
+# With subvolid=5, the top level of a btrfs, in every subvolume there: @ of openSUSE,
+# Ubuntu and Void, root of Fedora, @rootfs of Debian, or whatever the next one is called.
 _detect_linux_on_partition() {
-    local part="$1" fstype="$2" subvol="${3:-}"
+    local part="$1" fstype="$2" option="${3:-}"
+    local existing_mount="" tmp_mount needs_umount=0 unclear=0 in_use=0 root pretty_name
+    local -a roots
 
-    # Check if already mounted
-    local existing_mount
-    existing_mount=$(findmnt -n -o TARGET "${part}" 2>/dev/null | head -1) || true
+    # Check if already mounted; that says nothing about the other subvolumes
+    if [[ -z "${option}" ]]; then existing_mount=$(findmnt -n -o TARGET "${part}" 2>/dev/null | head -1) || true; fi
 
-    local tmp_mount="" needs_umount=0
     if [[ -n "${existing_mount}" ]]; then
         tmp_mount="${existing_mount}"
     else
+        if _device_in_use "${part}"; then in_use=1; fi
         tmp_mount=$(mktemp -d /tmp/os-detect-XXXXXX)
-
-        if ! mount_untouched "${part}" "${fstype}" "${tmp_mount}" "${subvol:+subvol=${subvol}}"; then
+        if ! mount_untouched "${part}" "${fstype}" "${tmp_mount}" "${option}"; then
             rmdir "${tmp_mount}" 2>/dev/null || true
-            # Most btrfs have no such subvolume; the first look has said what there is to say
-            if [[ -z "${subvol}" ]]; then UNREADABLE_PARTITIONS+=" ${part}"; fi
-            return
+            _note_unreadable "${part}"
+            return 0
         fi
         needs_umount=1
     fi
 
-    if [[ -f "${tmp_mount}/etc/os-release" ]]; then
-        local pretty_name
-        pretty_name=$(sed -n 's/^PRETTY_NAME="\?\([^"]*\)"\?$/\1/p' "${tmp_mount}/etc/os-release" | head -1) || true
+    roots=("${tmp_mount}")
+    if [[ "${option}" == "subvolid=5" ]]; then roots=("${tmp_mount}"/*/); fi
+    for root in "${roots[@]}"; do
+        [[ -d "${root}" ]] || continue
+        # Damaged: what is in there cannot be told
+        command ls -A "${root}" >/dev/null 2>&1 || unclear=1
+        [[ -f "${root}/etc/os-release" ]] || continue
+        pretty_name=$(sed -n 's/^PRETTY_NAME="\?\([^"]*\)"\?$/\1/p' "${root}/etc/os-release" | head -1) || true
         # Without a name (cut off by a crash, for one) it is a system all the same. This is
         # what os-prober calls it: _verify_grub_config looks for the first word in the menu.
         DETECTED_OSES["${part}"]="${pretty_name:-Unknown Linux distribution}"
         LINUX_DETECTED=1
-    fi
+        break
+    done
 
     if [[ "${needs_umount}" -eq 1 ]]; then
-        local released=0
-        release_untouched "${tmp_mount}" || released=1
-        # Not found, but the journal may know more
-        if [[ -z "${DETECTED_OSES[${part}]:-}" && " ${UNREADABLE_PARTITIONS} " != *" ${part} "* ]] && \
-           { [[ ${released} -ne 0 ]] || ! journal_is_empty "${part}" "${fstype}" "${tmp_mount}"; }; then
-            UNREADABLE_PARTITIONS+=" ${part}"
+        release_untouched "${tmp_mount}" || unclear=1
+        # Not found, but the journal may know more. Whoever uses it has replayed that.
+        if [[ -z "${DETECTED_OSES[${part}]:-}" && ${unclear} -eq 0 && ${in_use} -eq 0 ]] && \
+           ! journal_is_empty "${part}" "${fstype}" "${tmp_mount}"; then
+            unclear=1
         fi
         rmdir "${tmp_mount}" 2>/dev/null || true
     fi
+    if [[ -z "${DETECTED_OSES[${part}]:-}" && ${unclear} -ne 0 ]]; then _note_unreadable "${part}"; fi
+    return 0
 }
 
 # _detect_ntfs_on_partition — Check if NTFS partition is a Windows system drive
@@ -821,7 +832,7 @@ _detect_ntfs_on_partition() {
 
         if ! mount_untouched "${part}" ntfs "${tmp_mount}"; then
             rmdir "${tmp_mount}" 2>/dev/null || true
-            UNREADABLE_PARTITIONS+=" ${part}"
+            _note_unreadable "${part}"
             return
         fi
         needs_umount=1
