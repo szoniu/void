@@ -85,6 +85,7 @@ _fresh; BUSY=1; mkdir -p "${T}/look"; mount_untouched /dev/x1 ext4 "${T}/look"; 
 assert_eq "busy: detached, given back, and the caller knows" "1 0" "${rc} $(cat "${T}/locked")"
 # Stopped in the middle: what cleanup does, also for a look in a subshell
 _fresh; UNTOUCHED_LIST="${T}/list"; : > "${UNTOUCHED_LIST}"; mkdir -p "${T}/look"; ( mount_untouched /dev/x1 ext4 "${T}/look" ); release_all_untouched
+assert_eq "nothing was looked at: nothing is unmounted" "" "$( umount() { echo "umount $*"; }; UNTOUCHED_LIST="${T}/empty"; : > "${UNTOUCHED_LIST}"; release_all_untouched )"
 assert_eq "Ctrl+C: cleanup gives it back" "0 gone" "$(cat "${T}/locked") $([[ -e "${UNTOUCHED_LIST}" ]] && echo there || echo gone)"
 unset UNTOUCHED_LIST; mkdir -p "${T}/look"
 
@@ -95,9 +96,20 @@ _detect_linux_on_partition /dev/x1 ext4 ""
 assert_eq "found" "Debian of Jan" "${DETECTED_OSES[/dev/x1]:-}"
 assert_eq "…without writing to it" "protected -o ro,noload /dev/x1" "$(_mounts)"
 _fresh; _detect_linux_on_partition /dev/x2 btrfs "@"
-assert_eq "btrfs, in @; nothing found, so the journal is asked about, not replayed" \
-    "protected -o ro,rescue=nologreplay,subvol=@ /dev/x2|protected -o ro,subvol=@ /dev/x2" "$(_mounts)"
+assert_eq "btrfs, in @: mounted once, a second disk of it would not be locked" "protected -o ro,rescue=nologreplay,subvol=@ /dev/x2" "$(_mounts)"
+assert_eq "…a superblock that cannot be read is no empty log" " /dev/x2" "${UNREADABLE_PARTITIONS}"
+# log_root of the superblock
+truncate -s 1M "${T}/btrfs.img"; _fresh; _detect_linux_on_partition "${T}/btrfs.img" btrfs ""
+assert_eq "…no log: there is no system" "" "${UNREADABLE_PARTITIONS}"
+printf '\001' | dd of="${T}/btrfs.img" bs=1 seek=$(( 65536 + 98 )) conv=notrunc status=none; _fresh; _detect_linux_on_partition "${T}/btrfs.img" btrfs ""
+assert_eq "…a log: it may know of one" " ${T}/btrfs.img" "${UNREADABLE_PARTITIONS}"
+_fresh; _detect_linux_on_partition /dev/x8 ext4 ""
+assert_eq "ext4, nothing found: the kernel is asked, and does not replay" "protected -o ro,noload /dev/x8|protected -o ro /dev/x8" "$(_mounts)"
 assert_eq "…it is clean: there is no system" "" "${UNREADABLE_PARTITIONS}"
+_fresh; BUSY=1; _detect_linux_on_partition /dev/x8 ext4 ""
+assert_eq "…still busy, so the kernel would not answer: unknown" " /dev/x8" "${UNREADABLE_PARTITIONS}"
+_fresh; mkdir -p "${T}/plain/etc"; : > "${T}/plain/etc/os-release"; _detect_linux_on_partition /dev/x9 ext4 ""
+assert_eq "os-release without a name is a system" "Linux (unknown)" "${DETECTED_OSES[/dev/x9]:-}"
 _fresh; DIRTY=1; _detect_linux_on_partition /dev/x5 xfs ""
 assert_eq "not found, but the journal knows more" " /dev/x5" "${UNREADABLE_PARTITIONS}"
 _fresh; MOUNT_FAILS=1; _detect_linux_on_partition /dev/x6 ext4 ""; _detect_ntfs_on_partition /dev/x7

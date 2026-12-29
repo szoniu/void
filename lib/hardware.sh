@@ -786,19 +786,19 @@ _detect_linux_on_partition() {
     if [[ -f "${tmp_mount}/etc/os-release" ]]; then
         local pretty_name
         pretty_name=$(sed -n 's/^PRETTY_NAME="\?\([^"]*\)"\?$/\1/p' "${tmp_mount}/etc/os-release" | head -1) || true
-        if [[ -n "${pretty_name}" ]]; then
-            DETECTED_OSES["${part}"]="${pretty_name}"
-            LINUX_DETECTED=1
-        fi
-    elif [[ "${needs_umount}" -eq 1 ]]; then
-        # Not found, but the journal may know more. Without a type the kernel mounts it
-        # only if there is nothing in the journal.
-        release_untouched "${tmp_mount}" || true
-        if ! mount_untouched "${part}" "" "${tmp_mount}" "${subvol:+subvol=${subvol}}"; then UNREADABLE_PARTITIONS+=" ${part}"; fi
+        # Without a name (cut off by a crash, for one) it is a system all the same
+        DETECTED_OSES["${part}"]="${pretty_name:-Linux (unknown)}"
+        LINUX_DETECTED=1
     fi
 
     if [[ "${needs_umount}" -eq 1 ]]; then
-        release_untouched "${tmp_mount}" || true
+        local released=0
+        release_untouched "${tmp_mount}" || released=1
+        # Not found, but the journal may know more
+        if [[ -z "${DETECTED_OSES[${part}]:-}" ]] && \
+           { [[ ${released} -ne 0 ]] || ! journal_is_empty "${part}" "${fstype}" "${tmp_mount}"; }; then
+            UNREADABLE_PARTITIONS+=" ${part}"
+        fi
         rmdir "${tmp_mount}" 2>/dev/null || true
     fi
 }

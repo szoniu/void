@@ -21,8 +21,7 @@ btrfs_root_on_subvolume() {
 # read-only itself keeps it from doing so. So the device stays read-only until the
 # filesystem is unmounted.
 #
-# Without a filesystem type the journal is not skipped: the kernel then refuses the
-# mount if there is anything in it.
+# Without a filesystem type the journal is not skipped, see journal_is_empty.
 #
 # What is seen can be older than what the journal knows. Never take "nothing there" for
 # an answer that allows formatting.
@@ -52,6 +51,22 @@ mount_untouched() {
     return "${rc}"
 }
 
+# journal_is_empty <partition> <fstype> <dir> — Is what one sees without the journal all
+# there is? Nothing may be mounted from it. Fails also when that cannot be told.
+#
+# The kernel refuses to mount a read-only device with something in the journal, so the
+# mount is the answer. Not for btrfs: it can have a second disk, which is not locked, and
+# the log would be replayed through that one. There the superblock says it: log_root, 8
+# bytes at 96, is 0 without a log.
+journal_is_empty() {
+    if [[ "$2" == "btrfs" ]]; then
+        [[ "$(od -An -tu8 -j $(( 65536 + 96 )) -N 8 "$1" 2>/dev/null | tr -d ' ')" == "0" ]]
+        return
+    fi
+    mount_untouched "$1" "" "$3" || return 1
+    release_untouched "$3" || true
+}
+
 # release_untouched <dir> — Unmount it and let the device be written to again
 # Fails when it was busy and could only be detached: the filesystem is then still open
 # in the kernel, and mounting it once more would show the same view of it.
@@ -67,6 +82,7 @@ release_all_untouched() {
     [[ -n "${UNTOUCHED_LIST:-}" && -f "${UNTOUCHED_LIST}" ]] || return 0
     local dir
     while read -r _ dir; do
+        if [[ -z "${dir}" ]]; then continue; fi
         umount "${dir}" 2>/dev/null || umount -l "${dir}" 2>/dev/null || true
         _unlock_untouched "${dir}"
         rmdir "${dir}" 2>/dev/null || true
