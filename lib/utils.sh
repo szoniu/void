@@ -299,12 +299,13 @@ checkpoint_validate() {
             return 1 ;;  # always re-run (fast)
         disks)
             [[ -b "${ROOT_PARTITION:-}" ]] && mountpoint -q "${MOUNTPOINT}" 2>/dev/null ;;
-        rootfs_extract)
-            [[ -f "${MOUNTPOINT}/usr/bin/xbps-install" ]] ;;
-        xbps_preconfig)
-            [[ -d "${MOUNTPOINT}/etc/xbps.d/" ]] ;;
+        # An update of the packages cut off in the middle leaves files that are there
+        # by name only, xbps-install and bash among them (void#51). Until it is
+        # finished, start again from the ROOTFS, which stays on the disk for that.
         rootfs_download|rootfs_verify)
-            ls "${MOUNTPOINT}"/void-x86_64-ROOTFS-*.tar.xz &>/dev/null 2>&1 ;;
+            xbps_update_done || compgen -G "${MOUNTPOINT}/void-x86_64-ROOTFS-*.tar.xz" >/dev/null ;;
+        rootfs_extract|xbps_preconfig)
+            xbps_update_done ;;
         chroot)
             [[ -f "${MOUNTPOINT}${CHECKPOINT_DIR_SUFFIX}/finalize" ]] ;;
         kernel)
@@ -326,6 +327,17 @@ checkpoint_validate() {
         *)
             return 0 ;;  # trust checkpoint for the rest
     esac
+}
+
+# xbps_update_done — Is the first update of the packages behind us?
+# Any later step of the chroot proves it, also when its own checkpoint is missing.
+xbps_update_done() {
+    local cp_name inner=0
+    for cp_name in "${CHECKPOINTS[@]}"; do
+        if [[ "${cp_name}" == "xbps_update" ]]; then inner=1; fi
+        if [[ ${inner} -eq 1 ]] && checkpoint_reached "${cp_name}"; then return 0; fi
+    done
+    return 1
 }
 
 # checkpoint_migrate_to_target — Move checkpoints from /tmp to target disk

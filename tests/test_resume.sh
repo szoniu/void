@@ -152,6 +152,10 @@ rc=0; try_resume_from_disk >/dev/null 2>&1 || rc=$?
 assert_eq "config and checkpoints: code 0" "0 /dev/sda2" "${rc} ${RESUME_FOUND_PARTITION}"
 assert_eq "checkpoints are copied" "disks,preflight,rootfs_extract" "$(_cps)"
 assert_eq "the config is only for its owner" "rw-------" "$(command ls -l "${CONFIG_FILE}" | cut -c2-10)"
+# Installers before void#36 kept what the chroot had finished one level too deep
+mkdir -p "${DEV}/sda2${MOUNTPOINT}${CHECKPOINT_DIR_SUFFIX}"; touch "${DEV}/sda2${MOUNTPOINT}${CHECKPOINT_DIR_SUFFIX}/users"
+_resume >/dev/null
+assert_eq "…also those an older installer left in the wrong place" "disks,preflight,rootfs_extract,users" "$(_cps)"
 echo "somebody's" > "${T}/elsewhere"; rm -f "${CONFIG_FILE}"; ln -s "${T}/elsewhere" "${CONFIG_FILE}"
 _resume >/dev/null
 assert_eq "a link waiting under its name is replaced, not followed" "somebody's" "$(cat "${T}/elsewhere")"

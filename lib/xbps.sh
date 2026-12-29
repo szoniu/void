@@ -69,6 +69,65 @@ xbps_update() {
     einfo "XBPS update complete"
 }
 
+# xbps_repair_interrupted — Make good what an interrupted phase has left behind
+#
+# Runs when the chroot is entered again after the first update. Everything up to the
+# last checkpoint is on the disk, checkpoint_set waits for it. What was written later
+# may be there by name only, as an empty file, and xbps does not mend it by itself:
+#   - a damaged package counts as installed, a plain xbps-install ends with 0;
+#   - an empty file in /etc is taken for the user's own and left, also when the
+#     package is only about to be installed, and xbps-pkgdb says nothing about it;
+#   - a damaged download or repository index makes the next transaction fail.
+# Only packages of the interrupted phase are reinstalled: in the others a changed file
+# may be a setting made by a finished step, which would not be made again.
+xbps_repair_interrupted() {
+    local root="${XBPS_ROOT:-}" last="" inner=0 cp_name pkg plist
+    for cp_name in "${CHECKPOINTS[@]}"; do
+        if [[ "${cp_name}" == "xbps_update" ]]; then inner=1; fi
+        if [[ ${inner} -eq 1 ]] && checkpoint_reached "${cp_name}" && \
+           [[ -z "${last}" || "${CHECKPOINT_DIR}/${cp_name}" -nt "${last}" ]]; then
+            last="${CHECKPOINT_DIR}/${cp_name}"
+        fi
+    done
+    [[ -n "${last}" ]] || return 0
+
+    einfo "Checking the packages installed after the last finished step..."
+    find "${root}/etc" -xdev -type f -empty -cnewer "${last}" -delete || ewarn "Not all empty files in /etc could be removed"
+    if [[ -d "${root}/var/cache/xbps" ]]; then
+        find "${root}/var/cache/xbps" -xdev -type f -cnewer "${last}" -delete || ewarn "The package cache could not be cleaned"
+    fi
+    rm -rf "${root}"/var/db/xbps/http*
+    try "Refreshing the package index" xbps-install -S
+
+    local -a broken=()
+    for pkg in $(_xbps_damaged_packages); do
+        plist="${root}/var/db/xbps/.${pkg}-files.plist"
+        if [[ -e "${plist}" && -z "$(find "${plist}" -cnewer "${last}")" ]]; then continue; fi
+        broken+=("${pkg}")
+    done
+
+    if [[ ${#broken[@]} -gt 0 ]]; then
+        ewarn "Damaged by the interruption: ${broken[*]}"
+        try "Reinstalling ${#broken[@]} damaged packages" xbps-install -fy "${broken[@]}"
+        local left=""
+        for pkg in $(_xbps_damaged_packages); do
+            if [[ " ${broken[*]} " == *" ${pkg} "* ]]; then left+="${left:+ }${pkg}"; fi
+        done
+        if [[ -n "${left}" ]]; then
+            ewarn "Still damaged: ${left}"
+            printf '%s\t%s\tcmd: %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "Repairing packages: ${left}" \
+                "xbps-pkgdb -a" >> "${SKIPPED_LOG}" || true
+        fi
+    fi
+    # Those unpacked but not configured yet
+    try "Configuring packages" xbps-reconfigure -a
+}
+
+# _xbps_damaged_packages — Names of the packages xbps-pkgdb finds fault with
+_xbps_damaged_packages() {
+    { xbps-pkgdb -a 2>&1 || true; } | sed -n 's/^ERROR: \([^: ]*\): .*/\1/p' | sort -u
+}
+
 # xbps_install_base — Install essential base packages
 xbps_install_base() {
     # Essential packages — fail hard if missing

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # tests/e2e/two-disks.sh ext4|luks [old installer] — the whole installer, a power
-# cut and disks in a different order (void#44)
+# cut and disks in a different order (void#44, void#51)
 #
 # Host side; the machine is vm.sh. The installation is started with install.sh and
 # the plug is pulled during the chroot phase. Then the machine starts with the two
@@ -50,10 +50,10 @@ vm ssh "cat > /root/two.conf" <<< "${CONFIG}"
 say "Installation (${KIND}), power cut in the chroot phase"
 K=(-k 'LUKS Passphrase='"${PASSPHRASE}"'\r' -k 'Confirm Passphrase='"${PASSPHRASE}"'\r')
 keys 420 "${IN_CHROOT}" bash /root/void/install.sh --install --config /root/two.conf | tail -4
-sleep 12     # let it work: the disk has to look like one after a real crash
-# Frozen and flushed first. Pulled in the middle of unpacking, the plug leaves
-# packages with empty files, which is another fault (void#51).
-vm ssh "pkill -STOP -f '[i]nstall.sh|[x]bps-install'; sync; ls /mnt/void/tmp/void-installer-checkpoints | paste -sd' '"
+# Until packages are being unpacked, then no sync and no warning: this is what leaves
+# files that are there by name only (void#51)
+vm ssh "for _ in \$(seq 1 120); do grep -q '^bash-.*: unpacking\|^coreutils-.*: unpacking' ${LOG} && break; sleep 0.5; done; sleep ${CUT_AFTER:-3}
+        ls /mnt/void/tmp/void-installer-checkpoints | paste -sd' '; tail -1 ${LOG}"
 vm stop
 
 if [[ -n "${OLD}" ]]; then
@@ -76,6 +76,8 @@ fi
 
 say "Second start: the target is vda now, the other disk is vdb"
 vm live target other; vm upload
+# What the cut has done. Read-only, so --resume still finds it as it was.
+[[ "${KIND}" == luks ]] || vm ssh 'mkdir -p /tmp/look && mount -o ro /dev/vda2 /tmp/look && echo "  empty files in /usr and /etc: $(find /tmp/look/usr /tmp/look/etc -type f -empty | wc -l), xbps-install: $(stat -c %s /tmp/look/usr/bin/xbps-install) bytes"; umount /tmp/look'
 target=$(guest sums target)
 check "the other disk before --resume" "${other}" "$(guest sums other)"
 
@@ -92,9 +94,13 @@ fi
 
 say "--resume"
 K=(-k "vda2 is encrypted=${PASSPHRASE}"'\r' -k 'Press any key=\r' -k 'Resume Installation=\r')
-keys 420 "${IN_CHROOT}" bash /root/void/install.sh --resume > "${VM_DIR}/resume.txt" && rc=0 || rc=$?
+keys 1500 'Phase: Users' bash /root/void/install.sh --resume > "${VM_DIR}/resume.txt" && rc=0 || rc=$?
 grep -a -E 'Found|Disk:|EFI:|is /dev|is now|now \(' "${VM_DIR}/resume.txt" | sort -u | head -12 || true
-check "goes on to the chroot phase" 0 "${rc}"
+check "goes on, past the update that was cut off" 0 "${rc}"
+check "every package is whole" "" "$(vm ssh 'chroot /mnt/void xbps-pkgdb -a 2>&1' || true)"
+check "checkpoints of the chroot are next to the others" "xbps_update no" \
+    "$(vm ssh 'cd /mnt/void/tmp/void-installer-checkpoints; ls xbps_update; [ -e /mnt/void/mnt/void ] && echo yes || echo no' | paste -sd' ')"
+check "the ROOTFS is not left behind" "0" "$(vm ssh 'ls /mnt/void | grep -c ROOTFS' || true)"
 check "root of the target disk is mounted" "/dev/vda" "$(vm ssh 'mountpoint -q /mnt/void && lsblk -nsrpo NAME,TYPE $(findmnt -nro SOURCE /mnt/void | sed "s/\[.*//") | awk "\$2 == \"disk\" { print \$1 }"' || true)"
 check "with its ESP" "/dev/vda1" "$(vm ssh 'findmnt -nro SOURCE /mnt/void/boot/efi' || true)"
 check "nothing of the other disk is mounted" "" "$(vm ssh 'findmnt -nro TARGET | while read -r t; do findmnt -nro SOURCE "$t"; done | grep vdb' || true)"

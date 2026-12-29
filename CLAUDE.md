@@ -605,6 +605,25 @@ Partitioning uses `sfdisk` (util-linux) — atomic stdin script instead of seque
 
 Resume after crash: `screen_progress()` checks for existing checkpoints and asks the user whether to resume. `checkpoint_validate()` verifies phase artifacts (e.g. whether ROOTFS is extracted, whether kernel is installed) — invalid checkpoints are removed.
 
+**In the chroot `CHECKPOINT_DIR` is `CHECKPOINT_DIR_SUFFIX`** (void#36). The exported value carries the host's path; used
+inside, the checkpoints went to `/mnt/void/mnt/void/tmp/…`, where the outer process never saw them. A checkpoint found
+invalid is removed from the copy `--resume` works on AND from the disk, or it comes back with `checkpoint_migrate_to_target`.
+
+**After a power cut a file can be there by name only** (void#51). `checkpoint_set` syncs, so everything up to the last
+checkpoint is whole; what came later may be empty. xbps does not notice: a damaged package is "already installed" (code 0),
+an empty file in `/etc` is taken for the user's own and kept even by a package only about to be installed, and
+`xbps-pkgdb -a` says nothing about it. Two answers, depending on where it stopped:
+
+- **Before `xbps_update` is finished: from the ROOTFS again.** `rootfs_forget_update` removes what the phase has written
+  (by ctime, newer than the `rootfs_extract` checkpoint, in `/etc`, `/usr`, `/boot` and the xbps directories), then the
+  tarball is unpacked over the rest. It therefore stays on the disk until the update is done (`rootfs_remove_tarball`).
+  Whether that point is behind us is one question, `xbps_update_done`; past it nothing is ever unpacked over the system.
+- **Later: `xbps_repair_interrupted`** at every new entry to the chroot. Empty files in `/etc` newer than the last checkpoint
+  go, so do the package cache and the repository index, and `xbps-install -f` reinstalls what `xbps-pkgdb -a` finds damaged.
+  Only packages of the interrupted phase: in the others a changed file may be a setting of a finished step.
+
+`tests/e2e/xbps-repair.sh` runs both against the real xbps in Docker (a few minutes, no root on the host).
+
 **`--resume` mode** (`lib/resume.sh`): `try_resume_from_disk()` scans partitions (ext4/xfs/btrfs, for btrfs `subvol=@` first) looking for checkpoints and config; when nothing is found it asks for the passphrase of closed LUKS containers and looks inside; with several interrupted installations it asks which. Returns: 0 = config + checkpoints, 1 = only checkpoints, 2 = nothing found, 3 = no answer, the reason in `RESUME_PROBLEM` (a container stayed locked, its name is taken, nothing was chosen). 2 and 3 end with a message and never open the wizard. What is copied off the disk lives in a private directory (`_RESUME_DIR`) deleted on exit: under the usual names in `/tmp` it outlived a refused resume, and the next run took it for its own progress. `_save_config_to_target()` in `tui/progress.sh` saves config to the target disk after the partitioning phase.
 
 **`--resume` never partitions or formats** (void#44). `_KEEP_DISK=1` makes the disks phase mount only; a disk that cannot be unlocked or mounted ends the run (`_require_kept_disk`) instead of invalidating the checkpoints. Outside `--resume` only an installation still mounted at `MOUNTPOINT` from this session counts, and only when it is on the partition or disk chosen now (`_adopt_mounted_progress`); one from another disk is neither asked about nor touched. Rules that go with it:
@@ -737,12 +756,13 @@ bash tests/test_hybrid_gpu.sh    # GPU classification, hybrid setups, NVIDIA gen
 bash tests/test_peripherals.sh   # Peripheral opt-ins, resume recovery, Flatpak wiring
 bash tests/test_system.sh        # Service enablement, sudo drop-in, chroot leftovers
 bash tests/test_live_iso.sh       # Live ISO xbps/tools, gum preselection (real gum in a pty)
+bash tests/test_interrupted.sh    # Packages after a power cut in a later phase (stubs with real xbps messages)
 bash tests/test_secrets.sh        # Password hashes: not in the log, not in argv; log and preset 0600
 bash tests/test_preset_wizard.sh  # Preset skip, way back, package list, GECOS, btrfs layouts, GRUB rootflags
 bash tests/shellcheck.sh         # Static analysis / lint (needs shellcheck)
 ```
 
-All tests are standalone — they do not require root or hardware. They use `DRY_RUN=1` and `NON_INTERACTIVE=1`. The full suite is 23 functional files (1176 assertions) + `shellcheck.sh` (lints all 75 `.sh` files; needs `shellcheck` installed).
+All tests are standalone — they do not require root or hardware. They use `DRY_RUN=1` and `NON_INTERACTIVE=1`. The full suite is 24 functional files (1200 assertions) + `shellcheck.sh` (lints all 77 `.sh` files; needs `shellcheck` installed).
 
 Real disks only in a virtual machine: `tests/e2e/vm.sh` (QEMU, live ISO, any number of disks; their order decides who is `/dev/vda`).
 

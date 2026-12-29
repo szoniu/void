@@ -118,12 +118,18 @@ _detect_and_handle_resume() {
 }
 
 # _validate_and_clean_checkpoints — Validate each checkpoint, remove invalid ones
+#
+# Also from the disk: --resume works on a copy, and dropped only there, a checkpoint
+# came back with the next checkpoint_migrate_to_target (void#36).
 _validate_and_clean_checkpoints() {
     local cp_name
+    if checkpoint_reached "rootfs_extract" && ! xbps_update_done && [[ "${DRY_RUN:-0}" != "1" ]]; then
+        rootfs_forget_update "${CHECKPOINT_DIR}/rootfs_extract"
+    fi
     for cp_name in "${CHECKPOINTS[@]}"; do
         if checkpoint_reached "${cp_name}" && ! checkpoint_validate "${cp_name}"; then
             ewarn "Checkpoint '${cp_name}' failed validation — will re-run"
-            rm -f "${CHECKPOINT_DIR}/${cp_name}"
+            rm -f "${CHECKPOINT_DIR}/${cp_name}" "${MOUNTPOINT}${CHECKPOINT_DIR_SUFFIX}/${cp_name}"
         fi
     done
 }
@@ -367,14 +373,13 @@ _execute_phase() {
             checkpoint_migrate_to_target
             _save_config_to_target
             ;;
-        rootfs_download)
-            rootfs_download
-            ;;
-        rootfs_verify)
-            rootfs_verify
-            ;;
-        rootfs_extract)
-            rootfs_extract
+        rootfs_download|rootfs_verify|rootfs_extract)
+            # A system past its first update is never unpacked over
+            if xbps_update_done; then
+                einfo "The system is already installed and updated: ${phase_desc} is not needed"
+            else
+                "${phase_name}"
+            fi
             ;;
         xbps_preconfig)
             xbps_configure_mirror

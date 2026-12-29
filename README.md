@@ -373,6 +373,8 @@ Przy kilku przerwanych instalacjach pyta, którą dokończyć. Gdy nie znajdzie 
 
 Jeśli instalacja jest, ale jej konfiguracji nie da się odtworzyć, otwiera się kreator. Wybór tego samego dysku oznacza dalszy ciąg, wybór innego — nową instalację na nim; przerwana zostaje, jak była.
 
+Po odcięciu prądu część plików z ostatniej chwili bywa pusta. `--resume` sam to naprawia: przerwaną pierwszą aktualizację pakietów zaczyna od nowa z ROOTFS (dlatego paczka leży na dysku do jej końca), a po późniejszej przerwie sprawdza pakiety i instaluje ponownie uszkodzone.
+
 Co przetrwało na dysku docelowym:
 - **Checkpointy** — pliki w `/tmp/void-installer-checkpoints/` na partycji docelowej
 - **Config** — `/tmp/void-installer.conf` na partycji docelowej (zapisywany po fazie partycjonowania)

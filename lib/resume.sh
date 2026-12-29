@@ -110,6 +110,10 @@ _copy_resume_data() {
     rm -rf "${CHECKPOINT_DIR}"
     mkdir -p "${CHECKPOINT_DIR}"
     cp -a "${root}${CHECKPOINT_DIR_SUFFIX}/." "${CHECKPOINT_DIR}/" || return 1
+    # Installers before void#36 kept those of the chroot under the host's path.
+    # Not seen, a system that is nearly finished would be unpacked over again.
+    local nested="${root}${MOUNTPOINT}${CHECKPOINT_DIR_SUFFIX}"
+    if [[ -d "${nested}" ]]; then cp -a "${nested}/." "${CHECKPOINT_DIR}/" || return 1; fi
 
     RESUME_FSTAB=$(cat "${root}/etc/fstab" 2>/dev/null) || RESUME_FSTAB=""
     RESUME_HAS_CONFIG=0

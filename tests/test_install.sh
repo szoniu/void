@@ -64,6 +64,21 @@ _inner='chroot_exec() { echo "ARGS: $*"; }; run_chroot_phase'
 assert_contains "passed on" "__chroot_phase --config /tmp/void-installer/config.conf --non-interactive" "$(_installer "${_inner}" --non-interactive)"
 assert_eq "not invented" "0" "$(grep -c -- '--non-interactive' <<< "$(_installer "${_inner}")" || true)"
 
+echo "=== Checkpoints of the chroot (void#36) ==="
+# Inside, the directory of the host's path led to /mnt/void/mnt/void/tmp/...
+out=$(CHECKPOINT_DIR=/mnt/void/tmp/void-installer-checkpoints _installer 'init_logging() { :; }; elog() { :; }; einfo() { :; }; config_load() { :; }
+    deserialize_detected_oses() { :; }; _do_chroot_phases() { echo "DIR ${CHECKPOINT_DIR}"; }; main' __chroot_phase)
+assert_contains "are where the outer process looks for them" "DIR /tmp/void-installer-checkpoints" "${out}"
+# _inner <reached checkpoints> — the real chroot phases up to the kernel
+_inner() {
+    _installer "xbps_update() { echo UPDATE; }; xbps_repair_interrupted() { echo REPAIR; }; rootfs_remove_tarball() { echo TARBALL; }
+        checkpoint_reached() { [[ \" $1 \" == *\" \$1 \"* ]]; }; checkpoint_set() { :; }; maybe_exec() { :; }
+        kernel_install() { exit 0; }; for f in system_set_timezone system_set_locale system_set_hostname system_set_keymap system_create_users; do eval \"\$f() { :; }\"; done
+        _do_chroot_phases" | grep -E '^(UPDATE|REPAIR|TARBALL)$' | paste -sd' ' -
+}
+assert_eq "first time: update, then the ROOTFS is not needed any more" "UPDATE TARBALL" "$(_inner "")"
+assert_eq "entered again: packages are checked before going on" "REPAIR TARBALL" "$(_inner "xbps_update users")"
+
 echo "=== --resume does not overwrite the user's file ==="
 echo "mine" > "${T}/mine.conf"
 rc=0; out=$(bash "${SCRIPT_DIR}/install.sh" --resume --config "${T}/mine.conf" 2>&1 < /dev/null) || rc=$?
