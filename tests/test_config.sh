@@ -111,33 +111,45 @@ assert_eq "ext4 gets no btrfs layout" "unset" "${BTRFS_SUBVOLUMES-unset}"
 echo ""
 echo "=== Test: values are read, never run ==="
 RAN="/tmp/void-test-config-ran-$$"
-# _loads <line> — loaded? ran something? what is HOSTNAME now?
+# _loads <line> — loaded? ran something? what are HOSTNAME and KEYMAP now?
 _loads() {
     (
-        rm -f "${RAN}"; HOSTNAME=before
+        rm -f "${RAN}"; HOSTNAME=before KEYMAP=de
         printf '%s\n' "KEYMAP='pl'" "$1" > "${TMPFILE3}"
         rc=0; config_load "${TMPFILE3}" >/dev/null 2>&1 || rc=$?
-        echo "${rc} $([[ -e "${RAN}" ]] && echo RAN || echo quiet) ${HOSTNAME}"
+        echo "${rc} $([[ -e "${RAN}" ]] && echo RAN || echo quiet) ${HOSTNAME} ${KEYMAP}"
     )
 }
 for _line in "HOSTNAME=\"\$(touch ${RAN})\"" "HOSTNAME=\`touch ${RAN}\`" "HOSTNAME=\$(touch ${RAN})" "HOSTNAME=x; touch ${RAN}" \
              "HOSTNAME=x touch ${RAN}" "HOSTNAME=x#\$(touch ${RAN})" "HOSTNAME \$(touch ${RAN})='x'" "HOSTNAME='x'\$(touch ${RAN})" \
              "HOSTNAME=<(touch ${RAN})" "HOSTNAME=\$'x'\$(touch ${RAN})" "HOSTNAME=(\$(touch ${RAN}))" "HOSTNAME=x&touch ${RAN}" \
-             "HOSTNAME=\"\${KEYMAP:=\$(touch ${RAN})}\"" "export HOSTNAME=\$(touch ${RAN})" "HOSTNAME='x"; do
-    assert_eq "refused as a whole: ${_line//${RAN}/F}" "1 quiet before" "$(_loads "${_line}")"
+             "HOSTNAME=\"\${KEYMAP:=\$(touch ${RAN})}\"" "export HOSTNAME=\$(touch ${RAN})" "HOSTNAME='x" \
+             "export  HOSTNAME=\$(touch ${RAN})" $'export\tHOSTNAME='"\$(touch ${RAN})" "HOSTNAME[\$(touch ${RAN})]=x" "HOSTNAME+=\$(touch ${RAN})" \
+             "HOSTNAME='x'"$'\r'"#\$(touch ${RAN})" "HOSTNAME='x'"$'\v'"#;touch ${RAN}" "HOSTNAME='x'"$'\f'"#\$(touch ${RAN})" $'\r'"HOSTNAME=x"; do
+    assert_eq "refused as a whole: $(printf '%q' "${_line//${RAN}/F}")" "1 quiet before de" "$(_loads "${_line}")"
 done
-assert_eq "an unknown name does not run either" "0 quiet before" "$(_loads "HOSTNAME[\$(touch ${RAN})]=x")"
-assert_eq "single quotes hold anything" "0 quiet \$(touch x) \`y\`" "$(_loads "HOSTNAME='\$(touch x) \`y\`'")"
-assert_eq "double quotes, spaces at the end, a comment" "0 quiet a b" "$(_loads 'HOSTNAME="a b"   # mine: $(no)')"
-assert_eq "a plain word" "0 quiet void-1" "$(_loads 'HOSTNAME=void-1')"
-assert_eq "an empty value" "0 quiet " "$(_loads 'HOSTNAME=')"
-assert_eq "export in front" "0 quiet nuc" "$(_loads "export HOSTNAME='nuc'")"
+# Plain text that becomes a command later on: bash works out numbers in [[ -le ]], and
+# /etc/rc.conf and /etc/default/grub are shell scripts of the installed system
+for _line in "SWAP_SIZE_MIB='a[\$(touch ${RAN})]'" "SHRINK_NEW_SIZE_MIB='1+1'" "KEYMAP='\$(touch ${RAN})'" "TIMEZONE='\`touch ${RAN}\`'" \
+             "UMPC_VIDEO_CONNECTOR='x\";touch ${RAN};\"'" "LOCALE=\$'C\\ntouch ${RAN}'"; do
+    assert_eq "refused, though it is only text: $(printf '%q' "${_line//${RAN}/F}")" "1 quiet before de" "$(_loads "${_line}")"
+done
+assert_eq "a hash keeps its dollars" '$6$a$b' "$(printf '%s\n' "ROOT_PASSWORD_HASH='\$6\$a\$b'" > "${TMPFILE3}"; config_load "${TMPFILE3}" >/dev/null 2>&1; echo "${ROOT_PASSWORD_HASH}")"
+assert_eq "an unknown name is skipped" "0 quiet before pl" "$(_loads "NOBODY=\$(touch ${RAN})")"
+assert_eq "a file from Windows loads without the CR" "0 quiet nuc pl" "$(_loads "HOSTNAME='nuc'"$'\r')"
+assert_eq "a full name can be anything" "\$(touch x) \`y\`" "$(printf '%s\n' "USER_FULLNAME='\$(touch x) \`y\`'" > "${TMPFILE3}"; config_load "${TMPFILE3}" >/dev/null 2>&1; echo "${USER_FULLNAME}")"
+assert_eq "double quotes, spaces at the end, a comment" "0 quiet a b pl" "$(_loads 'HOSTNAME="a b"   # mine: $(no)')"
+assert_eq "a plain word" "0 quiet void-1 pl" "$(_loads 'HOSTNAME=void-1')"
+assert_eq "an empty value" "0 quiet  pl" "$(_loads 'HOSTNAME=')"
+assert_eq "export in front" "0 quiet nuc pl" "$(_loads $'export \t HOSTNAME=\'nuc\'')"
 assert_eq "the last line without its end" "0 last" "$(printf "KEYMAP='pl'\nHOSTNAME='last'" > "${TMPFILE3}"; HOSTNAME=x; config_load "${TMPFILE3}" >/dev/null 2>&1; echo "$? ${HOSTNAME}")"
 # Whatever config_save writes has to come back
 for _value in "it's" 'a"b' 'back\slash' $'two\nlines\ttab' $'\e[2J' 'żółć $HOME `x`' "'" "\\'" ' '; do
     USER_FULLNAME="${_value}"; config_save "${TMPFILE3}" >/dev/null 2>&1; USER_FULLNAME=""
-    config_load "${TMPFILE3}" >/dev/null 2>&1 || true
-    assert_eq "round trip: ${_value@Q}" "${_value@Q}" "${USER_FULLNAME@Q}"
+    _rc=0; config_load "${TMPFILE3}" >/dev/null 2>&1 || _rc=$?
+    assert_eq "round trip: ${_value@Q}" "0 ${_value@Q}" "${_rc} ${USER_FULLNAME@Q}"
+    _rc=0; ( export LC_ALL=C; config_load "${TMPFILE3}" >/dev/null 2>&1; [[ "${USER_FULLNAME}" == "${_value}" ]] ) || _rc=$?
+    assert_eq "…also in the C locale" "0" "${_rc}"
 done
 rm -f "${RAN}"
 

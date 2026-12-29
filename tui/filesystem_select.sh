@@ -97,8 +97,9 @@ Leave empty to install without subvolumes (no snapshots)." \
 
         export BTRFS_SUBVOLUMES
     else
-        BTRFS_SUBVOLUMES=""
-        export BTRFS_SUBVOLUMES
+        # Not empty: with btrfs from a preset loaded later that would mean "no
+        # subvolumes, by choice"
+        unset BTRFS_SUBVOLUMES
     fi
 
     _screen_snapshots_prompt

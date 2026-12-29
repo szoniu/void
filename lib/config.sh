@@ -43,23 +43,27 @@ config_save() {
 # must be text and nothing else: what config_save writes ('…' and $'…'), "…" with
 # nothing to expand in it, or a plain word. Checking the name alone let
 # HOSTNAME="$(command)" through (void#40). Returns 1 when any line is not like that.
+#
+# Blank means space and tab here, not [[:space:]]: to bash a CR is part of the word, so
+# after it "#" starts no comment. Comments are not passed on at all.
 _config_plain_lines() {
     local file="$1" line name bad=0 line_num=0
     local q="'" value assignment
     value="([[:alnum:]_@%+=:,./^-]|\\\\${q}|${q}[^${q}]*${q}|[\$]${q}([^${q}\\\\]|\\\\.)*${q}|\"[^\"\$\`\\\\]*\")*"
-    assignment="^[[:space:]]*(export[[:space:]]+)?([A-Z_][A-Z0-9_]*)=${value}([[:space:]]+#.*)?[[:space:]]*\$"
+    assignment="^[ "$'\t'"]*(export[ "$'\t'"]+)?([A-Z_][A-Z0-9_]*)=(${value})([ "$'\t'"]+#.*)?[ "$'\t'"]*\$"
 
     while IFS= read -r line || [[ -n "${line}" ]]; do
         (( line_num++ )) || true
+        line="${line%$'\r'}"     # a file saved on Windows
         if [[ "${line}" =~ ^[[:space:]]*(#|$) ]]; then continue; fi
 
         name="${line#"${line%%[![:space:]]*}"}"
-        name="${name#export }"
+        if [[ "${name}" =~ ^export[[:space:]]+(.*)$ ]]; then name="${BASH_REMATCH[1]}"; fi
         name="${name%%[!A-Za-z0-9_]*}"
-        if [[ " ${CONFIG_VARS[*]} " != *" ${name} "* || "${line}" =~ ^[^=]*\[ ]]; then
+        if [[ " ${CONFIG_VARS[*]} " != *" ${name} "* ]]; then
             ewarn "Unknown variable at line ${line_num}: ${name} (skipping)"
         elif [[ "${line}" =~ ${assignment} ]]; then
-            printf '%s\n' "${line}"
+            printf '%s=%s\n' "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}"
         else
             eerror "Line ${line_num} of ${file}: the value of ${name} is not plain text. Write it in single quotes, without \$( ) and variables"
             bad=1
@@ -67,6 +71,32 @@ _config_plain_lines() {
     done < "${file}"
     return "${bad}"
 }
+
+# _config_values_fit <plain lines> — Do the values stay text where they are used?
+#
+# Sizes are compared as numbers, and bash works those out, a command in an index
+# included. Others end up in /etc/rc.conf or /etc/default/grub, which are shell scripts
+# of the installed system. So: digits, or nothing a shell would act on. Free text
+# (names of people and devices, password hashes) never gets into such a place.
+_config_values_fit() (
+    bad=0
+    # shellcheck disable=SC1090  # assignments of plain text only, and in a subshell
+    source "$1"
+    while IFS='=' read -r name _; do
+        value="${!name}"
+        case "${name}" in
+            SWAP_SIZE_MIB|SHRINK_NEW_SIZE_MIB)
+                if [[ "${value}" =~ ^[0-9]*$ ]]; then continue; fi
+                eerror "${name} has to be a number" ;;
+            *_PASSWORD_HASH|USER_FULLNAME|DETECTED_OSES_SERIALIZED|*_DEVICE_NAME|*_MODEL|UMPC_VENDOR)
+                continue ;;
+            *)  if [[ "${value}" != *[\$\`\"\\\'[:cntrl:]]* ]]; then continue; fi
+                eerror "${name} must not contain quotes, \$, \`, \\ or control characters" ;;
+        esac
+        bad=1
+    done < "$1"
+    exit "${bad}"
+)
 
 # config_load — Load configuration from file
 config_load() {
@@ -81,7 +111,7 @@ config_load() {
     # a single line has not: half a configuration is worse than none.
     local safe_file
     safe_file=$(mktemp "${TMPDIR:-/tmp}/void-config-safe.XXXXXX")
-    if ! _config_plain_lines "${file}" > "${safe_file}"; then
+    if ! _config_plain_lines "${file}" > "${safe_file}" || ! _config_values_fit "${safe_file}"; then
         rm -f "${safe_file}"
         eerror "Nothing was loaded from ${file}"
         return 1
@@ -377,7 +407,7 @@ validate_config() {
 
     # --- Cross-field logic ---
     if [[ "${SWAP_TYPE:-}" == "file" ]] && \
-       [[ -z "${SWAP_SIZE_MIB:-}" || "${SWAP_SIZE_MIB:-0}" -le 0 ]]; then
+       [[ ! "${SWAP_SIZE_MIB:-}" =~ ^0*[1-9][0-9]*$ ]]; then
         errors+=("SWAP_TYPE=file requires SWAP_SIZE_MIB > 0")
     fi
 
@@ -391,7 +421,7 @@ validate_config() {
            [[ "${SHRINK_PARTITION_FSTYPE}" != "ntfs" && "${SHRINK_PARTITION_FSTYPE}" != "ext4" && "${SHRINK_PARTITION_FSTYPE}" != "btrfs" ]]; then
             errors+=("SHRINK_PARTITION_FSTYPE='${SHRINK_PARTITION_FSTYPE}' — must be ntfs, ext4, or btrfs")
         fi
-        if [[ -z "${SHRINK_NEW_SIZE_MIB:-}" || "${SHRINK_NEW_SIZE_MIB:-0}" -le 0 ]]; then
+        if [[ ! "${SHRINK_NEW_SIZE_MIB:-}" =~ ^0*[1-9][0-9]*$ ]]; then
             errors+=("SHRINK_PARTITION set requires SHRINK_NEW_SIZE_MIB > 0")
         fi
     fi

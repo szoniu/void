@@ -6,7 +6,8 @@ source "${LIB_DIR}/protection.sh"
 _import_or_say() {
     local why
     # A look first, for the reason; preset_import runs in this shell, not in $( )
-    if why=$(_config_plain_lines "$1" 2>&1 >/dev/null) && preset_import "$1"; then return 0; fi
+    if why=$(config_load "$1" 2>&1) && preset_import "$1"; then return 0; fi
+    why=$(grep -E 'Line|must|has to' <<< "${why}" | sed 's/^.*\] *//') || why="It cannot be read."
     dialog_msgbox "Preset Not Loaded" "$1\n\n${why}\n\nNothing was changed." || true
     return 1
 }

@@ -482,7 +482,8 @@ disk_plan_shrink() {
             ;;
         btrfs)
             disk_plan_add "Shrink btrfs filesystem on ${part}" \
-                bash -c "tmp=\$(mktemp -d /tmp/void-shrink-XXXXXX) && mount ${part} \${tmp} && { btrfs filesystem resize ${new_size}M \${tmp}; rc=\$?; umount \${tmp}; rmdir \${tmp}; exit \${rc}; }"
+                bash -c 'tmp=$(mktemp -d /tmp/void-shrink-XXXXXX) && mount "$1" "${tmp}" && { btrfs filesystem resize "$2M" "${tmp}"; rc=$?; umount "${tmp}"; rmdir "${tmp}"; exit "${rc}"; }' \
+                _ "${part}" "${new_size}"
             ;;
     esac
 

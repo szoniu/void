@@ -143,13 +143,14 @@ _import() {
     (
         KEYMAP=pl HOSTNAME=moj TARGET_DISK=/dev/sda _PRESET_SKIP_TO_USER=""
         dialog_menu() { echo file; }; dialog_inputbox() { echo "${_bad}"; }; dialog_yesno() { echo "PYTANIE" >> "${TEST_TMPDIR}/okna"; }
-        dialog_msgbox() { echo "$1" >> "${TEST_TMPDIR}/okna"; }
+        dialog_msgbox() { echo "$1" >> "${TEST_TMPDIR}/okna"; echo "$2" > "${TEST_TMPDIR}/powod"; }
         : > "${TEST_TMPDIR}/okna"; rc=0; screen_preset_load >/dev/null 2>&1 || rc=$?
         echo "${rc} ${KEYMAP} ${HOSTNAME} ${TARGET_DISK} skok=${_PRESET_SKIP_TO_USER:-} $(paste -sd'|' "${TEST_TMPDIR}/okna")"
     )
 }
 assert_eq "komunikat i powrót, nic nie wczytane, bez pytania o przeskok" \
     "${TUI_BACK} pl moj /dev/sda skok= Preset Not Loaded" "$(_import)"
+assert_eq "…z numerem linii i nazwą zmiennej" "1" "$(grep -c 'Line 2 .*HOSTNAME' "${TEST_TMPDIR}/powod" || true)"
 assert_eq "porównanie z presetem też niczego nie uruchamia" "" \
     "$(printf '%s\n' "HOSTNAME=\"\$(touch ${TEST_TMPDIR}/uruchomione)\"" > "${_bad}"; preset_compare "${_bad}" >/dev/null 2>&1 || true; command ls "${TEST_TMPDIR}/uruchomione" 2>/dev/null || true)"
 
@@ -166,7 +167,7 @@ _fs() {
         blkid() { echo btrfs; }
         # Radiolista: pozycja zaznaczona; pole: podpowiedź
         dialog_radiolist() { shift; while [[ $# -gt 0 ]]; do [[ "$3" != on ]] || echo "${CHOOSE:-$1}"; shift 3; done; }
-        dialog_yesno() { echo "$2" > "${TEST_TMPDIR}/pytanie"; return "${yn}"; }
+        dialog_yesno() { echo "$2 ${3:-}" > "${TEST_TMPDIR}/pytanie"; return "${yn}"; }
         dialog_inputbox() { if [[ "${typed}" == ENTER ]]; then echo "$3"; else echo "${typed}"; fi; }
         screen_filesystem_select >/dev/null 2>&1 || true
         echo "${FILESYSTEM} [${BTRFS_SUBVOLUMES}]"
@@ -178,6 +179,13 @@ assert_eq "…i to jego widać w pytaniu" "1" "$(grep -c '@games *-> /games' "${
 assert_eq "…także jako podpowiedź przy zmianie" "btrfs [${_own}]" "$(_fs "${_own}" 1)"
 assert_eq "bez układu w presecie: domyślny" "btrfs [${BTRFS_DEFAULT_SUBVOLUMES}]" "$(_fs brak 0)"
 assert_eq "jawnie bez subwolumenów: tak zostaje" "btrfs []" "$(_fs "" 0)"
+assert_eq "…i o to pyta" "1" "$(grep -c 'No btrfs subvolumes.*Keep it that way' "${TEST_TMPDIR}/pytanie" || true)"
+assert_eq "…a przy zmianie zdania podpowiada domyślny" "btrfs [${BTRFS_DEFAULT_SUBVOLUMES}]" "$(_fs "" 1)"
+assert_eq "tryb ręczny, jawnie bez subwolumenów: Enter nic nie dokłada" "1" "$(SCHEME=manual _fs "" 1 >/dev/null; grep -c 'defaultno' "${TEST_TMPDIR}/pytanie" || true)"
+# Ekran z ext4 zostawiał pusty układ, a preset z samym FILESYSTEM=btrfs brał go za wybór
+assert_eq "ext4, powrót i preset z btrfs bez układu: domyślny" "[${BTRFS_DEFAULT_SUBVOLUMES}]" "$(
+    FILESYSTEM=ext4 PARTITION_SCHEME=auto; unset BTRFS_SUBVOLUMES; dialog_radiolist() { echo ext4; }
+    screen_filesystem_select >/dev/null 2>&1; printf '%s\n' "FILESYSTEM='btrfs'" > "${_bad}"; config_load "${_bad}" >/dev/null 2>&1; echo "[${BTRFS_SUBVOLUMES}]")"
 assert_eq "można wpisać inny" "btrfs [@:/]" "$(_fs "${_own}" 1 "@:/")"
 assert_eq "tryb ręczny na gotowym btrfs: tak samo" "btrfs [${_own}]" "$(SCHEME=manual _fs "${_own}" 0)"
 assert_eq "tryb ręczny, bez subwolumenów" "btrfs []" "$(SCHEME=manual _fs "${_own}" 1)"
