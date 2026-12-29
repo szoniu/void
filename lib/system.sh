@@ -298,27 +298,43 @@ _finish_account() {
     # useradd makes the directory with mode 0 as root, and only at the end gives it to the
     # user with HOME_MODE or what UMASK leaves. So what is there counts only if it is his.
     read -r owner mode < <(stat -c '%u %a' "${home}" 2>/dev/null || true) || true
+    try "Creating ${home}" mkdir -p "${home}"
     if [[ "${owner:-}" != "${uid}" || "${mode:-0}" == "0" ]]; then
         mode=$(awk '$1 == "HOME_MODE" { h = $2 } $1 == "UMASK" { u = $2 } END { print h, u }' "${SYS_ROOT:-}/etc/login.defs" 2>/dev/null) || mode=""
         if [[ "${mode}" =~ ^([0-7]+)\  ]]; then mode="${BASH_REMATCH[1]}"
         elif [[ "${mode}" =~ ^\ ([0-7]+)$ ]]; then mode=$(printf '%o' $(( 0777 & ~8#${BASH_REMATCH[1]} )))
         else mode=755; fi
+        try "Closing ${home}" chmod 700 "${home}"    # until everything in it is his
     fi
-    try "Creating ${home}" mkdir -p "${home}"
-    try "Opening ${home}" chmod 700 "${home}"
-    while IFS= read -r -d '' name; do
-        if [[ -d "${skel}/${name}" && ! -L "${skel}/${name}" ]]; then
-            [[ ! -e "${home}/${name}" && ! -L "${home}/${name}" ]] || continue
-            try "Creating ${home}/${name}" mkdir "${home}/${name}"
-        else
-            # -s follows links: one of the user's own stays, wherever it leads
-            [[ ! -L "${home}/${name}" && ! -s "${home}/${name}" ]] || continue
-            try "Copying ${home}/${name}" cp -a "${skel}/${name}" "${home}/${name}"
-        fi
-        try "Giving ${home}/${name} to ${user}" chown -h "${uid}:${gid}" "${home}/${name}"
-    done < <(cd "${skel}" 2>/dev/null && find . -mindepth 1 -print0)
+    # On a descriptor of its own: the shell `try` offers after a failure reads stdin
+    while IFS= read -r -d '' name <&3; do
+        _finish_home_entry "${skel}" "${home}" "${name}" "${uid}:${gid}"
+    done 3< <(cd "${skel}" 2>/dev/null && find . -mindepth 1 -print0)
     try "Giving ${home} to ${user}" chown "${uid}:${gid}" "${home}"
     try "Setting the mode of ${home}" chmod "${mode}" "${home}"
+}
+
+# _finish_home_entry <skel> <home> <name> <uid:gid> — One file or directory of /etc/skel
+#
+# What the user has stays as it is. What belongs to root was made by us or by useradd and
+# not given away before the power went.
+_finish_home_entry() {
+    local from="$1/$3" to="$2/$3" up="${3%/*}"
+    # A directory the user has put somewhere else, his dotfiles for one: not our business
+    while [[ "${up}" != "." ]]; do
+        [[ ! -L "$2/${up}" ]] || return 0
+        up="${up%/*}"
+    done
+    if [[ ! -e "${to}" && ! -L "${to}" ]] || [[ -f "${to}" && ! -L "${to}" && ! -s "${to}" ]]; then
+        if [[ -d "${from}" && ! -L "${from}" ]]; then
+            try "Creating ${to}" mkdir -m "$(stat -c %a "${from}")" "${to}"
+        else
+            try "Copying ${to}" cp -a "${from}" "${to}"
+        fi
+    elif [[ "$(stat -c %u "${to}" 2>/dev/null)" != "0" ]]; then
+        return 0
+    fi
+    try "Giving ${to} to $4" chown -h "$4" "${to}"
 }
 
 # system_create_users — Create root password and user account

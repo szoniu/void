@@ -293,7 +293,7 @@ echo "=== Wi-Fi without the wizard (void#56) ==="
 # _offer <non-interactive> <works at try number> — how often the screen was shown. On a
 # terminal of its own: without one there is nobody to ask.
 _offer_here() { eval "$(sed -n '/^offer_network() {/,/^}/p' "${SCRIPT_DIR}/install.sh")"; NON_INTERACTIVE="$1" DRY_RUN="${DRY:-0}"; n=0
-                eval "screen_wifi_config() { n=\$(( n + 1 )); [[ \${n} -ge $2 ]]; }"; _wifi_list_interfaces() { echo "${CARD-wlan0}"; }; ensure_dns() { DNS="dns "; }
+                eval "screen_wifi_config() { n=\$(( n + 1 )); [[ \${n} -ge $2 ]]; }"; _wifi_list_interfaces() { echo "${CARD-wlan0}"; }; ensure_dns() { DNS="dns "; return 1; }
                 offer_network && echo "${DNS:-}${n}"; }
 _offer() { ( export -f _offer_here; export SCRIPT_DIR DRY="${DRY:-0}"; [[ -z "${CARD+x}" ]] || export CARD
              script -qec "bash -c '_offer_here $1 $2 > ${T}/offer'" /dev/null >/dev/null 2>&1 < /dev/null ); cat "${T}/offer"; }

@@ -706,6 +706,19 @@ assert_eq "a file cut off at zero is written again" "setting" "$(_half "jan:x:${
 out=$(_half "jan:x:${MINE}:"$'\n' 'mkdir -p "${SYS_ROOT}/home/jan/.config"; echo my own > "${SYS_ROOT}/home/jan/.bashrc"; ln -s /nowhere "${SYS_ROOT}/home/jan/.config/a b"; echo x > "${SYS_ROOT}/home/jan/photo"')
 assert_eq "the user's own files stay, links as well" "my own /nowhere" "$(tail -1 <<< "${out}") $(readlink "${AT}/root/home/jan/.config/a b")"
 assert_eq "…and keep their owner" "/jan" "$(sed -n "s/^chown .*${ME}:${MINE} //p" "${AT}/calls" | paste -sd'|' -)"
+# ~/.config leads somewhere else: nothing is written there
+out=$(_half "jan:x:${MINE}:"$'\n' 'mkdir -p "${SYS_ROOT}/home/jan" "${AT}/dotfiles"; ln -s "${AT}/dotfiles" "${SYS_ROOT}/home/jan/.config"')
+assert_eq "a directory of his that is a link is not followed" "" "$(ls -A "${AT}/dotfiles")$(grep dotfiles "${AT}/calls" || true)"
+# Stopped a second time: the file is there, but still belongs to root
+out=$(_half "jan:x:${MINE}:"$'\n' 'mkdir -p "${SYS_ROOT}/home/jan/.config"; echo x > "${SYS_ROOT}/home/jan/.bashrc"; stat() { case "$*" in *%u*.bashrc) echo 0 ;; *) command stat "$@" ;; esac; }')
+assert_eq "what still belongs to root is given to him" "1" "$(grep -c '/jan/./.bashrc$' "${AT}/calls" || true)"
+_half '' 'chmod 700 "${SYS_ROOT}/etc/skel/.config"' >/dev/null
+assert_eq "a private directory of /etc/skel stays private" "700" "$(stat -c %a "${AT}/root/home/jan/.config")"
+_half "jan:x:${MINE}:"$'\n' 'mkdir -p "${SYS_ROOT}/home/jan"; chmod 755 "${SYS_ROOT}/home/jan"; cp() { command stat -c %a "${SYS_ROOT}/home/jan" >> "${AT}/while"; command cp "$@"; }' >/dev/null
+assert_eq "his own directory is not closed on the way, a power cut would leave it so" "755" "$(sort -u "${AT}/while")"
+# The shell offered after a failure reads stdin; the list of names must not be there
+out=$(_half '' 'try() { shift; if [[ "$1" == cp && ! -e "${AT}/failed" ]]; then : > "${AT}/failed"; cat > /dev/null; fi; "$@"; }' < /dev/null)
+assert_eq "a look around in that shell does not eat the rest of the files" "setting deep" "$(cat "${AT}/root/home/jan/.bashrc" "${AT}/root/home/jan/.config/a b" 2>/dev/null | paste -sd' ' -)"
 _half "jan:x:${MINE}:"$'\n' 'mkdir -p "${SYS_ROOT}/home/jan"; chmod 711 "${SYS_ROOT}/home/jan"' >/dev/null
 assert_eq "the mode of a home directory that is his stays" "711" "$(_mode)"
 _half '' 'echo "HOME_MODE 0700" > "${SYS_ROOT}/etc/login.defs"' >/dev/null
