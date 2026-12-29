@@ -120,9 +120,14 @@ lsblk() {
 #   holes   free areas of 8 and 6 GiB
 #   dense   partitions 1, 2, free space after them
 #   full    partitions 1, 3, no free space (3 is to be shrunk)
+#   mbr     an MBR disk with free areas of 1, 2 and 38 GiB, in that order
 _disk() {
     TARGET_DISK="${TEST_TMPDIR}/dysk"
     rm -f "${TARGET_DISK}" "${TEST_TMPDIR}/kernel-ready"; truncate -s 60G "${TARGET_DISK}"
+    if [[ "$1" == mbr ]]; then
+        printf 'label: dos\nstart=1MiB, size=512MiB\nstart=1537MiB, size=10GiB\nstart=13825MiB, size=8GiB\n' | "${SFDISK}" -q "${TARGET_DISK}"
+        return 0
+    fi
     local layout='label: gpt\nstart=1MiB, size=512MiB, name=ESP\n' gone=""
     case "$1" in
         hole)  layout+='size=20GiB\nsize=15GiB, name=deleted\nsize=10GiB, name=someone-else\n'; gone=3 ;;
@@ -183,6 +188,12 @@ assert_eq "partition 3 shrunk first: the new partition is 2" \
 assert_eq "and 3 has the requested size" "$(( 30000 * 2048 ))" \
     "$("${SFDISK}" --dump "${TEST_TMPDIR}/dysk" | sed -n 's|.*/dysk3 :.*size= *\([0-9]*\).*|\1|p')"
 
+# On an MBR disk sfdisk takes the first area that is free, not the largest, and it
+# does not know the GPT type: the partition got type 0, "empty".
+assert_eq "MBR: the largest free area, whichever comes first" "mkfs.ext4 dysk4|ROOT=dysk4 LUKS=" "$(_run mbr)"
+assert_eq "... all of it, as a Linux partition" "start=22017MiB size=39423MiB type=83" \
+    "$("${SFDISK}" --dump "${TEST_TMPDIR}/dysk" | sed -n 's|.*/dysk4 : start= *\([0-9]*\), size= *\([0-9]*\), type=\(.*\)|\1 \2 \3|p' | awk '{ printf "start=%dMiB size=%dMiB type=%s", $1/2048, $2/2048, $3 }')"
+
 # ---------------------------------------------------------------------------
 echo "=== Dual-boot with LUKS: the container goes on the new partition ==="
 
@@ -223,6 +234,69 @@ assert_eq "... nor shrinking, which writes the table twice" \
 # The number of the partition goes to sfdisk together with TARGET_DISK
 assert_eq "partition to shrink on another disk: abort" "ABORTED" "$(WHOLE_DISK=/dev/other _run full)"
 assert_eq "... before anything is changed" "said why, partitions: 2" "$(_refused "is not on")"
+
+# ---------------------------------------------------------------------------
+echo "=== Dual-boot: --install again after a failure (void#49) ==="
+
+# _again <layout> <what is on the partition created by the first run> [change in between]
+# Two runs with one config file; prints what the second one formatted, then how many
+# partitions there are.
+_again() {
+    (
+        : > "${DONE}"
+        _disk "$1"
+        local on="$2" change="${3:-true}" run
+        CONFIG_FILE="${TEST_TMPDIR}/again.conf"
+        printf '%s\n' "# my own file" "TARGET_DISK='${TARGET_DISK}'" "PARTITION_SCHEME='dual-boot'" "FILESYSTEM='ext4'" \
+            "SWAP_TYPE='none'" "ESP_PARTITION='${TARGET_DISK}1'" "LUKS_ENABLED='${LUKS_ENABLED:-no}'" > "${CONFIG_FILE}"
+        if [[ "$1" == full ]]; then
+            printf '%s\n' "SHRINK_PARTITION='${TARGET_DISK}3'" "SHRINK_PARTITION_FSTYPE='ext4'" "SHRINK_NEW_SIZE_MIB='30000'" >> "${CONFIG_FILE}"
+        fi
+        LUKS_NAME=test-container _LUKS_PASSPHRASE=x LUKS_KEYFILE_STAGE="${TEST_TMPDIR}/key" DRY_RUN=0
+        blkid() { case "${on}" in blank) ;; luks) echo crypto_LUKS ;; *) echo ext4 ;; esac; }
+        # What with_installed_root finds there
+        with_installed_root() {
+            local root="${TEST_TMPDIR}/inside"; shift 2
+            rm -rf "${root}"; mkdir -p "${root}/lost+found" "${root}/boot/efi"
+            case "${on}" in
+                unfinished) mkdir -p "${root}${CHECKPOINT_DIR_SUFFIX}"; touch "${root}${CHECKPOINT_DIR_SUFFIX}/disks" ;;
+                finished)   mkdir -p "${root}${CHECKPOINT_DIR_SUFFIX}"; touch "${root}${CHECKPOINT_DIR_SUFFIX}/"{disks,chroot} ;;
+                files)      echo data > "${root}/photo" ;;
+                unreadable) return 1 ;;
+            esac
+            "$@" "${root}"
+        }
+        for run in 1 2; do
+            (
+                unset ROOT_PARTITION LUKS_PARTITION SHRINK_PARTITION CREATED_ROOT; DISK_ACTIONS=() DISK_STDIN=()
+                config_load "${CONFIG_FILE}" >/dev/null 2>&1
+                disk_execute_plan > "${TEST_TMPDIR}/out" 2>&1
+                echo "ROOT=${ROOT_PARTITION:-} LUKS=${LUKS_PARTITION:-}" >> "${DONE}"
+            ) || echo ABORTED >> "${DONE}"
+            [[ ${run} -eq 2 ]] || { : > "${DONE}"; eval "${change}"; }
+        done
+        cp "${CONFIG_FILE}" "${TEST_TMPDIR}/again.after"
+        sed "s|${TEST_TMPDIR}/||g" "${DONE}" | awk '/^(mkfs|resize2fs|e2fsck)/ { print $1, ($1 == "resize2fs") ? $2 : $NF } /^ROOT=/ || /^ABORTED/ { print }' | paste -sd'|' -
+        echo "partitions: $("${SFDISK}" --dump "${TARGET_DISK}" | grep -c "^${TARGET_DISK}")"
+    ) | paste -sd'|' -
+}
+_ours="mkfs.ext4 dysk3|ROOT=dysk3 LUKS=|partitions: 4"
+assert_eq "an unfinished installation of ours: its partition is used again" "${_ours}" "$(_again hole unfinished)"
+assert_eq "the file of the user is kept, with one line more" "1 1" \
+    "$(grep -c '^# my own file' "${TEST_TMPDIR}/again.after") $(grep -c '^CREATED_ROOT=' "${TEST_TMPDIR}/again.after")"
+assert_eq "it failed before mkfs: the same" "${_ours}" "$(_again hole blank)"
+assert_eq "it failed right after mkfs: the same" "${_ours}" "$(_again hole empty)"
+assert_eq "nothing is shrunk a second time" "mkfs.ext4 dysk2|ROOT=dysk2 LUKS=|partitions: 3" "$(_again full unfinished)"
+# Everything else stops before anything is changed
+for _what in finished files unreadable luks; do
+    assert_eq "${_what}: stop, nothing formatted, nothing created" "ABORTED|partitions: 4" "$(_again hole "${_what}")"
+    assert_eq "... and says what to do" "1" "$(grep -c "sfdisk --delete ${TEST_TMPDIR}/dysk 3" "${TEST_TMPDIR}/out" || true)"
+done
+assert_eq "the partition was deleted by hand: a new one, as the first time" "${_ours}" \
+    "$(_again hole finished '"${SFDISK}" -q --delete "${TARGET_DISK}" 3')"
+# Same number, another partition: never the one from the config
+assert_eq "another partition under that number: it is not touched" "mkfs.ext4 dysk5|ROOT=dysk5 LUKS=|partitions: 5" \
+    "$(_again hole unfinished '"${SFDISK}" -q --delete "${TARGET_DISK}" 3; printf "size=1GiB\n" | "${SFDISK}" -q --append --force --no-reread "${TARGET_DISK}" >/dev/null')"
 
 # ---------------------------------------------------------------------------
 echo "=== Dual-boot: the plan never names a guessed partition ==="
@@ -313,6 +387,37 @@ assert_eq "... nor the passphrase it was unlocked with" "rc=0" \
     "$(RESUME_FOUND_PARTITION=/dev/stary5 UNLOCKED_WITH=old _wizard /dev/dysk dual-boot new /dev/dysk dual-boot new)"
 assert_eq "another disk by mistake, then the right one: still resumes" "${_kept}" \
     "$(RESUME_FOUND_PARTITION=/dev/dysk5 _wizard /dev/inny auto /dev/dysk)"
+
+echo "=== Manual partitioning (void#37) ==="
+# _manual <disk> <code of the swap question> <code of the ESP question> <answers...>
+_manual() {
+    (
+        local disk="$1" swap_rc="$2" esp_rc="$3"; shift 3
+        ANSWERS="${TEST_TMPDIR}/answers"; printf '%s\n' "/dev/${disk}" manual "$@" > "${ANSWERS}"; : > "${TEST_TMPDIR}/offered"
+        _next() { head -1 "${ANSWERS}"; sed -i 1d "${ANSWERS}"; }
+        dialog_menu() { _next; }
+        # Enter = what was offered
+        dialog_inputbox() { local a; a=$(_next); echo "$3" >> "${TEST_TMPDIR}/offered"; echo "${a:-$3}"; }
+        dialog_msgbox() { echo "box:$1" >> "${TEST_TMPDIR}/offered"; }
+        # gum and dialog both draw on stdout
+        dialog_yesno() { echo "╭── $1 ──╮"; case "$1" in Swap*) return "${swap_rc}" ;; *) return "${esp_rc}" ;; esac; }
+        bash() { :; }; lsblk() { :; }
+        blkid() { [[ "${*: -1}" == *data ]] && echo ext4; [[ "${*: -1}" == *[0-9] ]] && echo swap; true; }
+        AVAILABLE_DISKS=("${disk}|60G|test|nvme"); WINDOWS_DETECTED=0 LINUX_DETECTED=0 MACOS_DETECTED=0 RESUME_FOUND_PARTITION=""
+        unset ESP_REUSE SWAP_PARTITION
+        rc=0; screen_disk_select >/dev/null 2>&1 || rc=$?
+        echo "rc=${rc} esp=${ESP_PARTITION:-} root=${ROOT_PARTITION:-} swap=${SWAP_PARTITION:-} reuse=${ESP_REUSE:-}"
+    )
+}
+assert_eq "NVMe: the offered names exist, both answers count" \
+    "rc=0 esp=/dev/nvme0n1p1 root=/dev/nvme0n1p2 swap=/dev/nvme0n1p3 reuse=yes" "$(_manual nvme0n1 0 0)"
+assert_eq "SATA: names without p, two times No" "rc=0 esp=/dev/sda1 root=/dev/sda2 swap= reuse=no" "$(_manual sda 1 1)"
+assert_eq "Esc on the swap question goes back" "rc=1" "$(_manual sda 128 1 | cut -d' ' -f1)"
+assert_eq "Esc on the ESP question goes back" "rc=1" "$(_manual sda 1 255 | cut -d' ' -f1)"
+# The answer counts for the first time, so a wrong one must not cost anybody data
+assert_eq "a partition with data is not taken for swap: asks again" \
+    "rc=0 esp=/dev/sda1 root=/dev/sda2 swap=/dev/sda3 reuse=no" "$(_manual sda 0 1 "" "" /dev/data "")"
+assert_eq "... and says why" "1" "$(grep -c 'box:Not a Swap Partition' "${TEST_TMPDIR}/offered" || true)"
 
 # _screen <answers...> — one pass; prints the questions, then the result
 _screen() {

@@ -669,6 +669,11 @@ assert_eq "active: neither mkswap nor swapon" "" "$(_swap_cmds active swap swap_
 assert_eq "formatted but off: only swapon" "swapon /dev/testdisk2" "$(_swap_cmds - swap swap_setup)"
 assert_eq "raw partition (manual scheme): mkswap, then swapon" \
     "mkswap /dev/testdisk2|swapon /dev/testdisk2" "$(_swap_cmds - - swap_setup)"
+assert_eq "a partition with something else on it is never formatted (void#37)" "" "$(_swap_cmds - ext4 swap_setup)"
+assert_eq "manual scheme: a blank one is formatted before it is mounted and named in fstab" \
+    "mkswap /dev/testdisk2" "$(PARTITION_SCHEME=manual _swap_cmds - - disk_execute_plan)"
+assert_eq "…one that is swap already is left alone" "" "$(PARTITION_SCHEME=manual _swap_cmds - swap disk_execute_plan)"
+assert_eq "…and so is one with data" "" "$(PARTITION_SCHEME=manual _swap_cmds - ext4 disk_execute_plan)"
 assert_eq "mounting switches the swap on" "swapon /dev/testdisk2" "$(_swap_cmds - swap mount_filesystems)"
 assert_eq "mounting again (resume) does not repeat swapon" "" "$(_swap_cmds active swap mount_filesystems)"
 

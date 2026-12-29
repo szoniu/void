@@ -314,23 +314,21 @@ luks_close() {
 # Not the total: sfdisk --append uses one area, so two 8 GiB holes are no place
 # for a 10 GiB system.
 disk_get_free_space_mib() {
-    local disk="$1"
-
     if [[ "${DRY_RUN:-0}" == "1" ]]; then
         echo "${_DRY_RUN_FREE_SPACE_MIB:-0}"
         return 0
     fi
+    local area; area=$(_largest_free_area "$1")
+    echo "${area##* }"
+}
 
-    local sectors sector_size largest=0
-    sector_size=$(blockdev --getss "${disk}" 2>/dev/null) || sector_size=512
-
-    while IFS= read -r line; do
-        local s
-        s=$(echo "${line}" | awk 'NF>=3 && $3 ~ /^[0-9]+$/ {print $3}') || true
-        if [[ -n "${s}" ]] && (( s > largest )); then largest=${s}; fi
-    done < <(sfdisk --list-free "${disk}" 2>/dev/null)
-
-    echo $(( largest * sector_size / 1024 / 1024 ))
+# _largest_free_area — "<first MiB> <size in MiB>" of the largest free area on disk $1
+_largest_free_area() {
+    local sector_size
+    sector_size=$(blockdev --getss "$1" 2>/dev/null) || sector_size=512
+    { sfdisk --list-free "$1" 2>/dev/null || true; } | awk -v per_mib="$(( 1048576 / sector_size ))" '
+        NF >= 3 && $1 ~ /^[0-9]+$/ && $3 ~ /^[0-9]+$/ && $3 + 0 > size { start = $1; size = $3 + 0 }
+        END { printf "%d %d\n", int((start + per_mib - 1) / per_mib), int(size / per_mib) }'
 }
 
 # disk_get_partition_size_mib — Get partition size in MiB
@@ -537,6 +535,17 @@ disk_plan_dualboot() {
     done
     if [[ "${ROOT_PARTITION:-}" == /dev/mapper/* && -z "${LUKS_PARTITION:-}" ]]; then
         die "The configuration does not say which partition ${ROOT_PARTITION} is on — nothing has been changed"
+    fi
+
+    # The partition added by an earlier run with the same config file is used again.
+    # The space for it has been made already, so there is nothing to shrink.
+    if [[ -z "${ROOT_PARTITION:-}" && -n "${CREATED_ROOT:-}" && "${DRY_RUN:-0}" != "1" ]]; then
+        part=$(_find_created_root)
+        if [[ -n "${part}" ]]; then
+            _require_unfinished "${part}"
+            einfo "Using ${part} again, created by an earlier attempt that did not finish"
+            ROOT_PARTITION="${part}" SHRINK_PARTITION=""
+        fi
     fi
 
     # Shrink existing partition first if requested
@@ -802,6 +811,60 @@ _disk_list_partitions() {
     sfdisk --dump "$1" 2>/dev/null | awk -v disk="$1" 'index($1, disk) == 1 { print $1 }'
 }
 
+# _partition_identity — What partition $2 of disk $1 is, whatever it is called today
+# Label, place and (GPT) UUID from the table. A number or a name can belong to another
+# partition by the next run.
+_partition_identity() {
+    sfdisk --dump "$1" 2>/dev/null | awk -v part="$2" '
+        $1 == "label-id:" { id = $2 }
+        $1 == part { out = id; gsub(/= +/, "="); gsub(/,/, "")
+                     for (i = 2; i <= NF; i++) if ($i ~ /^(start|size|uuid)=/) out = out " " $i
+                     print out }'
+}
+
+# _find_created_root — The partition CREATED_ROOT speaks of, if it is still there
+_find_created_root() {
+    local part
+    while IFS= read -r part; do
+        if [[ "$(_partition_identity "${TARGET_DISK}" "${part}")" == "${CREATED_ROOT}" ]]; then echo "${part}"; return 0; fi
+    done < <(_disk_list_partitions "${TARGET_DISK}")
+}
+
+# _require_unfinished — Stop unless partition $1 holds nothing but our own attempt
+#
+# The config file outlives it: --resume may have finished that installation since, or
+# somebody has put data there. It would be formatted without the question the wizard
+# asks, so anything that is not clearly ours to erase ends the run.
+_require_unfinished() {
+    local part="$1" fstype problem=""
+    fstype=$(blkid -s TYPE -o value "${part}" 2>/dev/null) || fstype=""
+    case "${fstype}" in
+        "") return 0 ;;     # it stopped before mkfs
+        ext4|btrfs|xfs)
+            with_installed_root "${part}" "${fstype}" _is_leftover "$(get_uuid "${part}" || true)" || \
+                problem="holds a finished system or other files" ;;
+        *)  problem="holds ${fstype}, and the installer cannot tell what is inside" ;;
+    esac
+    [[ -n "${problem}" ]] || return 0
+    die "${part} was created by an earlier run with this configuration, but it ${problem}. Nothing was changed. To finish an interrupted installation, run ./install.sh --resume. To install over it, name it in the config (ROOT_PARTITION='${part}') or delete it: sfdisk --delete ${TARGET_DISK} ${part##*[!0-9]}"
+}
+
+# _is_leftover — $1 — UUID, $2 — root directory: an unfinished installation, or only
+# the directories mount_filesystems makes
+_is_leftover() {
+    _is_resumable "$1" "$2" || [[ -z "$(find "$2" -xdev ! -type d -print -quit 2>/dev/null)" ]]
+}
+
+# _remember_created_root — Write CREATED_ROOT into the config file of this run
+# One line at the end: the file may be somebody's own, with comments.
+_remember_created_root() {
+    CREATED_ROOT=$(_partition_identity "${TARGET_DISK}" "${ROOT_PARTITION}")
+    export CREATED_ROOT
+    [[ -n "${CREATED_ROOT}" && -f "${CONFIG_FILE}" ]] || return 0
+    sed -i '/^CREATED_ROOT=/d' "${CONFIG_FILE}" && printf 'CREATED_ROOT=%s\n' "${CREATED_ROOT@Q}" >> "${CONFIG_FILE}" || \
+        ewarn "Could not note the new partition in ${CONFIG_FILE}: another --install will add one more"
+}
+
 # _disk_resolve_appended_root — find the partition `sfdisk --append` created
 #
 # Compares the disk with the list taken right before the append and demands
@@ -833,6 +896,7 @@ _disk_resolve_appended_root() {
         || die "New partition ${ROOT_PARTITION} did not appear — refusing to format anything"
 
     einfo "New root partition: ${ROOT_PARTITION}"
+    _remember_created_root
 }
 
 # _wait_for_planned_partitions — block until every partition in the plan exists
@@ -895,6 +959,11 @@ disk_execute_plan() {
             dual-boot) disk_plan_dualboot ;;
             manual)
                 einfo "Manual partitioning — no automated plan"
+                # Only a blank one: the user was asked for a partition made for swap
+                if [[ "${DRY_RUN:-0}" != "1" && "${SWAP_TYPE:-}" == "partition" && -n "${SWAP_PARTITION:-}" && \
+                      -z "$(blkid -s TYPE -o value "${SWAP_PARTITION}" 2>/dev/null || true)" ]]; then
+                    try "Formatting swap partition" mkswap "${SWAP_PARTITION}"
+                fi
                 return 0
                 ;;
         esac
@@ -921,10 +990,16 @@ disk_execute_plan() {
                 || die "Cannot read the partition table of ${TARGET_DISK} — refusing to change it"
             # 1 MiB of slack: aligning the start can cost that much of the space
             # the shrink wizard has just freed.
-            local free_mib
-            free_mib=$(disk_get_free_space_mib "${TARGET_DISK}")
+            local start_mib free_mib
+            read -r start_mib free_mib <<< "$(_largest_free_area "${TARGET_DISK}")"
             if (( free_mib + 1 < VOID_MIN_SIZE_MIB )); then
                 die "The largest free area on ${TARGET_DISK} has ${free_mib} MiB, Void needs ${VOID_MIN_SIZE_MIB} MiB — no partition has been created"
+            fi
+            # On an MBR disk --append takes the first free area, however small, and
+            # turns the GPT type into 0, which means "empty" (void#49)
+            stdin_data="start=${start_mib}MiB, ${stdin_data}"
+            if sfdisk --dump "${TARGET_DISK}" 2>/dev/null | grep '^label: dos' >/dev/null; then
+                stdin_data="start=${start_mib}MiB, type=83"$'\n'
             fi
         fi
 

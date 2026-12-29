@@ -326,6 +326,8 @@ Installer automatycznie:
 - Partycje z istniejącymi OS-ami są oznaczone w menu — przypadkowe nadpisanie wymaga potwierdzenia `ERASE`
 - Po instalacji weryfikuje czy GRUB i wpisy EFI zawierają wszystkie OS-y
 
+Gdy instalacja obok innego systemu przerwie się po utworzeniu partycji, ponowny `./install.sh --install` użyje tej samej partycji: jej opis dopisuje do pliku konfiguracji (`CREATED_ROOT`). Jeśli jest na niej ukończony system, inne pliki albo szyfrowanie, zatrzyma się przed zmianami i powie, co zrobić.
+
 Gdy brakuje miejsca na dysku, installer oferuje **shrink wizard** — zmniejszenie istniejącej partycji (NTFS/ext4/btrfs) z marginesem bezpieczeństwa 1 GiB.
 
 ## Presety (konfiguracja wielokrotnego użytku)
