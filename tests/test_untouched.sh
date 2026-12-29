@@ -40,7 +40,7 @@ mount() {
     echo "${how} ${*:1:$#-1}" >> "${T}/mounts"
     if [[ -n "${MOUNT_FAILS}" ]]; then return 32; fi
     if [[ -n "${DIRTY}" && "${how}" == protected && "$2" != *no* ]]; then return 32; fi
-    if [[ -n "${ONLY_TOP:-}" && "$2" != *subvolid=5* ]]; then return 0; fi
+    if [[ -n "${ONLY_TOP:-}" && "$2" != *subvolid=5* ]]; then cp -a "${ONLY_TOP}/." "${where}/"; return 0; fi
     if [[ "${how}" == protected ]]; then cp -a "${T}/plain/." "${where}/"; else cp -a "${T}/journal/." "${where}/"; fi
     if [[ -n "${DAMAGED:-}" ]]; then chmod 0 "${where}/${DAMAGED}"; fi
 }
@@ -133,9 +133,13 @@ for _sub in @ root @rootfs "my system" systems/arch .hidden; do
     assert_eq "a system in '${_sub}'" "[Somebody]" "$(_scan)"
 done
 _fresh; _system @rootfs Somebody
-assert_eq "mounted by default is another subvolume, without a system" "[Somebody]" "$(ONLY_TOP=1 _scan)"
+assert_eq "mounted by default is another subvolume, without a system" "[Somebody]" "$(mkdir -p "${T}/empty-dir"; ONLY_TOP="${T}/empty-dir" _scan)"
 _fresh; _system a-backup "Debian of 2019"; _system root "Fedora"; _system zz "Fedora"
 assert_eq "the usual place first, an old copy after it, and each name once" "[Fedora (also Debian of 2019)]" "$(_scan)"
+# openSUSE starts from a snapshot far below the top level, only the first look sees it
+mkdir -p "${T}/snapshot/etc"; echo 'PRETTY_NAME="openSUSE"' > "${T}/snapshot/etc/os-release"
+_fresh; _system root "Fedora"
+assert_eq "the one mounted by default and another next to it" "[openSUSE (also Fedora)]" "$(ONLY_TOP="${T}/snapshot" _scan)"
 _fresh; _system . "Debian of 2019"; _system root "Fedora"
 assert_eq "one system at the top and one in a subvolume: both are named" "[Debian of 2019 (also Fedora)]" "$(_scan)"
 _fresh; mkdir -p "${T}/plain/@/etc" "${T}/plain/@/usr/lib"; echo 'PRETTY_NAME="On the disk"' > "${T}/plain/@/usr/lib/os-release"; ln -s /usr/lib/os-release "${T}/plain/@/etc/os-release"
