@@ -657,6 +657,7 @@ _swap_cmds() {
         active="$1" signature="$2"
         swapon() { [[ "${active}" == active ]] && echo /dev/testdisk2; return 0; }
         blkid() { [[ "${signature}" == - ]] && return 2; echo "${signature}"; }
+        dd() { :; }; lsblk() { [[ "$*" != "-dnro TYPE "* ]] || echo part; }
         mountpoint() { return 0; }
         findmnt() { echo "${ROOT_PARTITION}"; }
         try() { shift; echo "$*"; }
@@ -673,7 +674,8 @@ assert_eq "a partition with something else on it is never formatted (void#37)" "
 assert_eq "manual scheme: a blank one is formatted before it is mounted and named in fstab" \
     "mkswap /dev/testdisk2" "$(PARTITION_SCHEME=manual _swap_cmds - - disk_execute_plan)"
 assert_eq "…one that is swap already is left alone" "" "$(PARTITION_SCHEME=manual _swap_cmds - swap disk_execute_plan)"
-assert_eq "…and so is one with data" "" "$(PARTITION_SCHEME=manual _swap_cmds - ext4 disk_execute_plan)"
+assert_eq "…one with data stops the run before anything is changed" "" "$(PARTITION_SCHEME=manual _swap_cmds - ext4 disk_execute_plan 2>/dev/null || true)"
+assert_eq "…with a reason" "1" "$(PARTITION_SCHEME=manual _swap_cmds - ext4 disk_execute_plan 2>&1 | grep -c 'holds ext4, not swap' || true)"
 assert_eq "mounting switches the swap on" "swapon /dev/testdisk2" "$(_swap_cmds - swap mount_filesystems)"
 assert_eq "mounting again (resume) does not repeat swapon" "" "$(_swap_cmds active swap mount_filesystems)"
 

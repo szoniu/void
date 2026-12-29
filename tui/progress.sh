@@ -113,6 +113,9 @@ _detect_and_handle_resume() {
     if [[ "${MODE:-}" == "resume" ]]; then
         die "Nothing was changed. To install from scratch, run ./install.sh"
     fi
+    # Without its checkpoints that installation looks like a finished system, and the
+    # dual-boot plan would refuse to use its partition again
+    _DECLINED_ROOT=$(_mounted_root_device)
     checkpoint_clear
     return 1
 }

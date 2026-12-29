@@ -743,7 +743,7 @@ bash tests/test_preset_wizard.sh  # Preset skip, way back, package list, GECOS, 
 bash tests/shellcheck.sh         # Static analysis / lint (needs shellcheck)
 ```
 
-All tests are standalone — they do not require root or hardware. They use `DRY_RUN=1` and `NON_INTERACTIVE=1`. The full suite is 23 functional files (1203 assertions) + `shellcheck.sh` (lints all 75 `.sh` files; needs `shellcheck` installed).
+All tests are standalone — they do not require root or hardware. They use `DRY_RUN=1` and `NON_INTERACTIVE=1`. The full suite is 23 functional files (1229 assertions) + `shellcheck.sh` (lints all 75 `.sh` files; needs `shellcheck` installed).
 
 Real disks only in a virtual machine: `tests/e2e/vm.sh` (QEMU, live ISO, any number of disks; their order decides who is `/dev/vda`).
 
@@ -918,10 +918,14 @@ tests/e2e/two-disks.sh ext4      # whole installer, power cut, disks swapped, --
 - **Dual-boot root partition (Forgejo nixos#3)**: never compute the number of the partition `sfdisk --append` creates. It takes the first free one, so with partitions 1, 2, 4 it is 3, while "count + 1" and "last line of the dump" are both 4 — somebody else's data. `disk_plan_dualboot` plans only the append; `_disk_resolve_appended_root` compares the partition table from right before and after it (`sfdisk --dump`, not `lsblk`: udev re-reads the table and the kernel briefly loses partitions) and aborts unless exactly one is new; LUKS and mkfs are queued after that. `tests/test_dualboot_partition.sh` runs this with the real `sfdisk` on an image file.
 - **`--install` again after a failed dual-boot** (void#49): the partition added by `sfdisk --append` is noted in the config
   file as `CREATED_ROOT` (what it is, not what it is called) and used again, without shrinking twice. Only when it is blank
-  or holds an unfinished installation (`_require_unfinished`); a finished one, other files or a LUKS container stop the run
-  before anything is changed, because nobody has typed `ERASE` for them.
+  or holds an unfinished installation (`_require_unfinished`); a finished one, other files (btrfs: in any subvolume), a LUKS
+  container and whatever cannot be read stop the run before anything is changed, because nobody has typed `ERASE` for them.
+  It is noted right after `sfdisk`, before waiting for the kernel, which can end the run.
+- **"Blank" is an answer, not a missing one**: `_device_content` reads the device and asks `blkid -p`, where 2 means nothing
+  found and 8 means unclear. `blkid -s TYPE` alone says nothing for a disk with a partition table, and `mkswap` ruined it.
 - **MBR and `sfdisk --append`**: it takes the first free area, not the largest, and turns the GPT type into 0, "empty".
-  `disk_execute_plan` gives the start of the largest area and `type=83` there.
+  `disk_execute_plan` gives the start of the largest area and `type=83` there. With all four places in the table taken only
+  the inside of an extended partition counts (`_mbr_room`), and without one the plan stops before shrinking anything.
 - **An answer of `dialog_yesno` is its exit code, never its output**: gum and dialog draw on stdout, so
   `$(dialog_yesno … && echo yes)` never equals `yes` (void#37). Codes: 0 yes, 1 no, anything else is Esc.
 - **Swap in the manual scheme** is formatted only when the partition is blank; one with a filesystem is refused.

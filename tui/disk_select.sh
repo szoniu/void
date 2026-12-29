@@ -606,19 +606,22 @@ You will then be asked to specify partition paths."
 
             # The answer is the exit code. gum and dialog both draw on stdout, so
             # "yes" caught together with the window never equalled "yes" (void#37).
-            local answer=0 swap_fstype
+            local answer=0 swap_part problem
             dialog_yesno "Swap Partition" "Did you create a swap partition?" || answer=$?
             [[ ${answer} -le 1 ]] || return "${TUI_BACK}"
             while [[ ${answer} -eq 0 ]]; do
-                SWAP_PARTITION=$(dialog_inputbox "Swap Partition" \
+                swap_part=$(dialog_inputbox "Swap Partition" \
                     "Enter the path to the swap partition:" \
                     "$(_partition_path "${TARGET_DISK}" 3)") || return "${TUI_BACK}"
-                export SWAP_PARTITION
                 # A blank one is formatted later, one with something on it never
-                swap_fstype=$(blkid -s TYPE -o value "${SWAP_PARTITION}" 2>/dev/null) || swap_fstype=""
-                if [[ -z "${swap_fstype}" || "${swap_fstype}" == "swap" ]]; then break; fi
+                problem=$(swap_problem "${swap_part}")
+                if [[ -z "${problem}" ]]; then
+                    SWAP_PARTITION="${swap_part}"
+                    export SWAP_PARTITION
+                    break
+                fi
                 dialog_msgbox "Not a Swap Partition" \
-                    "${SWAP_PARTITION} holds ${swap_fstype}.\n\nThe installer does not format it. If it is meant for swap, run in another console:\n\n  mkswap ${SWAP_PARTITION}\n\nand enter it again, or enter another partition." || true
+                    "${swap_part} ${problem}.\n\nThe installer formats only a blank one. If this one is meant for swap, run mkswap on it in another console and enter it again, or enter another partition." || true
             done
 
             # /dev/vg0/root and /dev/disk/by-id/... are links; --resume compares

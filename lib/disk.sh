@@ -322,13 +322,46 @@ disk_get_free_space_mib() {
     echo "${area##* }"
 }
 
-# _largest_free_area — "<first MiB> <size in MiB>" of the largest free area on disk $1
+# _largest_free_area — "<first MiB> <size in MiB>" of the largest area on disk $1 that a
+# new partition can take, counted between whole MiB
 _largest_free_area() {
-    local sector_size
-    sector_size=$(blockdev --getss "$1" 2>/dev/null) || sector_size=512
-    { sfdisk --list-free "$1" 2>/dev/null || true; } | awk -v per_mib="$(( 1048576 / sector_size ))" '
-        NF >= 3 && $1 ~ /^[0-9]+$/ && $3 ~ /^[0-9]+$/ && $3 + 0 > size { start = $1; size = $3 + 0 }
-        END { printf "%d %d\n", int((start + per_mib - 1) / per_mib), int(size / per_mib) }'
+    local sector_size room lo=0 hi=0
+    sector_size=$(blockdev --getss "$1" 2>/dev/null) || sector_size=""
+    [[ "${sector_size}" =~ ^[1-9][0-9]*$ ]] || sector_size=512
+    room=$(_mbr_room "$1")
+    case "${room}" in
+        any)  ;;
+        none) echo "0 0"; return 0 ;;
+        *)    read -r lo hi <<< "${room}" ;;
+    esac
+    { sfdisk --list-free "$1" 2>/dev/null || true; } | awk -v per_mib="$(( 1048576 / sector_size ))" -v lo="${lo}" -v hi="${hi}" '
+        NF >= 3 && $1 ~ /^[0-9]+$/ && $3 ~ /^[0-9]+$/ {
+            if (hi > 0 && ($1 + 0 < lo || $1 + $3 > hi)) next
+            first = int(($1 + per_mib - 1) / per_mib); mib = int(($1 + $3) / per_mib) - first
+            if (mib > size) { start = first; size = mib }
+        }
+        END { printf "%d %d\n", start, size }'
+}
+
+# _mbr_room — Where disk $1 can take one more partition: "any", "none", or
+# "<first sector> <end>" of the extended partition
+#
+# An MBR has four slots. With all of them taken the largest free area can be out of
+# reach, and only the inside of an extended partition is left.
+_mbr_room() {
+    { sfdisk --dump "$1" 2>/dev/null || true; } | awk -v disk="$1" '
+        $1 == "label:" { mbr = ($2 == "dos") }
+        index($1, disk) == 1 {
+            number = substr($1, length(disk) + 1); sub(/^p/, "", number)
+            if (number + 0 > 4) next
+            taken++; line = $0; gsub(/= +/, "=", line); gsub(/,/, "", line); n = split(line, field, " ")
+            for (i = 1; i <= n; i++) {
+                if (field[i] ~ /^start=/) start = substr(field[i], 7)
+                if (field[i] ~ /^size=/) size = substr(field[i], 6)
+                if (field[i] ~ /^type=(5|f|85)$/) inside = start " " start + size
+            }
+        }
+        END { print (!mbr || taken < 4) ? "any" : (inside != "" ? inside : "none") }'
 }
 
 # disk_get_partition_size_mib — Get partition size in MiB
@@ -545,6 +578,16 @@ disk_plan_dualboot() {
             _require_unfinished "${part}"
             einfo "Using ${part} again, created by an earlier attempt that did not finish"
             ROOT_PARTITION="${part}" SHRINK_PARTITION=""
+        fi
+    fi
+
+    # Before anything is shrunk for a partition that cannot be created
+    if [[ -z "${ROOT_PARTITION:-}" && "${DRY_RUN:-0}" != "1" ]]; then
+        local room; room=$(_mbr_room "${disk}")
+        if [[ "${room}" == "none" ]]; then
+            die "${disk} has an MBR partition table with all four places taken — nothing has been changed. Delete a partition or use an existing one"
+        elif [[ "${room}" != "any" && "${SHRINK_PARTITION:-}" =~ [^0-9][1-4]$ ]]; then
+            die "All four places in the MBR partition table of ${disk} are taken, so the space from ${SHRINK_PARTITION} could not be used — nothing has been changed"
         fi
     fi
 
@@ -836,33 +879,82 @@ _find_created_root() {
 # somebody has put data there. It would be formatted without the question the wizard
 # asks, so anything that is not clearly ours to erase ends the run.
 _require_unfinished() {
-    local part="$1" fstype problem=""
-    fstype=$(blkid -s TYPE -o value "${part}" 2>/dev/null) || fstype=""
-    case "${fstype}" in
-        "") return 0 ;;     # it stopped before mkfs
+    local part="$1" content problem=""
+    content=$(_device_content "${part}")
+    case "${content}" in
+        blank) return 0 ;;     # it stopped before mkfs
         ext4|btrfs|xfs)
-            with_installed_root "${part}" "${fstype}" _is_leftover "$(get_uuid "${part}" || true)" || \
+            with_installed_root "${part}" "${content}" _is_resumable "$(get_uuid "${part}" || true)" || \
+                _has_no_files "${part}" "${content}" || \
+                same_device "${part}" "${_DECLINED_ROOT:-}" || \
                 problem="holds a finished system or other files" ;;
-        *)  problem="holds ${fstype}, and the installer cannot tell what is inside" ;;
+        *)  problem="holds ${content}, and the installer cannot tell what is inside" ;;
     esac
     [[ -n "${problem}" ]] || return 0
     die "${part} was created by an earlier run with this configuration, but it ${problem}. Nothing was changed. To finish an interrupted installation, run ./install.sh --resume. To install over it, name it in the config (ROOT_PARTITION='${part}') or delete it: sfdisk --delete ${TARGET_DISK} ${part##*[!0-9]}"
 }
 
-# _is_leftover — $1 — UUID, $2 — root directory: an unfinished installation, or only
-# the directories mount_filesystems makes
-_is_leftover() {
-    _is_resumable "$1" "$2" || [[ -z "$(find "$2" -xdev ! -type d -print -quit 2>/dev/null)" ]]
+# _device_content — What is on device $1: "blank", a filesystem type, or "something …"
+# blkid -p looks at the device itself, not into a cache, and tells "nothing there" (2)
+# from "cannot say" (8). A partition table has no TYPE, but it is not nothing.
+_device_content() {
+    local rc=0 type
+    if ! dd if="$1" of=/dev/null bs=4096 count=1 status=none 2>/dev/null; then echo "something that cannot be read"; return 0; fi
+    blkid -p "$1" >/dev/null 2>&1 || rc=$?
+    case ${rc} in
+        0) type=$(blkid -p -s TYPE -o value "$1" 2>/dev/null) || type=""
+           echo "${type:-something that is not a filesystem}" ;;
+        2) echo "blank" ;;
+        *) echo "something unclear" ;;
+    esac
+}
+
+# _has_no_files — Is there nothing but directories on partition $1 ($2 = filesystem)?
+# That is what a run leaves that stopped right after mkfs. btrfs from its top level:
+# @ says nothing about the other subvolumes, and each of them looks like another
+# filesystem, so no -xdev. A search that fails has not proven anything.
+_has_no_files() {
+    local mp found rc=0 opts="ro"
+    if [[ "$2" == "btrfs" ]]; then opts="ro,subvolid=5"; fi
+    mp=$(mktemp -d "${TMPDIR:-/tmp}/void-look.XXXXXX") || return 1
+    if mount -o "${opts}" "$1" "${mp}" 2>/dev/null; then
+        found=$(find "${mp}" ! -type d -print -quit 2>/dev/null) || rc=1
+        umount "${mp}" 2>/dev/null || umount -l "${mp}" 2>/dev/null || true
+    else
+        rc=1
+    fi
+    rmdir "${mp}" 2>/dev/null || true
+    [[ ${rc} -eq 0 && -z "${found}" ]]
+}
+
+# swap_problem — Why device $1 must not become swap; no output when it may
+swap_problem() {
+    local dev="$1" kind var content
+    kind=$(lsblk -dnro TYPE "${dev}" 2>/dev/null) || kind=""
+    if [[ -z "${kind}" ]]; then echo "is not a partition"; return 0; fi
+    for var in ROOT_PARTITION ESP_PARTITION LUKS_PARTITION BOOT_PARTITION; do
+        if same_device "${dev}" "${!var:-}"; then echo "is already the ${var%_PARTITION} partition"; return 0; fi
+    done
+    content=$(_device_content "${dev}")
+    case "${content}" in
+        blank|swap) ;;
+        *) echo "holds ${content}, not swap" ;;
+    esac
 }
 
 # _remember_created_root — Write CREATED_ROOT into the config file of this run
 # One line at the end: the file may be somebody's own, with comments.
 _remember_created_root() {
+    local rest
     CREATED_ROOT=$(_partition_identity "${TARGET_DISK}" "${ROOT_PARTITION}")
     export CREATED_ROOT
-    [[ -n "${CREATED_ROOT}" && -f "${CONFIG_FILE}" ]] || return 0
-    sed -i '/^CREATED_ROOT=/d' "${CONFIG_FILE}" && printf 'CREATED_ROOT=%s\n' "${CREATED_ROOT@Q}" >> "${CONFIG_FILE}" || \
+    [[ -f "${CONFIG_FILE}" ]] || return 0
+    # Written into the file, not put in its place: it may be a link. $( ) and printf
+    # give the last line an end when it had none.
+    rest=$(grep -v '^CREATED_ROOT=' "${CONFIG_FILE}") || rest=""
+    if [[ -z "${rest}" ]] || ! printf '%s\nCREATED_ROOT=%s\n' "${rest}" "${CREATED_ROOT@Q}" > "${CONFIG_FILE}"; then
         ewarn "Could not note the new partition in ${CONFIG_FILE}: another --install will add one more"
+    fi
 }
 
 # _disk_resolve_appended_root — find the partition `sfdisk --append` created
@@ -890,13 +982,18 @@ _disk_resolve_appended_root() {
 
     ROOT_PARTITION="${created[0]}"
     export ROOT_PARTITION
+    # At once: waiting for the kernel, below and in the caller, can end the run
+    _remember_created_root
+}
+
+# _wait_for_appended_root — The new partition is in the table; wait for its node
+_wait_for_appended_root() {
     # Let udev finish with the new table, or the node can vanish again under mkfs
     udevadm settle --timeout=10 >/dev/null 2>&1 || true
     wait_for_block_device "${ROOT_PARTITION}" \
         || die "New partition ${ROOT_PARTITION} did not appear — refusing to format anything"
 
     einfo "New root partition: ${ROOT_PARTITION}"
-    _remember_created_root
 }
 
 # _wait_for_planned_partitions — block until every partition in the plan exists
@@ -959,10 +1056,15 @@ disk_execute_plan() {
             dual-boot) disk_plan_dualboot ;;
             manual)
                 einfo "Manual partitioning — no automated plan"
-                # Only a blank one: the user was asked for a partition made for swap
-                if [[ "${DRY_RUN:-0}" != "1" && "${SWAP_TYPE:-}" == "partition" && -n "${SWAP_PARTITION:-}" && \
-                      -z "$(blkid -s TYPE -o value "${SWAP_PARTITION}" 2>/dev/null || true)" ]]; then
-                    try "Formatting swap partition" mkswap "${SWAP_PARTITION}"
+                # Only a blank one is formatted; anything else ends the run here,
+                # while nothing has been changed
+                if [[ "${DRY_RUN:-0}" != "1" && "${SWAP_TYPE:-}" == "partition" && -n "${SWAP_PARTITION:-}" ]] && \
+                   ! swap_is_active "${SWAP_PARTITION}"; then
+                    local problem; problem=$(swap_problem "${SWAP_PARTITION}")
+                    [[ -z "${problem}" ]] || die "SWAP_PARTITION='${SWAP_PARTITION}' ${problem}. Nothing was changed"
+                    if [[ "$(_device_content "${SWAP_PARTITION}")" == "blank" ]]; then
+                        try "Formatting swap partition" mkswap "${SWAP_PARTITION}"
+                    fi
                 fi
                 return 0
                 ;;
@@ -1024,6 +1126,9 @@ disk_execute_plan() {
         # the old `sleep 2` did and what the first version of this fix kept
         # doing, arrives after the formatting it was meant to protect.
         if [[ "${DRY_RUN}" != "1" && "${cmd}" == *sfdisk* ]]; then
+            if [[ "${_DUALBOOT_RESOLVE_ROOT}" == "1" && "${cmd}" == *"sfdisk --append"* ]]; then
+                _disk_resolve_appended_root
+            fi
             _reread_partition_table
             # Only after the LAST table write: when a partition is shrunk
             # first, the one appended next does not exist yet.
@@ -1031,7 +1136,7 @@ disk_execute_plan() {
                 # The new root partition exists now: find it and queue what
                 # formats it — this same loop runs those actions next.
                 if [[ "${_DUALBOOT_RESOLVE_ROOT}" == "1" ]]; then
-                    _disk_resolve_appended_root
+                    _wait_for_appended_root
                     _DUALBOOT_RESOLVE_ROOT=0
                     _disk_plan_dualboot_root
                 fi

@@ -120,12 +120,27 @@ lsblk() {
 #   holes   free areas of 8 and 6 GiB
 #   dense   partitions 1, 2, free space after them
 #   full    partitions 1, 3, no free space (3 is to be shrunk)
+#   mbr3    MBR, three primary partitions and an extended one with 24 GiB free inside;
+#           more is free after it, but there is no place in the table
+#   mbr4    MBR, four primary partitions
 #   mbr     an MBR disk with free areas of 1, 2 and 38 GiB, in that order
 _disk() {
+    _layout "$1"
+    KERNEL_BUSY="" ESP_MOUNTED="" partx --update "${TARGET_DISK}"     # the kernel knows this table
+}
+_layout() {
     TARGET_DISK="${TEST_TMPDIR}/dysk"
     rm -f "${TARGET_DISK}" "${TEST_TMPDIR}/kernel-ready"; truncate -s 60G "${TARGET_DISK}"
     if [[ "$1" == mbr ]]; then
         printf 'label: dos\nstart=1MiB, size=512MiB\nstart=1537MiB, size=10GiB\nstart=13825MiB, size=8GiB\n' | "${SFDISK}" -q "${TARGET_DISK}"
+        return 0
+    fi
+    if [[ "$1" == mbr3 ]]; then
+        printf 'label: dos\nstart=1MiB, size=512MiB\nsize=512MiB\nsize=512MiB\nsize=25GiB, type=5\nsize=1GiB\n' | "${SFDISK}" -q "${TARGET_DISK}"
+        return 0
+    fi
+    if [[ "$1" == mbr4 ]]; then
+        printf 'label: dos\nstart=1MiB, size=512MiB\nsize=512MiB\nsize=512MiB\nsize=25GiB\n' | "${SFDISK}" -q "${TARGET_DISK}"
         return 0
     fi
     local layout='label: gpt\nstart=1MiB, size=512MiB, name=ESP\n' gone=""
@@ -151,6 +166,9 @@ _run() {
         FILESYSTEM="${FS:-ext4}" SWAP_TYPE=none DISK_ACTIONS=() DISK_STDIN=() DRY_RUN=0
         if [[ "$1" == full ]]; then
             SHRINK_PARTITION="${TARGET_DISK}3" SHRINK_PARTITION_FSTYPE=ext4 SHRINK_NEW_SIZE_MIB=30000
+        fi
+        if [[ -n "${SHRINK:-}" ]]; then
+            SHRINK_PARTITION="${TARGET_DISK}${SHRINK}" SHRINK_PARTITION_FSTYPE=ext4 SHRINK_NEW_SIZE_MIB=5000
         fi
         LUKS_ENABLED=no; if [[ -n "${LUKS:-}" ]]; then LUKS_ENABLED=yes; fi
         _LUKS_PASSPHRASE=test-passphrase LUKS_KEYFILE_STAGE="${TEST_TMPDIR}/key"
@@ -193,6 +211,16 @@ assert_eq "and 3 has the requested size" "$(( 30000 * 2048 ))" \
 assert_eq "MBR: the largest free area, whichever comes first" "mkfs.ext4 dysk4|ROOT=dysk4 LUKS=" "$(_run mbr)"
 assert_eq "... all of it, as a Linux partition" "start=22017MiB size=39423MiB type=83" \
     "$("${SFDISK}" --dump "${TEST_TMPDIR}/dysk" | sed -n 's|.*/dysk4 : start= *\([0-9]*\), size= *\([0-9]*\), type=\(.*\)|\1 \2 \3|p' | awk '{ printf "start=%dMiB size=%dMiB type=%s", $1/2048, $2/2048, $3 }')"
+
+assert_eq "MBR with four places taken: inside the extended partition" "mkfs.ext4 dysk6|ROOT=dysk6 LUKS=" "$(_run mbr3)"
+assert_eq "MBR with four places taken and no extended one: stop" "ABORTED" "$(_run mbr4)"
+assert_eq "... before anything is changed" "said why, partitions: 4" "$(_refused "all four places taken")"
+assert_eq "... also before shrinking for a partition with no place" "ABORTED" "$(SHRINK=4 _run mbr3)"
+assert_eq "... with a reason" "said why, partitions: 5" "$(_refused "could not be used")"
+
+# 1 GiB + 100 sectors free from sector 100: what is left after aligning the start
+assert_eq "free space is counted from the aligned start" "1 1023" \
+    "$(sfdisk() { printf '%s\n' "Start End Sectors Size" "100 2097251 2097152 1G"; }; _largest_free_area /dev/x)"
 
 # ---------------------------------------------------------------------------
 echo "=== Dual-boot with LUKS: the container goes on the new partition ==="
@@ -246,29 +274,50 @@ _again() {
         : > "${DONE}"
         _disk "$1"
         local on="$2" change="${3:-true}" run
+        MOUNTPOINT="${TEST_TMPDIR}/target"
         CONFIG_FILE="${TEST_TMPDIR}/again.conf"
         printf '%s\n' "# my own file" "TARGET_DISK='${TARGET_DISK}'" "PARTITION_SCHEME='dual-boot'" "FILESYSTEM='ext4'" \
             "SWAP_TYPE='none'" "ESP_PARTITION='${TARGET_DISK}1'" "LUKS_ENABLED='${LUKS_ENABLED:-no}'" > "${CONFIG_FILE}"
+        # Saved by an editor that does not end the last line
+        printf '%s' "USER_FULLNAME='Jan'" >> "${CONFIG_FILE}"; [[ "$1" != full ]] || echo >> "${CONFIG_FILE}"
+        ln -sf "${CONFIG_FILE}" "${TEST_TMPDIR}/link.conf"; CONFIG_FILE="${TEST_TMPDIR}/link.conf"
         if [[ "$1" == full ]]; then
             printf '%s\n' "SHRINK_PARTITION='${TARGET_DISK}3'" "SHRINK_PARTITION_FSTYPE='ext4'" "SHRINK_NEW_SIZE_MIB='30000'" >> "${CONFIG_FILE}"
         fi
         LUKS_NAME=test-container _LUKS_PASSPHRASE=x LUKS_KEYFILE_STAGE="${TEST_TMPDIR}/key" DRY_RUN=0
-        blkid() { case "${on}" in blank) ;; luks) echo crypto_LUKS ;; *) echo ext4 ;; esac; }
-        # What with_installed_root finds there
-        with_installed_root() {
-            local root="${TEST_TMPDIR}/inside"; shift 2
-            rm -rf "${root}"; mkdir -p "${root}/lost+found" "${root}/boot/efi"
+        dd() { [[ "${on}" != unread ]]; }
+        blkid() {
+            [[ "$*" != *"-s UUID"* ]] || { echo R1; return 0; }
+            case "${on}" in
+                blank|unread) return 2 ;;
+                unclear) return 8 ;;
+                table)  return 0 ;;
+                luks)   echo crypto_LUKS ;;
+                btrfs*) echo btrfs ;;
+                *)      echo ext4 ;;
+            esac
+        }
+        # What is there when it gets mounted
+        findmnt() { return 1; }
+        mount() {
+            local root="${*: -1}"
+            [[ "${on}" != unreadable ]] || return 32
+            mkdir -p "${root}/lost+found" "${root}/boot/efi"
             case "${on}" in
                 unfinished) mkdir -p "${root}${CHECKPOINT_DIR_SUFFIX}"; touch "${root}${CHECKPOINT_DIR_SUFFIX}/disks" ;;
                 finished)   mkdir -p "${root}${CHECKPOINT_DIR_SUFFIX}"; touch "${root}${CHECKPOINT_DIR_SUFFIX}/"{disks,chroot} ;;
                 files)      echo data > "${root}/photo" ;;
-                unreadable) return 1 ;;
+                # @ has nothing in it, another subvolume has
+                btrfs-data) [[ "$*" == *subvol=@* ]] || { mkdir -p "${root}/@home"; echo data > "${root}/@home/photo"; } ;;
             esac
-            "$@" "${root}"
         }
+        umount() { find "${*: -1}" -mindepth 1 -delete; }
+        find() { command find "$@"; [[ "${on}" != ioerror || "$*" == *-delete* ]]; }
         for run in 1 2; do
             (
                 unset ROOT_PARTITION LUKS_PARTITION SHRINK_PARTITION CREATED_ROOT; DISK_ACTIONS=() DISK_STDIN=()
+                _DECLINED_ROOT="${DECLINED:+${TARGET_DISK}${DECLINED}}"
+                if [[ -n "${FIRST_BUSY:-}" && ${run} -eq 1 ]]; then export KERNEL_BUSY=1; fi
                 config_load "${CONFIG_FILE}" >/dev/null 2>&1
                 disk_execute_plan > "${TEST_TMPDIR}/out" 2>&1
                 echo "ROOT=${ROOT_PARTITION:-} LUKS=${LUKS_PARTITION:-}" >> "${DONE}"
@@ -276,6 +325,8 @@ _again() {
             [[ ${run} -eq 2 ]] || { : > "${DONE}"; eval "${change}"; }
         done
         cp "${CONFIG_FILE}" "${TEST_TMPDIR}/again.after"
+        [[ -L "${CONFIG_FILE}" ]] || echo "LINK REPLACED"
+        ( unset USER_FULLNAME; config_load "${CONFIG_FILE}" >/dev/null 2>&1; [[ "${USER_FULLNAME:-}" == Jan || "$1" == full ]] || echo "LAST LINE LOST" )
         sed "s|${TEST_TMPDIR}/||g" "${DONE}" | awk '/^(mkfs|resize2fs|e2fsck)/ { print $1, ($1 == "resize2fs") ? $2 : $NF } /^ROOT=/ || /^ABORTED/ { print }' | paste -sd'|' -
         echo "partitions: $("${SFDISK}" --dump "${TARGET_DISK}" | grep -c "^${TARGET_DISK}")"
     ) | paste -sd'|' -
@@ -286,12 +337,16 @@ assert_eq "the file of the user is kept, with one line more" "1 1" \
     "$(grep -c '^# my own file' "${TEST_TMPDIR}/again.after") $(grep -c '^CREATED_ROOT=' "${TEST_TMPDIR}/again.after")"
 assert_eq "it failed before mkfs: the same" "${_ours}" "$(_again hole blank)"
 assert_eq "it failed right after mkfs: the same" "${_ours}" "$(_again hole empty)"
+assert_eq "btrfs with empty subvolumes: the same" "${_ours}" "$(_again hole btrfs)"
 assert_eq "nothing is shrunk a second time" "mkfs.ext4 dysk2|ROOT=dysk2 LUKS=|partitions: 3" "$(_again full unfinished)"
 # Everything else stops before anything is changed
-for _what in finished files unreadable luks; do
+for _what in finished files btrfs-data unreadable ioerror unread unclear table luks; do
     assert_eq "${_what}: stop, nothing formatted, nothing created" "ABORTED|partitions: 4" "$(_again hole "${_what}")"
     assert_eq "... and says what to do" "1" "$(grep -c "sfdisk --delete ${TEST_TMPDIR}/dysk 3" "${TEST_TMPDIR}/out" || true)"
 done
+assert_eq "files, but its own user has just said not to resume it: used again" "${_ours}" "$(DECLINED=3 _again hole files)"
+assert_eq "the kernel kept the old table: noted all the same, used the next time" "${_ours}" \
+    "$(FIRST_BUSY=1 _again hole blank)"
 assert_eq "the partition was deleted by hand: a new one, as the first time" "${_ours}" \
     "$(_again hole finished '"${SFDISK}" -q --delete "${TARGET_DISK}" 3')"
 # Same number, another partition: never the one from the config
@@ -393,16 +448,18 @@ echo "=== Manual partitioning (void#37) ==="
 _manual() {
     (
         local disk="$1" swap_rc="$2" esp_rc="$3"; shift 3
-        ANSWERS="${TEST_TMPDIR}/answers"; printf '%s\n' "/dev/${disk}" manual "$@" > "${ANSWERS}"; : > "${TEST_TMPDIR}/offered"
-        _next() { head -1 "${ANSWERS}"; sed -i 1d "${ANSWERS}"; }
+        ANSWERS="${TEST_TMPDIR}/answers"; printf '%s\n' "/dev/${disk}" manual "$@" "" "" "" > "${ANSWERS}"; : > "${TEST_TMPDIR}/offered"
+        # Out of answers = Cancel, or a question asked over and over would never end
+        _next() { [[ -s "${ANSWERS}" ]] || { echo CANCEL; return 0; }; head -1 "${ANSWERS}"; sed -i 1d "${ANSWERS}"; }
         dialog_menu() { _next; }
         # Enter = what was offered
-        dialog_inputbox() { local a; a=$(_next); echo "$3" >> "${TEST_TMPDIR}/offered"; echo "${a:-$3}"; }
+        dialog_inputbox() { local a; a=$(_next); echo "$3" >> "${TEST_TMPDIR}/offered"; [[ "${a}" != CANCEL ]] || return 1; echo "${a:-$3}"; }
         dialog_msgbox() { echo "box:$1" >> "${TEST_TMPDIR}/offered"; }
         # gum and dialog both draw on stdout
         dialog_yesno() { echo "╭── $1 ──╮"; case "$1" in Swap*) return "${swap_rc}" ;; *) return "${esp_rc}" ;; esac; }
-        bash() { :; }; lsblk() { :; }
-        blkid() { [[ "${*: -1}" == *data ]] && echo ext4; [[ "${*: -1}" == *[0-9] ]] && echo swap; true; }
+        bash() { :; }; dd() { :; }
+        lsblk() { case "$*" in "-dnro TYPE "*gone) return 32 ;; "-dnro TYPE "*) echo part ;; esac; }
+        blkid() { case "${*: -1}" in *data) echo ext4 ;; *blank) return 2 ;; *table) return 0 ;; *[0-9]) echo swap ;; esac; }
         AVAILABLE_DISKS=("${disk}|60G|test|nvme"); WINDOWS_DETECTED=0 LINUX_DETECTED=0 MACOS_DETECTED=0 RESUME_FOUND_PARTITION=""
         unset ESP_REUSE SWAP_PARTITION
         rc=0; screen_disk_select >/dev/null 2>&1 || rc=$?
@@ -418,6 +475,12 @@ assert_eq "Esc on the ESP question goes back" "rc=1" "$(_manual sda 1 255 | cut 
 assert_eq "a partition with data is not taken for swap: asks again" \
     "rc=0 esp=/dev/sda1 root=/dev/sda2 swap=/dev/sda3 reuse=no" "$(_manual sda 0 1 "" "" /dev/data "")"
 assert_eq "... and says why" "1" "$(grep -c 'box:Not a Swap Partition' "${TEST_TMPDIR}/offered" || true)"
+assert_eq "a blank one is taken" "swap=/dev/blank" "$(_manual sda 0 1 "" "" /dev/blank | cut -d' ' -f4)"
+assert_eq "no such partition: asks again" "swap=/dev/sda3" "$(_manual sda 0 1 "" "" /dev/gone "" | cut -d' ' -f4)"
+assert_eq "a disk with a partition table: asks again" "swap=/dev/sda3" "$(_manual sda 0 1 "" "" /dev/table "" | cut -d' ' -f4)"
+assert_eq "the root itself is not swap: asks again" "swap=/dev/sda3" "$(_manual sda 0 1 "" "" /dev/sda2 "" | cut -d' ' -f4)"
+assert_eq "refused, then Cancel: nothing of it is left" "rc=1 swap=" \
+    "$(_manual sda 0 1 "" "" /dev/data CANCEL | awk '{ print $1, $4 }')"
 
 # _screen <answers...> — one pass; prints the questions, then the result
 _screen() {
