@@ -37,6 +37,37 @@ config_save() {
     einfo "Configuration saved to ${file}"
 }
 
+# _config_plain_lines <file> — Its assignments to known variables, safe to source
+#
+# The file can be somebody else's preset and the installer runs as root, so the value
+# must be text and nothing else: what config_save writes ('…' and $'…'), "…" with
+# nothing to expand in it, or a plain word. Checking the name alone let
+# HOSTNAME="$(command)" through (void#40). Returns 1 when any line is not like that.
+_config_plain_lines() {
+    local file="$1" line name bad=0 line_num=0
+    local q="'" value assignment
+    value="([[:alnum:]_@%+=:,./^-]|\\\\${q}|${q}[^${q}]*${q}|[\$]${q}([^${q}\\\\]|\\\\.)*${q}|\"[^\"\$\`\\\\]*\")*"
+    assignment="^[[:space:]]*(export[[:space:]]+)?([A-Z_][A-Z0-9_]*)=${value}([[:space:]]+#.*)?[[:space:]]*\$"
+
+    while IFS= read -r line || [[ -n "${line}" ]]; do
+        (( line_num++ )) || true
+        if [[ "${line}" =~ ^[[:space:]]*(#|$) ]]; then continue; fi
+
+        name="${line#"${line%%[![:space:]]*}"}"
+        name="${name#export }"
+        name="${name%%[!A-Za-z0-9_]*}"
+        if [[ " ${CONFIG_VARS[*]} " != *" ${name} "* || "${line}" =~ ^[^=]*\[ ]]; then
+            ewarn "Unknown variable at line ${line_num}: ${name} (skipping)"
+        elif [[ "${line}" =~ ${assignment} ]]; then
+            printf '%s\n' "${line}"
+        else
+            eerror "Line ${line_num} of ${file}: the value of ${name} is not plain text. Write it in single quotes, without \$( ) and variables"
+            bad=1
+        fi
+    done < "${file}"
+    return "${bad}"
+}
+
 # config_load — Load configuration from file
 config_load() {
     local file="${1:-${CONFIG_FILE}}"
@@ -46,41 +77,15 @@ config_load() {
         return 1
     fi
 
-    # Build a filtered file with only known CONFIG_VARS assignments
+    # Only what has passed the check is sourced, and nothing of the file is taken when
+    # a single line has not: half a configuration is worse than none.
     local safe_file
     safe_file=$(mktemp "${TMPDIR:-/tmp}/void-config-safe.XXXXXX")
-
-    local line_num=0
-    while IFS= read -r line; do
-        (( line_num++ )) || true
-        # Pass through comments and empty lines
-        if [[ "${line}" =~ ^[[:space:]]*# ]] || [[ "${line}" =~ ^[[:space:]]*$ ]] || [[ "${line}" =~ ^#! ]]; then
-            echo "${line}" >> "${safe_file}"
-            continue
-        fi
-
-        # Must be a known variable assignment
-        local var_name
-        var_name="${line%%=*}"
-        var_name="${var_name%%[[:space:]]*}"
-
-        local found=0
-        local known_var
-        for known_var in "${CONFIG_VARS[@]}"; do
-            if [[ "${var_name}" == "${known_var}" ]]; then
-                found=1
-                break
-            fi
-        done
-
-        if [[ ${found} -eq 0 ]]; then
-            ewarn "Unknown variable at line ${line_num}: ${var_name} (skipping)"
-            continue
-        fi
-        echo "${line}" >> "${safe_file}"
-    done < "${file}"
-
-    # Source the filtered file (only known variables)
+    if ! _config_plain_lines "${file}" > "${safe_file}"; then
+        rm -f "${safe_file}"
+        eerror "Nothing was loaded from ${file}"
+        return 1
+    fi
     # shellcheck disable=SC1090
     source "${safe_file}"
     rm -f "${safe_file}"

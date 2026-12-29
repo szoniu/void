@@ -338,6 +338,8 @@ Możesz wyeksportować własny preset w ekranie 16 wizarda.
 
 Po wczytaniu presetu installer proponuje przeskok do podsumowania. Gdy w presecie nie ma użytkownika albo haseł (tak jest w `presets/example.conf`), po wyborze dysku zapyta najpierw o nie.
 
+Wartości w presecie to zwykły tekst w pojedynczych cudzysłowach. Plik z poleceniem albo zmienną w wartości (`HOSTNAME="$(...)"`) nie zostanie wczytany wcale, a installer poda numer linii: preset bywa cudzy, a installer działa jako root.
+
 Btrfs w presecie: bez `BTRFS_SUBVOLUMES` powstaje układ domyślny, a jawnie puste `BTRFS_SUBVOLUMES=''` oznacza instalację bez subwolumenów (i bez snapshotów).
 
 ## Co jeśli coś pójdzie nie tak

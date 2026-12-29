@@ -107,6 +107,40 @@ unset FILESYSTEM BTRFS_SUBVOLUMES
 config_load "${TMPFILE3}"
 assert_eq "ext4 gets no btrfs layout" "unset" "${BTRFS_SUBVOLUMES-unset}"
 
+# A preset can come from somebody else, and the installer runs as root (void#40)
+echo ""
+echo "=== Test: values are read, never run ==="
+RAN="/tmp/void-test-config-ran-$$"
+# _loads <line> — loaded? ran something? what is HOSTNAME now?
+_loads() {
+    (
+        rm -f "${RAN}"; HOSTNAME=before
+        printf '%s\n' "KEYMAP='pl'" "$1" > "${TMPFILE3}"
+        rc=0; config_load "${TMPFILE3}" >/dev/null 2>&1 || rc=$?
+        echo "${rc} $([[ -e "${RAN}" ]] && echo RAN || echo quiet) ${HOSTNAME}"
+    )
+}
+for _line in "HOSTNAME=\"\$(touch ${RAN})\"" "HOSTNAME=\`touch ${RAN}\`" "HOSTNAME=\$(touch ${RAN})" "HOSTNAME=x; touch ${RAN}" \
+             "HOSTNAME=x touch ${RAN}" "HOSTNAME=x#\$(touch ${RAN})" "HOSTNAME \$(touch ${RAN})='x'" "HOSTNAME='x'\$(touch ${RAN})" \
+             "HOSTNAME=<(touch ${RAN})" "HOSTNAME=\$'x'\$(touch ${RAN})" "HOSTNAME=(\$(touch ${RAN}))" "HOSTNAME=x&touch ${RAN}" \
+             "HOSTNAME=\"\${KEYMAP:=\$(touch ${RAN})}\"" "export HOSTNAME=\$(touch ${RAN})" "HOSTNAME='x"; do
+    assert_eq "refused as a whole: ${_line//${RAN}/F}" "1 quiet before" "$(_loads "${_line}")"
+done
+assert_eq "an unknown name does not run either" "0 quiet before" "$(_loads "HOSTNAME[\$(touch ${RAN})]=x")"
+assert_eq "single quotes hold anything" "0 quiet \$(touch x) \`y\`" "$(_loads "HOSTNAME='\$(touch x) \`y\`'")"
+assert_eq "double quotes, spaces at the end, a comment" "0 quiet a b" "$(_loads 'HOSTNAME="a b"   # mine: $(no)')"
+assert_eq "a plain word" "0 quiet void-1" "$(_loads 'HOSTNAME=void-1')"
+assert_eq "an empty value" "0 quiet " "$(_loads 'HOSTNAME=')"
+assert_eq "export in front" "0 quiet nuc" "$(_loads "export HOSTNAME='nuc'")"
+assert_eq "the last line without its end" "0 last" "$(printf "KEYMAP='pl'\nHOSTNAME='last'" > "${TMPFILE3}"; HOSTNAME=x; config_load "${TMPFILE3}" >/dev/null 2>&1; echo "$? ${HOSTNAME}")"
+# Whatever config_save writes has to come back
+for _value in "it's" 'a"b' 'back\slash' $'two\nlines\ttab' $'\e[2J' 'żółć $HOME `x`' "'" "\\'" ' '; do
+    USER_FULLNAME="${_value}"; config_save "${TMPFILE3}" >/dev/null 2>&1; USER_FULLNAME=""
+    config_load "${TMPFILE3}" >/dev/null 2>&1 || true
+    assert_eq "round trip: ${_value@Q}" "${_value@Q}" "${USER_FULLNAME@Q}"
+done
+rm -f "${RAN}"
+
 # Cleanup
 rm -f "${TMPFILE}" "${TMPFILE2}" "${TMPFILE3}" "${LOG_FILE}"
 

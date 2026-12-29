@@ -742,7 +742,7 @@ bash tests/test_preset_wizard.sh  # Preset skip, way back, package list, GECOS, 
 bash tests/shellcheck.sh         # Static analysis / lint (needs shellcheck)
 ```
 
-All tests are standalone — they do not require root or hardware. They use `DRY_RUN=1` and `NON_INTERACTIVE=1`. The full suite is 23 functional files (1176 assertions) + `shellcheck.sh` (lints all 75 `.sh` files; needs `shellcheck` installed).
+All tests are standalone — they do not require root or hardware. They use `DRY_RUN=1` and `NON_INTERACTIVE=1`. The full suite is 23 functional files (1222 assertions) + `shellcheck.sh` (lints all 75 `.sh` files; needs `shellcheck` installed).
 
 Real disks only in a virtual machine: `tests/e2e/vm.sh` (QEMU, live ISO, any number of disks; their order decides who is `/dev/vda`).
 
@@ -876,7 +876,9 @@ tests/e2e/two-disks.sh ext4      # whole installer, power cut, disks swapped, --
 - `lib/constants.sh` uses `: "${VAR:=default}"` instead of `readonly` so tests can override values
 - `lib/protection.sh` checks `$_VOID_INSTALLER` — tests must export this
 - `config_save` uses `${VAR@Q}` (bash 4.4+) for safe quoting, creates files with `umask 077` (contains password hashes)
-- `config_load` sources a filtered temp file (only known CONFIG_VARS), not raw input — prevents injection
+- `config_load` and `preset_compare` source only what `_config_plain_lines` lets through: known CONFIG_VARS whose VALUE is
+  plain text as well (`'…'`, `$'…'`, `"…"` with nothing to expand, a plain word). One other line and nothing of the file is
+  loaded. Checking the name alone ran `HOSTNAME="$(…)"` from somebody else's preset as root (void#40)
 - Dialog: `2>&1 >/dev/tty` (dialog) vs `3>&1 1>&2 2>&3` (whiptail) — both handled in `lib/dialog.sh`
 - Files in lib/ are NEVER executed directly — always sourced
 - **`$*` vs `"$@"` vs `printf '%q '`**: When a command is built as a string and later executed via `bash -c`, `$*` loses quoting of arguments with spaces (e.g. `"EFI System Partition"` becomes three separate tokens). Solution: `printf '%q ' "$@"` preserves quoting. Applies to: `disk_plan_add()`, `disk_plan_add_stdin()`, `chroot_exec()`, `dialog_prgbox()`. Direct execution (`"$@"`) does not have this problem (e.g. `try()` line 23).
