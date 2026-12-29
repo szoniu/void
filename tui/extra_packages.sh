@@ -157,11 +157,16 @@ screen_extra_packages() {
             noctalia-shell)
                 ENABLE_NOCTALIA="yes"
                 # Ask which Wayland compositor to install
-                local compositor
+                local compositor on_hyprland="off" on_niri="off" on_sway="off"
+                case "${NOCTALIA_COMPOSITOR:-}" in
+                    niri) on_niri="on" ;;
+                    sway) on_sway="on" ;;
+                    *)    on_hyprland="on" ;;
+                esac
                 compositor=$(dialog_radiolist "Select Wayland Compositor for Noctalia" \
-                    "Hyprland" "Hyprland — dynamic tiling Wayland compositor" "on"  \
-                    "niri"     "Niri — scrollable-tiling Wayland compositor"  "off" \
-                    "sway"     "Sway — i3-compatible Wayland compositor"      "off" \
+                    "Hyprland" "Hyprland — dynamic tiling Wayland compositor" "${on_hyprland}" \
+                    "niri"     "Niri — scrollable-tiling Wayland compositor"  "${on_niri}" \
+                    "sway"     "Sway — i3-compatible Wayland compositor"      "${on_sway}" \
                 ) || return "${TUI_BACK}"
                 NOCTALIA_COMPOSITOR=$(echo "${compositor}" | tr -d '"')
                 export NOCTALIA_COMPOSITOR

@@ -137,6 +137,79 @@ assert_eq "pusta ścieżka: dalej, bez zapisu"    "${TUI_NEXT}:"       "$(_save 
 assert_eq "Yes i ścieżka: zapis i dalej"        "${TUI_NEXT}:[/x.conf]" "$(_save 0 0 /x.conf)"
 
 # ---------------------------------------------------------------------------
+echo "=== Preset, którego nie da się bezpiecznie wczytać (void#40) ==="
+mkdir -p "${TEST_TMPDIR}/must [1] Line"
+_bad="${TEST_TMPDIR}/must [1] Line/zly.conf"; printf '%s\n' "KEYMAP='de'" 'HOSTNAME="$(id)"' > "${_bad}"
+_import() {
+    (
+        KEYMAP=pl HOSTNAME=moj TARGET_DISK=/dev/sda _PRESET_SKIP_TO_USER=""
+        dialog_menu() { echo file; }; dialog_inputbox() { echo "${_bad}"; }; dialog_yesno() { echo "PYTANIE" >> "${TEST_TMPDIR}/okna"; }
+        dialog_msgbox() { echo "$1" >> "${TEST_TMPDIR}/okna"; echo "$2" > "${TEST_TMPDIR}/powod"; }
+        : > "${TEST_TMPDIR}/okna"; rc=0; screen_preset_load >/dev/null 2>&1 || rc=$?
+        echo "${rc} ${KEYMAP} ${HOSTNAME} ${TARGET_DISK} skok=${_PRESET_SKIP_TO_USER:-} $(paste -sd'|' "${TEST_TMPDIR}/okna")"
+    )
+}
+assert_eq "komunikat i powrót, nic nie wczytane, bez pytania o przeskok" \
+    "${TUI_BACK} pl moj /dev/sda skok= Preset Not Loaded" "$(_import)"
+assert_eq "…z numerem linii i nazwą zmiennej" "1" "$(grep -c 'Line 2 .*HOSTNAME' "${TEST_TMPDIR}/powod" || true)"
+assert_eq "…i nic poza powodem" "0" "$(grep -c 'INFO\|WARN' "${TEST_TMPDIR}/powod" || true)"
+assert_eq "porównanie z presetem też niczego nie uruchamia" "" \
+    "$(printf '%s\n' "HOSTNAME=\"\$(touch ${TEST_TMPDIR}/uruchomione)\"" > "${_bad}"; preset_compare "${_bad}" >/dev/null 2>&1 || true; command ls "${TEST_TMPDIR}/uruchomione" 2>/dev/null || true)"
+
+# ---------------------------------------------------------------------------
+echo "=== System plików i kompozytor: sam Enter zostawia wartości z presetu (void#41) ==="
+source "${TUI_DIR}/filesystem_select.sh"
+_screen_snapshots_prompt() { :; }; _screen_luks_prompt() { :; }
+# _fs <układ z presetu> <kod pytania o układ> [wpisany układ] — ekran przy samych Enterach
+_fs() {
+    (
+        FILESYSTEM="${FS:-btrfs}" PARTITION_SCHEME="${SCHEME:-auto}" ROOT_PARTITION=/dev/x2
+        if [[ "$1" == brak ]]; then unset BTRFS_SUBVOLUMES; else BTRFS_SUBVOLUMES="$1"; fi
+        local yn="$2" typed="${3-ENTER}"
+        blkid() { echo btrfs; }
+        # Radiolista: pozycja zaznaczona; pole: podpowiedź
+        dialog_radiolist() { shift; while [[ $# -gt 0 ]]; do [[ "$3" != on ]] || echo "${CHOOSE:-$1}"; shift 3; done; }
+        dialog_yesno() { echo "$2 ${3:-}" > "${TEST_TMPDIR}/pytanie"; return "${yn}"; }
+        dialog_inputbox() { if [[ "${typed}" == ENTER ]]; then echo "$3"; else echo "${typed}"; fi; }
+        screen_filesystem_select >/dev/null 2>&1 || true
+        echo "${FILESYSTEM} [${BTRFS_SUBVOLUMES}]"
+    )
+}
+_own="@:/:@home:/home:@games:/games"
+assert_eq "własny układ zostaje" "btrfs [${_own}]" "$(_fs "${_own}" 0)"
+assert_eq "…i to jego widać w pytaniu" "1" "$(grep -c '@games *-> /games' "${TEST_TMPDIR}/pytanie" || true)"
+assert_eq "…także jako podpowiedź przy zmianie" "btrfs [${_own}]" "$(_fs "${_own}" 1)"
+assert_eq "bez układu w presecie: domyślny" "btrfs [${BTRFS_DEFAULT_SUBVOLUMES}]" "$(_fs brak 0)"
+assert_eq "jawnie bez subwolumenów: tak zostaje" "btrfs []" "$(_fs "" 0)"
+assert_eq "…i o to pyta" "1" "$(grep -c 'No btrfs subvolumes.*Keep it that way' "${TEST_TMPDIR}/pytanie" || true)"
+assert_eq "…a przy zmianie zdania podpowiada domyślny" "btrfs [${BTRFS_DEFAULT_SUBVOLUMES}]" "$(_fs "" 1)"
+assert_eq "tryb ręczny, jawnie bez subwolumenów: Enter nic nie dokłada" "1" "$(SCHEME=manual _fs "" 1 >/dev/null; grep -c 'defaultno' "${TEST_TMPDIR}/pytanie" || true)"
+# Ekran z ext4 zostawiał pusty układ, a preset z samym FILESYSTEM=btrfs brał go za wybór
+assert_eq "ext4, powrót i preset z btrfs bez układu: domyślny" "[${BTRFS_DEFAULT_SUBVOLUMES}]" "$(
+    FILESYSTEM=ext4 PARTITION_SCHEME=auto; unset BTRFS_SUBVOLUMES; dialog_radiolist() { echo ext4; }
+    screen_filesystem_select >/dev/null 2>&1; printf '%s\n' "FILESYSTEM='btrfs'" > "${_bad}"; config_load "${_bad}" >/dev/null 2>&1; echo "[${BTRFS_SUBVOLUMES}]")"
+assert_eq "tryb ręczny na gotowym ext4: układ btrfs z presetu nie zostaje" "ext4 unset" "$(
+    FILESYSTEM=btrfs PARTITION_SCHEME=manual ROOT_PARTITION=/dev/x2 BTRFS_SUBVOLUMES="${_own}"; blkid() { echo ext4; }
+    screen_filesystem_select >/dev/null 2>&1; echo "${FILESYSTEM} ${BTRFS_SUBVOLUMES-unset}")"
+assert_eq "można wpisać inny" "btrfs [@:/]" "$(_fs "${_own}" 1 "@:/")"
+assert_eq "tryb ręczny na gotowym btrfs: tak samo" "btrfs [${_own}]" "$(SCHEME=manual _fs "${_own}" 0)"
+assert_eq "tryb ręczny, bez subwolumenów" "btrfs []" "$(SCHEME=manual _fs "${_own}" 1)"
+# config_save zapisuje pusty układ przy ext4; zmiana na btrfs ma dać domyślny
+assert_eq "zmiana ext4 na btrfs: domyślny układ" "btrfs [${BTRFS_DEFAULT_SUBVOLUMES}]" "$(FS=ext4 CHOOSE=btrfs _fs "" 0)"
+
+_noctalia() {
+    (
+        ENABLE_NOCTALIA=yes EXTRA_PACKAGES=""; if [[ -n "$1" ]]; then NOCTALIA_COMPOSITOR="$1"; else unset NOCTALIA_COMPOSITOR; fi
+        dialog_checklist() { echo noctalia-shell; }; dialog_inputbox() { echo ""; }
+        dialog_radiolist() { shift; while [[ $# -gt 0 ]]; do [[ "$3" != on ]] || echo "$1"; shift 3; done; }
+        screen_extra_packages >/dev/null 2>&1 || true
+        echo "${NOCTALIA_COMPOSITOR}"
+    )
+}
+for _c in niri sway Hyprland; do assert_eq "kompozytor ${_c} z presetu zostaje" "${_c}" "$(_noctalia "${_c}")"; done
+assert_eq "bez wyboru: Hyprland, jak dotąd" "Hyprland" "$(_noctalia "")"
+
+# ---------------------------------------------------------------------------
 echo "=== Pakiety: samo przejście przez ekran niczego nie gubi ==="
 
 # Użytkownik wciska tylko Enter: checklista oddaje to, co było zaznaczone,

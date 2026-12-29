@@ -2,7 +2,29 @@
 # tui/filesystem_select.sh — Filesystem selection: ext4 / btrfs / XFS
 source "${LIB_DIR}/protection.sh"
 
+# _btrfs_layout — The layout to offer: the one there is, not the default over it (void#41)
+# $1 — filesystem before this screen. ext4 and XFS leave an empty layout behind, which
+# says nothing about btrfs; with btrfs an empty one is a choice.
+_btrfs_layout() {
+    if [[ -z "${BTRFS_SUBVOLUMES+x}" || ( -z "${BTRFS_SUBVOLUMES}" && "$1" != "btrfs" ) ]]; then
+        echo "${BTRFS_DEFAULT_SUBVOLUMES}"
+    else
+        echo "${BTRFS_SUBVOLUMES}"
+    fi
+}
+
+# _btrfs_layout_text — "@:/:@home:/home" as lines of "  @  -> /" for a dialog
+_btrfs_layout_text() {
+    local -a parts
+    local i
+    IFS=':' read -ra parts <<< "$1"
+    for (( i = 0; i < ${#parts[@]}; i += 2 )); do
+        printf '  %-11s -> %s\\n' "${parts[i]}" "${parts[i+1]:-?}"
+    done
+}
+
 screen_filesystem_select() {
+    local fs_before="${FILESYSTEM:-}" layout
     # In manual mode, detect filesystem from already-formatted partition
     if [[ "${PARTITION_SCHEME:-}" == "manual" && -n "${ROOT_PARTITION:-}" ]]; then
         local detected_fs
@@ -14,21 +36,21 @@ screen_filesystem_select() {
 
             # For btrfs, ask about subvolumes even in manual mode
             if [[ "${FILESYSTEM}" == "btrfs" ]]; then
-                BTRFS_SUBVOLUMES="${BTRFS_DEFAULT_SUBVOLUMES}"
-
-                dialog_yesno "Btrfs Subvolumes" \
+                local without=""
+                layout=$(_btrfs_layout "${fs_before}")
+                if [[ -z "${layout}" ]]; then layout="${BTRFS_DEFAULT_SUBVOLUMES}" without="defaultno"; fi
+                if dialog_yesno "Btrfs Subvolumes" \
                     "Detected btrfs on ${ROOT_PARTITION}.\n\n\
-Create default subvolumes?\n\n\
-  @           -> /\n\
-  @home       -> /home\n\
-  @var-log    -> /var/log\n\
-  @snapshots  -> /.snapshots\n\n\
-Select No to skip subvolume creation." && {
-                    export BTRFS_SUBVOLUMES
-                } || {
+Create these subvolumes?\n\n\
+$(_btrfs_layout_text "${layout}")\n\
+Select No to skip subvolume creation." "${without}"; then
+                    BTRFS_SUBVOLUMES="${layout}"
+                else
                     BTRFS_SUBVOLUMES=""
-                    export BTRFS_SUBVOLUMES
-                }
+                fi
+                export BTRFS_SUBVOLUMES
+            else
+                unset BTRFS_SUBVOLUMES
             fi
 
             return "${TUI_NEXT}"
@@ -59,28 +81,27 @@ Select No to skip subvolume creation." && {
 
     # Btrfs subvolumes configuration
     if [[ "${FILESYSTEM}" == "btrfs" ]]; then
-        BTRFS_SUBVOLUMES="${BTRFS_DEFAULT_SUBVOLUMES}"
+        local question="No btrfs subvolumes will be created, so no snapshots either.\n\nKeep it that way?"
+        BTRFS_SUBVOLUMES=$(_btrfs_layout "${fs_before}")
+        if [[ -n "${BTRFS_SUBVOLUMES}" ]]; then
+            question="The following btrfs subvolumes will be created:\n\n$(_btrfs_layout_text "${BTRFS_SUBVOLUMES}")\nUse them?"
+        fi
 
-        dialog_yesno "Btrfs Subvolumes" \
-            "The following btrfs subvolumes will be created:\n\n\
-  @           -> /\n\
-  @home       -> /home\n\
-  @var-log    -> /var/log\n\
-  @snapshots  -> /.snapshots\n\n\
-Use these defaults?" || {
+        dialog_yesno "Btrfs Subvolumes" "${question}" || {
             local custom
             custom=$(dialog_inputbox "Custom Subvolumes" \
                 "Enter subvolumes (format: name:mountpoint pairs, colon-separated):\n\
 Example: @:/:@home:/home:@var-log:/var/log\n\n\
 Leave empty to install without subvolumes (no snapshots)." \
-                "${BTRFS_SUBVOLUMES}") || return "${TUI_BACK}"
+                "${BTRFS_SUBVOLUMES:-${BTRFS_DEFAULT_SUBVOLUMES}}") || return "${TUI_BACK}"
             BTRFS_SUBVOLUMES="${custom}"
         }
 
         export BTRFS_SUBVOLUMES
     else
-        BTRFS_SUBVOLUMES=""
-        export BTRFS_SUBVOLUMES
+        # Not empty: with btrfs from a preset loaded later that would mean "no
+        # subvolumes, by choice"
+        unset BTRFS_SUBVOLUMES
     fi
 
     _screen_snapshots_prompt

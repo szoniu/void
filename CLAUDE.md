@@ -913,7 +913,14 @@ Nothing to install, no membership in the `kvm` group. `VM_DIR`, `VM_NAME` and `S
 - `lib/constants.sh` uses `: "${VAR:=default}"` instead of `readonly` so tests can override values
 - `lib/protection.sh` checks `$_VOID_INSTALLER` — tests must export this
 - `config_save` uses `${VAR@Q}` (bash 4.4+) for safe quoting, creates files with `umask 077` (contains password hashes)
-- `config_load` sources a filtered temp file (only known CONFIG_VARS), not raw input — prevents injection
+- `config_load` and `preset_compare` source only what `_config_plain_lines` lets through: known CONFIG_VARS whose VALUE is
+  plain text as well (`'…'`, `$'…'`, `"…"` with nothing to expand, a plain word). One other line and nothing of the file is
+  loaded. Checking the name alone ran `HOSTNAME="$(…)"` from somebody else's preset as root (void#40)
+- **Plain text can still run later**, so `_config_values_fit` looks at the values too: bash works out `a[$(…)]` in
+  `[[ x -le 0 ]]`, and `/etc/rc.conf` and `/etc/default/grub` are shell scripts of the installed system. A new numeric
+  variable goes on its list of sizes, a new free-text one on the list of exceptions
+- **`[[:space:]]` is not what bash splits words on**: a CR, VT or FF before `#` starts no comment, so a pattern that treats
+  it as blank lets `X='a'<CR>#$(…)` through. Use space and tab, and do not pass comments on
 - Dialog: `2>&1 >/dev/tty` (dialog) vs `3>&1 1>&2 2>&3` (whiptail) — both handled in `lib/dialog.sh`
 - Files in lib/ are NEVER executed directly — always sourced
 - **`$*` vs `"$@"` vs `printf '%q '`**: When a command is built as a string and later executed via `bash -c`, `$*` loses quoting of arguments with spaces (e.g. `"EFI System Partition"` becomes three separate tokens). Solution: `printf '%q ' "$@"` preserves quoting. Applies to: `disk_plan_add()`, `disk_plan_add_stdin()`, `chroot_exec()`, `dialog_prgbox()`. Direct execution (`"$@"`) does not have this problem (e.g. `try()` line 23).
