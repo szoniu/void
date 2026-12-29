@@ -138,7 +138,8 @@ assert_eq "Yes i ścieżka: zapis i dalej"        "${TUI_NEXT}:[/x.conf]" "$(_sa
 
 # ---------------------------------------------------------------------------
 echo "=== Preset, którego nie da się bezpiecznie wczytać (void#40) ==="
-_bad="${TEST_TMPDIR}/zly.conf"; printf '%s\n' "KEYMAP='de'" 'HOSTNAME="$(id)"' > "${_bad}"
+mkdir -p "${TEST_TMPDIR}/must [1] Line"
+_bad="${TEST_TMPDIR}/must [1] Line/zly.conf"; printf '%s\n' "KEYMAP='de'" 'HOSTNAME="$(id)"' > "${_bad}"
 _import() {
     (
         KEYMAP=pl HOSTNAME=moj TARGET_DISK=/dev/sda _PRESET_SKIP_TO_USER=""
@@ -151,6 +152,7 @@ _import() {
 assert_eq "komunikat i powrót, nic nie wczytane, bez pytania o przeskok" \
     "${TUI_BACK} pl moj /dev/sda skok= Preset Not Loaded" "$(_import)"
 assert_eq "…z numerem linii i nazwą zmiennej" "1" "$(grep -c 'Line 2 .*HOSTNAME' "${TEST_TMPDIR}/powod" || true)"
+assert_eq "…i nic poza powodem" "0" "$(grep -c 'INFO\|WARN' "${TEST_TMPDIR}/powod" || true)"
 assert_eq "porównanie z presetem też niczego nie uruchamia" "" \
     "$(printf '%s\n' "HOSTNAME=\"\$(touch ${TEST_TMPDIR}/uruchomione)\"" > "${_bad}"; preset_compare "${_bad}" >/dev/null 2>&1 || true; command ls "${TEST_TMPDIR}/uruchomione" 2>/dev/null || true)"
 
@@ -186,6 +188,9 @@ assert_eq "tryb ręczny, jawnie bez subwolumenów: Enter nic nie dokłada" "1" "
 assert_eq "ext4, powrót i preset z btrfs bez układu: domyślny" "[${BTRFS_DEFAULT_SUBVOLUMES}]" "$(
     FILESYSTEM=ext4 PARTITION_SCHEME=auto; unset BTRFS_SUBVOLUMES; dialog_radiolist() { echo ext4; }
     screen_filesystem_select >/dev/null 2>&1; printf '%s\n' "FILESYSTEM='btrfs'" > "${_bad}"; config_load "${_bad}" >/dev/null 2>&1; echo "[${BTRFS_SUBVOLUMES}]")"
+assert_eq "tryb ręczny na gotowym ext4: układ btrfs z presetu nie zostaje" "ext4 unset" "$(
+    FILESYSTEM=btrfs PARTITION_SCHEME=manual ROOT_PARTITION=/dev/x2 BTRFS_SUBVOLUMES="${_own}"; blkid() { echo ext4; }
+    screen_filesystem_select >/dev/null 2>&1; echo "${FILESYSTEM} ${BTRFS_SUBVOLUMES-unset}")"
 assert_eq "można wpisać inny" "btrfs [@:/]" "$(_fs "${_own}" 1 "@:/")"
 assert_eq "tryb ręczny na gotowym btrfs: tak samo" "btrfs [${_own}]" "$(SCHEME=manual _fs "${_own}" 0)"
 assert_eq "tryb ręczny, bez subwolumenów" "btrfs []" "$(SCHEME=manual _fs "${_own}" 1)"

@@ -49,6 +49,8 @@ Select No to skip subvolume creation." "${without}"; then
                     BTRFS_SUBVOLUMES=""
                 fi
                 export BTRFS_SUBVOLUMES
+            else
+                unset BTRFS_SUBVOLUMES
             fi
 
             return "${TUI_NEXT}"

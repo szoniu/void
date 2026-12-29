@@ -306,6 +306,10 @@ for _var in SWAP_SIZE_MIB SHRINK_NEW_SIZE_MIB; do
            printf -v "${_var}" '%s' "a[\$(touch ${_ran})]"; validate_config 2>/dev/null || true )
     assert_eq "${_var}: nothing runs, an error is given" "no 1" "$([[ -e "${_ran}" ]] && echo yes || echo no) $(grep -c "requires ${_var}" <<< "${out}" || true)"
     rm -f "${_ran}"
+    # Octal to bash, decimal to the program that resizes the partition
+    out=$( SWAP_TYPE=file SWAP_SIZE_MIB=100 SHRINK_PARTITION=/dev/x1 SHRINK_NEW_SIZE_MIB=100 DRY_RUN=1
+           printf -v "${_var}" '%s' 04000; validate_config 2>/dev/null || true )
+    assert_eq "${_var}: no leading zeros" "1" "$(grep -c "requires ${_var}" <<< "${out}" || true)"
 done
 
 echo "=== Test: DRY_RUN skips block device checks ==="

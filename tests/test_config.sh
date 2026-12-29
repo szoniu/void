@@ -131,6 +131,8 @@ done
 # Plain text that becomes a command later on: bash works out numbers in [[ -le ]], and
 # /etc/rc.conf and /etc/default/grub are shell scripts of the installed system
 for _line in "SWAP_SIZE_MIB='a[\$(touch ${RAN})]'" "SHRINK_NEW_SIZE_MIB='1+1'" "KEYMAP='\$(touch ${RAN})'" "TIMEZONE='\`touch ${RAN}\`'" \
+             "USER_PASSWORD_HASH=\$'\$6\$a\$b\\nroot:\$6\$c\$d'" "ROOT_PASSWORD_HASH='a:b'" "SWAP_SIZE_MIB='08'" "SHRINK_NEW_SIZE_MIB='04000'" \
+             "UMPC_PANEL_ORIENTATION='right_side_up init=/bin/sh'" "KEYMAP=\$'\\x24(touch ${RAN})'" \
              "UMPC_VIDEO_CONNECTOR='x\";touch ${RAN};\"'" "LOCALE=\$'C\\ntouch ${RAN}'"; do
     assert_eq "refused, though it is only text: $(printf '%q' "${_line//${RAN}/F}")" "1 quiet before de" "$(_loads "${_line}")"
 done
@@ -148,8 +150,7 @@ for _value in "it's" 'a"b' 'back\slash' $'two\nlines\ttab' $'\e[2J' 'żółć $H
     USER_FULLNAME="${_value}"; config_save "${TMPFILE3}" >/dev/null 2>&1; USER_FULLNAME=""
     _rc=0; config_load "${TMPFILE3}" >/dev/null 2>&1 || _rc=$?
     assert_eq "round trip: ${_value@Q}" "0 ${_value@Q}" "${_rc} ${USER_FULLNAME@Q}"
-    _rc=0; ( export LC_ALL=C; config_load "${TMPFILE3}" >/dev/null 2>&1; [[ "${USER_FULLNAME}" == "${_value}" ]] ) || _rc=$?
-    assert_eq "…also in the C locale" "0" "${_rc}"
+    assert_eq "…also in the C locale" "0 ${_value@Q}" "$(export LC_ALL=C; USER_FULLNAME=""; _rc=0; config_load "${TMPFILE3}" >/dev/null 2>&1 || _rc=$?; unset LC_ALL; echo "${_rc} ${USER_FULLNAME@Q}")"
 done
 rm -f "${RAN}"
 

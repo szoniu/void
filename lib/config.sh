@@ -76,8 +76,10 @@ _config_plain_lines() {
 #
 # Sizes are compared as numbers, and bash works those out, a command in an index
 # included. Others end up in /etc/rc.conf or /etc/default/grub, which are shell scripts
-# of the installed system. So: digits, or nothing a shell would act on. Free text
-# (names of people and devices, password hashes) never gets into such a place.
+# of the installed system. So: digits, or nothing a shell would act on. A hash goes to
+# chpasswd as "user:hash", where a second line would set the password of root. Panel
+# settings go on the kernel command line, where a space starts another parameter. Free
+# text (names of people and devices) never gets into such a place.
 _config_values_fit() (
     bad=0
     # shellcheck disable=SC1090  # assignments of plain text only, and in a subshell
@@ -86,9 +88,15 @@ _config_values_fit() (
         value="${!name}"
         case "${name}" in
             SWAP_SIZE_MIB|SHRINK_NEW_SIZE_MIB)
-                if [[ "${value}" =~ ^[0-9]*$ ]]; then continue; fi
+                if [[ "${value}" =~ ^(0|[1-9][0-9]*)?$ ]]; then continue; fi
                 eerror "${name} has to be a number" ;;
-            *_PASSWORD_HASH|USER_FULLNAME|DETECTED_OSES_SERIALIZED|*_DEVICE_NAME|*_MODEL|UMPC_VENDOR)
+            *_PASSWORD_HASH)
+                if [[ "${value}" =~ ^[]A-Za-z0-9./\$=,\!*_[-]*$ ]]; then continue; fi
+                eerror "${name} has to be a password hash" ;;
+            UMPC_PANEL_ORIENTATION|UMPC_VIDEO_CONNECTOR|UMPC_FBCON_ROTATE)
+                if [[ "${value}" =~ ^[A-Za-z0-9_.-]*$ ]]; then continue; fi
+                eerror "${name} has to be one plain word" ;;
+            USER_FULLNAME|DETECTED_OSES_SERIALIZED|*_DEVICE_NAME|*_MODEL|UMPC_VENDOR)
                 continue ;;
             *)  if [[ "${value}" != *[\$\`\"\\\'[:cntrl:]]* ]]; then continue; fi
                 eerror "${name} must not contain quotes, \$, \`, \\ or control characters" ;;
@@ -407,7 +415,7 @@ validate_config() {
 
     # --- Cross-field logic ---
     if [[ "${SWAP_TYPE:-}" == "file" ]] && \
-       [[ ! "${SWAP_SIZE_MIB:-}" =~ ^0*[1-9][0-9]*$ ]]; then
+       [[ ! "${SWAP_SIZE_MIB:-}" =~ ^[1-9][0-9]*$ ]]; then
         errors+=("SWAP_TYPE=file requires SWAP_SIZE_MIB > 0")
     fi
 
@@ -421,7 +429,7 @@ validate_config() {
            [[ "${SHRINK_PARTITION_FSTYPE}" != "ntfs" && "${SHRINK_PARTITION_FSTYPE}" != "ext4" && "${SHRINK_PARTITION_FSTYPE}" != "btrfs" ]]; then
             errors+=("SHRINK_PARTITION_FSTYPE='${SHRINK_PARTITION_FSTYPE}' — must be ntfs, ext4, or btrfs")
         fi
-        if [[ ! "${SHRINK_NEW_SIZE_MIB:-}" =~ ^0*[1-9][0-9]*$ ]]; then
+        if [[ ! "${SHRINK_NEW_SIZE_MIB:-}" =~ ^[1-9][0-9]*$ ]]; then
             errors+=("SHRINK_PARTITION set requires SHRINK_NEW_SIZE_MIB > 0")
         fi
     fi
