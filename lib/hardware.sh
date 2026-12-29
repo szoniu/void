@@ -764,22 +764,44 @@ _note_unreadable() {
     if [[ " ${UNREADABLE_PARTITIONS:-} " != *" $1 "* ]]; then UNREADABLE_PARTITIONS+=" $1"; fi
 }
 
+# _journal_replayed <partition> — Is it mounted, and not in a way that skips the journal?
+_journal_replayed() {
+    local options
+    _device_in_use "$1" || return 1
+    options=$(findmnt -rn -o OPTIONS -S "$1" 2>/dev/null) || options=""
+    [[ "${options}" != *nologreplay* && "${options}" != *norecovery* && "${options}" != *noload* ]]
+}
+
+# _os_releases <directory> <fstype> — Every etc/os-release below it, one per line
+# Fails when something could not be read: then the list says nothing about the rest.
+#
+# In a btrfs each subvolume can hold a system: @ of openSUSE, Ubuntu and Void, root of
+# Fedora, @rootfs of Debian, or systems/arch of somebody with ideas of his own. Those
+# three first: what else is there may be an old copy.
+_os_releases() {
+    local list rc=0 depth=2
+    if [[ "$2" == "btrfs" ]]; then depth=4; fi
+    list=$(cd "$1" && find . -mindepth 2 -maxdepth "${depth}" -path '*/etc/os-release' 2>/dev/null) || rc=1
+    awk 'NF { n = 4; if ($0 ~ /^\.\/etc\//) n = 0; if ($0 ~ /^\.\/@\//) n = 1; if ($0 ~ /^\.\/root\//) n = 2; if ($0 ~ /^\.\/@rootfs\//) n = 3
+              print n "\t" $0 }' <<< "${list}" | LC_ALL=C sort | cut -f2-
+    return "${rc}"
+}
+
 # _detect_linux_on_partition <partition> <fstype> [mount option] — Find /etc/os-release
 #
-# With subvolid=5, the top level of a btrfs, in every subvolume there: @ of openSUSE,
-# Ubuntu and Void, root of Fedora, @rootfs of Debian, or whatever the next one is called.
+# What cannot be read, or can be in the journal only, is noted as unreadable: "nothing
+# found" has to mean that there is nothing.
 _detect_linux_on_partition() {
     local part="$1" fstype="$2" option="${3:-}"
-    local existing_mount="" tmp_mount needs_umount=0 unclear=0 in_use=0 root pretty_name
-    local -a roots
+    local existing_mount="" tmp_mount needs_umount=0 unclear=0 files file name names="" replayed=0
 
     # Check if already mounted; that says nothing about the other subvolumes
     if [[ -z "${option}" ]]; then existing_mount=$(findmnt -n -o TARGET "${part}" 2>/dev/null | head -1) || true; fi
+    if _journal_replayed "${part}"; then replayed=1; fi
 
     if [[ -n "${existing_mount}" ]]; then
         tmp_mount="${existing_mount}"
     else
-        if _device_in_use "${part}"; then in_use=1; fi
         tmp_mount=$(mktemp -d /tmp/os-detect-XXXXXX)
         if ! mount_untouched "${part}" "${fstype}" "${tmp_mount}" "${option}"; then
             rmdir "${tmp_mount}" 2>/dev/null || true
@@ -789,31 +811,30 @@ _detect_linux_on_partition() {
         needs_umount=1
     fi
 
-    roots=("${tmp_mount}")
-    if [[ "${option}" == "subvolid=5" ]]; then roots=("${tmp_mount}"/*/); fi
-    for root in "${roots[@]}"; do
-        [[ -d "${root}" ]] || continue
-        # Damaged: what is in there cannot be told
-        command ls -A "${root}" >/dev/null 2>&1 || unclear=1
-        [[ -f "${root}/etc/os-release" ]] || continue
-        pretty_name=$(sed -n 's/^PRETTY_NAME="\?\([^"]*\)"\?$/\1/p' "${root}/etc/os-release" | head -1) || true
-        # Without a name (cut off by a crash, for one) it is a system all the same. This is
-        # what os-prober calls it: _verify_grub_config looks for the first word in the menu.
-        DETECTED_OSES["${part}"]="${pretty_name:-Unknown Linux distribution}"
+    files=$(_os_releases "${tmp_mount}" "${fstype}") || unclear=1
+    while IFS= read -r file; do
+        [[ -n "${file}" ]] || continue
+        name=$(sed -n 's/^PRETTY_NAME="\?\([^"]*\)"\?$/\1/p' "${tmp_mount}/${file}" 2>/dev/null | head -1) || true
+        # Without a name (cut off by a crash, a link that leads nowhere from here) it is a
+        # system all the same. This is what os-prober calls it: _verify_grub_config looks
+        # for the first word in the menu.
+        name="${name:-Unknown Linux distribution}"
+        if [[ -z "${names}" ]]; then names="${name}"
+        elif [[ "${names}" != *"${name}"* ]]; then names+=", also ${name}"; fi
+    done <<< "${files}"
+    if [[ -n "${names}" ]]; then
+        DETECTED_OSES["${part}"]="${names}"
         LINUX_DETECTED=1
-        break
-    done
-
-    if [[ "${needs_umount}" -eq 1 ]]; then
-        release_untouched "${tmp_mount}" || unclear=1
-        # Not found, but the journal may know more. Whoever uses it has replayed that.
-        if [[ -z "${DETECTED_OSES[${part}]:-}" && ${unclear} -eq 0 && ${in_use} -eq 0 ]] && \
-           ! journal_is_empty "${part}" "${fstype}" "${tmp_mount}"; then
-            unclear=1
-        fi
-        rmdir "${tmp_mount}" 2>/dev/null || true
     fi
-    if [[ -z "${DETECTED_OSES[${part}]:-}" && ${unclear} -ne 0 ]]; then _note_unreadable "${part}"; fi
+
+    if [[ "${needs_umount}" -eq 1 ]]; then release_untouched "${tmp_mount}" || unclear=1; fi
+    if [[ -z "${names}" && ${unclear} -eq 0 && ${replayed} -eq 0 ]]; then
+        # Not found, but the journal may know more. Mounted by somebody who skipped it:
+        # nobody can ask the kernel now.
+        if [[ "${needs_umount}" -eq 0 ]] || ! journal_is_empty "${part}" "${fstype}" "${tmp_mount}"; then unclear=1; fi
+    fi
+    if [[ "${needs_umount}" -eq 1 ]]; then rmdir "${tmp_mount}" 2>/dev/null || true; fi
+    if [[ -z "${names}" && ${unclear} -ne 0 ]]; then _note_unreadable "${part}"; fi
     return 0
 }
 

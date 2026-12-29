@@ -33,20 +33,22 @@ blockdev() {
     [[ -z "${BLOCKDEV_FAILS}" ]] || return 1
     case "$1" in --getro) echo "${LOCKED}" ;; --setro) echo 1 > "${T}/locked" ;; --setrw) echo 0 > "${T}/locked" ;; esac
 }
-findmnt() { if [[ "$*" == *"-S ${IN_USE:-none}" ]]; then echo /home; else return 1; fi; }
+findmnt() { if [[ "$*" == *"-S ${IN_USE:-none}" ]]; then if [[ "$*" == *OPTIONS* ]]; then echo "${IN_USE_HOW:-rw}"; else echo /home; fi; else return 1; fi; }
 mount() {
     local where="${*: -1}" how=replayed
     if [[ "$(cat "${T}/locked")" == 1 || "${LOCKED}" == 1 ]]; then how=protected; fi
     echo "${how} ${*:1:$#-1}" >> "${T}/mounts"
     if [[ -n "${MOUNT_FAILS}" ]]; then return 32; fi
     if [[ -n "${DIRTY}" && "${how}" == protected && "$2" != *no* ]]; then return 32; fi
+    if [[ -n "${ONLY_TOP:-}" && "$2" != *subvolid=5* ]]; then return 0; fi
     if [[ "${how}" == protected ]]; then cp -a "${T}/plain/." "${where}/"; else cp -a "${T}/journal/." "${where}/"; fi
+    if [[ -n "${DAMAGED:-}" ]]; then chmod 0 "${where}/${DAMAGED}"; fi
 }
 umount() {
     local d="${*: -1}"
     if [[ -n "${BUSY}" && "$1" != -l ]]; then return 32; fi
     echo "$(cat "${T}/locked")" > "${T}/locked-at-umount"
-    if [[ "${d}" == "${T}"* || "${d}" == /tmp/os-detect-* || "${d}" == /tmp/esp-check-* ]]; then find "${d}" -mindepth 1 -delete; fi
+    if [[ "${d}" == "${T}"* || "${d}" == /tmp/os-detect-* || "${d}" == /tmp/esp-check-* ]]; then chmod -R u+rwx "${d}"; find "${d}" -mindepth 1 -delete; fi
 }
 _fresh() {
     rm -rf "${T}/plain" "${T}/journal" "${T}/mounts"; mkdir -p "${T}/plain" "${T}/journal"; : > "${T}/mounts"
@@ -125,15 +127,28 @@ _scan() { detect_installed_oses >/dev/null 2>&1; echo "[${DETECTED_OSES[${T}/btr
 _fresh; mkdir -p "${T}/plain/photos" "${T}/plain/@home/jan"
 assert_eq "a clean btrfs without a system: nothing to say" "[]" "$(_scan)"
 _fresh; assert_eq "…an empty one as well" "[]" "$(_scan)"
-for _sub in @ root @rootfs "my system"; do
-    _fresh; mkdir -p "${T}/plain/@home" "${T}/plain/${_sub}/etc"; echo 'PRETTY_NAME="Somebody"' > "${T}/plain/${_sub}/etc/os-release"
+_system() { mkdir -p "${T}/plain/$1/etc"; echo "PRETTY_NAME=\"$2\"" > "${T}/plain/$1/etc/os-release"; }
+for _sub in @ root @rootfs "my system" systems/arch .hidden; do
+    _fresh; mkdir -p "${T}/plain/@home"; _system "${_sub}" Somebody
     assert_eq "a system in '${_sub}'" "[Somebody]" "$(_scan)"
 done
-_fresh; mkdir -p "${T}/plain/@rootfs"
-assert_eq "a subvolume nobody can read: may be a system" "[] ${T}/btrfs.img" "$( ls() { [[ "$*" != *@rootfs* ]]; }; command() { if [[ "$1" == ls ]]; then shift; ls "$@"; else builtin command "$@"; fi; }; _scan )"
+_fresh; _system @rootfs Somebody
+assert_eq "mounted by default is another subvolume, without a system" "[Somebody]" "$(ONLY_TOP=1 _scan)"
+_fresh; _system a-backup "Debian of 2019"; _system root "Fedora"; _system zz "Fedora"
+assert_eq "the usual place first, an old copy after it, and each name once" "[Fedora, also Debian of 2019]" "$(_scan)"
+_fresh; mkdir -p "${T}/plain/@/etc"; ln -s /etc/static/os-release "${T}/plain/@/etc/os-release"
+assert_eq "a link that leads nowhere from here (NixOS)" "[Unknown Linux distribution]" "$(_scan)"
+if [[ $(id -u) -ne 0 ]]; then    # root reads everything
+    _fresh; mkdir -p "${T}/plain/@rootfs/etc" "${T}/plain/@home"
+    assert_eq "a subvolume nobody can read: may be a system" "[] ${T}/btrfs.img" "$(DAMAGED=@rootfs _scan)"
+    assert_eq "…nor its etc: the same" "[] ${T}/btrfs.img" "$(DAMAGED=@rootfs/etc _scan)"
+    assert_eq "…nothing damaged: nothing to say" "[]" "$(_scan)"
+fi
 _fresh; MOUNT_FAILS=1; assert_eq "one that cannot be mounted at all: named once" "[] ${T}/btrfs.img" "$(_scan)"
 printf '\001' | dd of="${T}/btrfs.img" bs=1 seek=$(( 65536 + 96 )) conv=notrunc status=none
 _fresh; IN_USE="${T}/btrfs.img"; assert_eq "in use by the live system: a log is nothing unusual" "[]" "$(_scan)"
+_fresh; IN_USE="${T}/btrfs.img" IN_USE_HOW="ro,rescue=nologreplay"
+assert_eq "…unless it is mounted without the log" "[] ${T}/btrfs.img" "$(_scan)"; unset IN_USE_HOW
 unset -f lsblk; eval "$(declare -f _detect_esp | sed '1s/_detect_esp/detect_esp/')"
 # detect_installed_oses has started a new list
 UNREADABLE_PARTITIONS=" /dev/x6 /dev/x7"

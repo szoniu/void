@@ -777,7 +777,7 @@ bash tests/test_preset_wizard.sh  # Preset skip, way back, package list, GECOS, 
 bash tests/shellcheck.sh         # Static analysis / lint (needs shellcheck)
 ```
 
-All tests are standalone — they do not require root or hardware. They use `DRY_RUN=1` and `NON_INTERACTIVE=1`. The full suite is 26 functional files (1544 assertions) + `shellcheck.sh` (lints all 80 `.sh` files; needs `shellcheck` installed).
+All tests are standalone — they do not require root or hardware. They use `DRY_RUN=1` and `NON_INTERACTIVE=1`. The full suite is 26 functional files (1552 assertions) + `shellcheck.sh` (lints all 80 `.sh` files; needs `shellcheck` installed).
 
 Real disks only in a virtual machine: `tests/e2e/vm.sh` (QEMU, live ISO, any number of disks; their order decides who is `/dev/vda`).
 
@@ -986,8 +986,9 @@ Nothing to install, no membership in the `kvm` group. `VM_DIR`, `VM_NAME` and `S
   checkpoints in their place, because xfs keeps even synced ones in the journal for up to 30 s. `fsfreeze` takes any
   directory and stops the disk it lies on, so never in a dry run and only on a mount point.
 - **Without the journal one can see less than there is**, so "nothing found" never allows formatting: what cannot be read is in
-  `UNREADABLE_PARTITIONS`, and erasing it takes typing `ERASE`, like LUKS. A btrfs is looked through from its top level,
-  every subvolume of it: Debian has its root in `@rootfs`, Fedora in `root`, so a list of names is never complete. os-prober itself only uses `grub-mount`, which
+  `UNREADABLE_PARTITIONS`, and erasing it takes typing `ERASE`, like LUKS. A btrfs is searched from its top level
+  (`_os_releases`), not by a list of names: Debian has its root in `@rootfs`, Fedora in `root`. A read error there means
+  "unknown", never "nothing". os-prober itself only uses `grub-mount`, which
   does not write.
 - **os-prober mount/unmount cycle**: For accurate GRUB dual-boot detection, other OS partitions must be mounted before `grub-mkconfig`. The installer mounts detected OS partitions read-only in `/mnt/osprober-*`, runs grub-mkconfig, then unmounts them. Missing this step causes os-prober to miss Windows/Linux entries.
 - **`blkid` parsing without `eval`**: The ESP detection code in `hardware.sh` parses `blkid -o export` output line-by-line using `read` and `case` instead of `eval` — safe against injection via partition labels.
