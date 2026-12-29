@@ -2,12 +2,11 @@
 # tests/e2e/vm.sh — virtual machine with one or more disks for installer tests
 #
 #   vm.sh setup                    live ISO (SHA-256 checked), its kernel, an SSH key
-#   vm.sh new <disk> <GB>          (re)create an empty disk
+#   vm.sh new <disk> <GB>          (re)create an empty disk; the firmware forgets its settings
 #   vm.sh copy <disk> <new disk>   copy-on-write copy of a disk
 #   vm.sh live <disk>...           start the live ISO; the first disk is /dev/vda,
 #                                  the second /dev/vdb — swap them to change names
-#   vm.sh disk <disk>...           cold start from the first disk, with the firmware
-#                                  settings the last live session left behind
+#   vm.sh disk <disk>...           cold start from the first disk
 #   vm.sh ssh [command]            root in the machine
 #   vm.sh upload [repo]            copy the installer to /root/void in the machine
 #   vm.sh stop                     pull the plug (no shutdown in the guest)
@@ -89,7 +88,9 @@ start() {   # live|disk <disk>...
     [[ -w /dev/kvm || ( ${DOCKER} -eq 1 && -e /dev/kvm ) ]] || die "no access to /dev/kvm"
     [[ $# -gt 0 ]] || die "which disks?"
     cd "${VM_DIR}"
-    if [[ "${mode}" == live || ! -f vars.fd ]]; then tool cat "$(ovmf VARS)" > vars.new; mv vars.new vars.fd; fi
+    # Kept between starts, as in a real computer: the boot entry an installer has made
+    # survives a power cut. A new disk means a new machine (vm.sh new).
+    if [[ ! -f vars.fd ]]; then tool cat "$(ovmf VARS)" > vars.new; mv vars.new vars.fd; fi
 
     # shellcheck disable=SC2054  # commas belong to QEMU options
     local -a q=(
@@ -167,7 +168,7 @@ if [[ $# -gt 0 ]]; then shift; fi
 case "${cmd}" in
     setup)  setup ;;
     image)  image ;;
-    new)    f=$(disk "$1"); rm -f "${f}"; tool qemu-img create -q -f qcow2 "${f}" "${2:?GB}G" ;;
+    new)    f=$(disk "$1"); rm -f "${f}" "${VM_DIR}/vars.fd"; tool qemu-img create -q -f qcow2 "${f}" "${2:?GB}G" ;;
     copy)   f=$(disk "$2"); rm -f "${f}"; tool qemu-img create -q -f qcow2 -F qcow2 -b "$(disk "$1")" "${f}" ;;
     live)   start live "$@" ;;
     disk)   start disk "$@" ;;
@@ -175,5 +176,5 @@ case "${cmd}" in
     tty)    exec ssh -tt "${SSH_OPTS[@]}" root@127.0.0.1 "$@" ;;
     upload) upload "$@" ;;
     stop)   stop ;;
-    *)      sed -n '2,18p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
+    *)      sed -n '2,17p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
 esac
