@@ -69,9 +69,16 @@ DIALOG
 if [[ "$(tail -1 "${SCRIPT_DIR}/install.sh")" != 'main "$@"' ]]; then
     echo "  FAIL: the last line of install.sh is not the call of main"; exit 1
 fi
-{ sed '$d' "${SCRIPT_DIR}/install.sh" | sed "s|^SCRIPT_DIR=.*|SCRIPT_DIR='${SCRIPT_DIR}'|"
-  echo 'init_dialog; init_dialog; answer=$(dialog_menu "Test" a "First" b "Second"); echo "${answer}" > "${CASE}/answer"'
-} > "${T}/install-under-test.sh"
+# _under_test <file> <commands>
+_under_test() {
+    { sed '$d' "${SCRIPT_DIR}/install.sh" | sed "s|^SCRIPT_DIR=.*|SCRIPT_DIR='${SCRIPT_DIR}'|"; echo "$2"; } > "${T}/$1"
+}
+# shellcheck disable=SC2016  # expanded by the script under test
+_under_test install-under-test.sh 'init_dialog; init_dialog; answer=$(dialog_menu "Test" a "First" b "Second"); echo "${answer}" > "${CASE}/answer"'
+# A message box is not run in $( ): bash itself waits for the key, in the main shell.
+# Through cat, because gum style asks a terminal for its colours and waits.
+# shellcheck disable=SC2016
+_under_test message.sh 'init_dialog; exec > >(cat); echo x > "${CASE}/starting"; dialog_msgbox "Test" "▸ read me"; echo went-on > "${CASE}/answer"'
 cat > "${T}/installer.sh" <<'INSTALLER'
 #!/usr/bin/env bash
 trap : INT
@@ -119,6 +126,8 @@ _case down '' '\e[B\r' "${D}" dialog_menu "Test" a "First" b "Second" &
 _case esc '' '\e' "${D}" dialog_menu "Test" a "First" b "Second" &
 _case ctrlc '' '\003' "${D}" dialog_menu "Test" a "First" b "Second" &
 GUM_FAILS=2 _case error '' '' "${D}" dialog_menu "Test" a "First" b "Second" &
+_case message '' '\003' "${T}/installer.sh" "${T}/message.sh" &
+_case anykey '' 'x' "${T}/installer.sh" "${T}/message.sh" &
 GUM_HANGS=60 _case killed '\003' '' "${T}/installer.sh" "${T}/install-under-test.sh" &
 wait
 
@@ -131,13 +140,15 @@ assert_eq "input box: the default text" "0 void" "$(_read input code) $(_read in
 assert_eq "keys pressed in the window work as before" "0 b" "$(_read down code) $(_read down answer)"
 
 echo "=== The terminal is left as it was ==="
-for c in radio yesno menu check input down esc ctrlc error killed; do
+for c in radio yesno menu check input down esc ctrlc error message anykey killed; do
     assert_eq "${c}: the same state before and after" "$(_read "${c}" before)" "$(_read "${c}" after)"
     assert_eq "${c}: …which was read at all" "yes" "$([[ "$(_read "${c}" after)" == *:*:* ]] && echo yes || echo no)"
 done
 assert_eq "Esc is not an answer" "yes" "$([[ "$(_read esc code)" -gt 0 && -z "$(_read esc answer)" ]] && echo yes || echo no)"
 assert_eq "Ctrl-C in the window is not an answer" "yes" "$([[ "$(_read ctrlc code)" -gt 0 && -z "$(_read ctrlc answer)" ]] && echo yes || echo no)"
 assert_eq "a failure of gum is passed on" "2" "$(_read error code)"
+assert_eq "Ctrl-C in a message box ends the installer" "130 " "$(_read message code) $(_read message answer)"
+assert_eq "any other key goes on" "0 went-on" "$(_read anykey code) $(_read anykey answer)"
 assert_eq "Ctrl-C before the window ends the installer" "130 " "$(_read killed code) $(_read killed answer)"
 
 # Nothing was saved (no init_dialog): the least a shell needs is still put back
