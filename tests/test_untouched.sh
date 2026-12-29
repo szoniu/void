@@ -159,9 +159,11 @@ assert_eq "…one that leads out of it is not followed" "[Unknown Linux distribu
 _fresh; _system @ "$(printf 'Bad\033[2J\\n|name%.0s' {1..40})"
 assert_eq "a name is text of a reasonable length" "80 no" "$(x=$(_scan); x="${x#[}"; x="${x%%]}"; echo "${#x} $([[ "${x}" == *[[:cntrl:]\\\|]* ]] && echo yes || echo no)")"
 _fresh; _system @ $'Deb\302\233ian \305\202'; _two=$(_scan)
-assert_eq "…without the control characters of two bytes, but with letters of two" $'[Debian \305\202]' "${_two}"
+assert_eq "…without the control characters of two bytes, but with letters of two" $'[Deb?ian \305\202]' "${_two}"
 _fresh; _system @ $'Deb\302\001\233ian'
-assert_eq "…nor one that only taking out another would make" "[Debian]" "$(LC_ALL=C _scan)"
+assert_eq "…nor one that only taking out another would make" "[Deb?ian]" "$(LC_ALL=C _scan)"
+_fresh; _system @ $'Deb\302\302\233\233ian'
+assert_eq "…also of the same kind" "0" "$(LC_ALL=C _scan | LC_ALL=C grep -c $'\302[\200-\237]' || true)"
 _fresh; mkdir -p "${T}/plain/@/etc"; mkfifo "${T}/plain/@/etc/os-release"
 assert_eq "something else by that name is not read" "[Unknown Linux distribution]" "$(_scan)"
 # The live system has it mounted, and another disk below that place
