@@ -991,7 +991,10 @@ Nothing to install, no membership in the `kvm` group. `VM_DIR`, `VM_NAME` and `S
   "unknown", never "nothing". os-prober itself only uses `grub-mount`, which
   does not write.
 - **An account that exists is not a finished one** (void#56): `useradd` writes `/etc/passwd` to the disk at once, the group
-  and `/home/<user>` follow. After a power cut in between `--resume` finishes the rest (`_finish_account`).
+  and `/home/<user>` follow. After a power cut in between `--resume` finishes the rest (`_finish_account`). The home
+  directory can be older than the installation (a kept `@home`): only what is missing or empty is written. Tests that get
+  there set `SYS_ROOT`, `PASSWD_FILE` and `GROUP_FILE`, or they work on the accounts of the machine they run on.
+- **A user name is judged before the disk is erased** (`SYSTEM_ACCOUNTS`, `validate_config`): the users phase cannot ask again.
 - **The mounted root is made private** (`_keep_mounts_here`) before anything is mounted below it: under systemd some twenty
   services of the live medium get copies of all mounts and keep the disk, and the LUKS container, busy.
 - **Esc on a question goes back** (exit code over 1), it is never "no": on the encryption screen it left the disk

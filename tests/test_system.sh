@@ -682,28 +682,41 @@ assert_eq "mounting again (resume) does not repeat swapon" "" "$(_swap_cmds acti
 echo ""
 echo "=== An account a power cut has left half made (void#56) ==="
 AT=$(mktemp -d)
+ME=$(id -u); MINE=$(id -g)
 # _half <group line> [commands] — what is called, then the file from /etc/skel
 _half() {
-    ( export SYS_ROOT="${AT}/root"; rm -rf "${SYS_ROOT}"; mkdir -p "${SYS_ROOT}/etc/skel" "${SYS_ROOT}/home"; echo setting > "${SYS_ROOT}/etc/skel/.bashrc"
+    ( export SYS_ROOT="${AT}/root"; chmod -R u+rwx "${SYS_ROOT}" 2>/dev/null || true; rm -rf "${SYS_ROOT}"; mkdir -p "${SYS_ROOT}/etc/skel/.config" "${SYS_ROOT}/home"
+      echo setting > "${SYS_ROOT}/etc/skel/.bashrc"; echo deep > "${SYS_ROOT}/etc/skel/.config/a b"
       USERNAME=jan USER_FULLNAME="" USER_GROUPS=wheel ROOT_PASSWORD_HASH=x USER_PASSWORD_HASH=x PASSWD_FILE="${AT}/passwd" GROUP_FILE="${AT}/group"
-      printf 'root:x:0:0::/root:/bin/bash\njan:x:%s:Jan:/home/jan:/bin/bash\n' "${IDS:-1000:1000}" > "${PASSWD_FILE}"
+      printf 'root:x:0:0::/root:/bin/bash\njan:x:%s:Jan:/home/jan:/bin/bash\n' "${ME}:${MINE}" > "${PASSWD_FILE}"
       printf 'wheel:x:10:\n%s' "$1" > "${GROUP_FILE}"; Z="${AT}/calls"; : > "${Z}"
       _set_password_hash() { :; }; _configure_sudo_wheel() { :; }; xbps-install() { :; }; getent() { :; }; try() { shift; "$@"; }
-      id() { local i="${IDS:-1000}"; echo "${i%%:*}"; }; die() { echo "DIED $*" >> "${Z}"; exit 1; }
-      usermod() { echo "usermod $*" >> "${Z}"; }; groupadd() { echo "groupadd $*" >> "${Z}"; }; chown() { echo "chown ${*//${AT}/T}" >> "${Z}"; }; eval "${2:-}"
+      id() { echo "${IDS:-1000}"; }; die() { echo "DIED $*" >> "${Z}"; exit 1; }
+      usermod() { echo "usermod $*" >> "${Z}"; }; groupadd() { echo "groupadd $*" >> "${Z}"; }; chown() { local a="$*"; echo "chown ${a//${AT}\/root\/home/}" >> "${Z}"; }; eval "${2:-}"
       system_create_users >/dev/null 2>&1; : ) || true
     cat "${AT}/calls" "${AT}/root/home/jan/.bashrc" 2>/dev/null || true
 }
+_mode() { stat -c %a "${AT}/root/home/jan"; }
 assert_eq "no group and no home directory: both are made" \
-    "usermod -G wheel -s /bin/bash jan|groupadd -g 1000 jan|chown -R 1000:1000 T/root/home/jan|setting" "$(_half '' | paste -sd'|' -)"
-assert_eq "a file cut off at zero is written again, the group is there" \
-    "usermod -G wheel -s /bin/bash jan|chown -R 1000:1000 T/root/home/jan|setting" \
-    "$(_half $'jan:x:1000:\n' 'mkdir -p "${SYS_ROOT}/home/jan"; : > "${SYS_ROOT}/home/jan/.bashrc"' | paste -sd'|' -)"
-_half $'jan:x:1000:\n' 'mkdir -p "${SYS_ROOT}/home/jan"; chmod 711 "${SYS_ROOT}/home/jan"' >/dev/null
-assert_eq "the mode of a home directory that exists stays" "711" "$(stat -c %a "${AT}/root/home/jan")"
+    "usermod -G wheel -s /bin/bash jan|groupadd -g ${MINE} jan|setting" "$(_half '' | grep -v '^chown' | paste -sd'|' -)"
+assert_eq "…with everything in it, and it is all his" "/jan|/jan/./.bashrc|/jan/./.config|/jan/./.config/a b deep" \
+    "$(sed -n "s/^chown .*${ME}:${MINE} //p" "${AT}/calls" | LC_ALL=C sort | paste -sd'|' -) $(cat "${AT}/root/home/jan/.config/a b")"
+assert_eq "a file cut off at zero is written again" "setting" "$(_half "jan:x:${MINE}:"$'\n' 'mkdir -p "${SYS_ROOT}/home/jan"; : > "${SYS_ROOT}/home/jan/.bashrc"' | tail -1)"
+# A kept @home: the directory is older than this installation
+out=$(_half "jan:x:${MINE}:"$'\n' 'mkdir -p "${SYS_ROOT}/home/jan/.config"; echo my own > "${SYS_ROOT}/home/jan/.bashrc"; ln -s /nowhere "${SYS_ROOT}/home/jan/.config/a b"; echo x > "${SYS_ROOT}/home/jan/photo"')
+assert_eq "the user's own files stay, links as well" "my own /nowhere" "$(tail -1 <<< "${out}") $(readlink "${AT}/root/home/jan/.config/a b")"
+assert_eq "…and keep their owner" "/jan" "$(sed -n "s/^chown .*${ME}:${MINE} //p" "${AT}/calls" | paste -sd'|' -)"
+_half "jan:x:${MINE}:"$'\n' 'mkdir -p "${SYS_ROOT}/home/jan"; chmod 711 "${SYS_ROOT}/home/jan"' >/dev/null
+assert_eq "the mode of a home directory that is his stays" "711" "$(_mode)"
 _half '' 'echo "HOME_MODE 0700" > "${SYS_ROOT}/etc/login.defs"' >/dev/null
-assert_eq "a new one gets the mode useradd would give it" "700" "$(stat -c %a "${AT}/root/home/jan")"
-assert_eq "an account of the system is not taken over" "DIED 'jan' is a system account of Void - choose another user name" "$(IDS=22:22 _half '')"
+assert_eq "a new one gets the mode useradd would give it" "700" "$(_mode)"
+_half '' 'echo "UMASK 077" > "${SYS_ROOT}/etc/login.defs"' >/dev/null
+assert_eq "…also from UMASK alone" "700" "$(_mode)"
+_half "jan:x:${MINE}:"$'\n' 'mkdir -p "${SYS_ROOT}/home/jan"; chmod 0 "${SYS_ROOT}/home/jan"' >/dev/null
+assert_eq "useradd stopped before it set the mode: not left locked" "755" "$(_mode)"
+_half "jan:x:${MINE}:"$'\n' 'mkdir -p "${SYS_ROOT}/home/jan"; chmod 755 "${SYS_ROOT}/home/jan"; echo "HOME_MODE 0700" > "${SYS_ROOT}/etc/login.defs"; stat() { echo "0 755"; }' >/dev/null
+assert_eq "…or before it gave the directory away: the mode is not his yet" "700" "$(_mode)"
+for _id in 22 65534; do _died=$(IDS=${_id} _half ''); assert_eq "an account of the system (${_id}) is not taken over" "yes" "$([[ "${_died}" == "DIED 'jan' is a system account"* ]] && echo yes || echo no)"; done
 rm -rf "${AT}"
 
 echo "=== Results ==="

@@ -658,6 +658,11 @@ unset _field
 rm -f "${LOG_FILE}"
 
 echo ""
+echo "=== User names the installation would stop on after the disk is erased (void#56) ==="
+_name() { ( USERNAME="$1"; validate_config 2>/dev/null | grep -c USERNAME || true ); }
+for _n in jan jan-2 a_b x; do assert_eq "'${_n}' is fine" "0" "$(_name "${_n}")"; done
+for _n in root nobody dbus sddm _jan Jan 2jan "jan kowalski" "a/b" "$(printf 'x%.0s' {1..33})"; do assert_eq "'${_n}' is not" "1" "$(_name "${_n}")"; done
+
 echo "=== Results ==="
 echo "Passed: ${PASS}"
 echo "Failed: ${FAIL}"

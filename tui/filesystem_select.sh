@@ -39,11 +39,14 @@ screen_filesystem_select() {
                 local without=""
                 layout=$(_btrfs_layout "${fs_before}")
                 if [[ -z "${layout}" ]]; then layout="${BTRFS_DEFAULT_SUBVOLUMES}" without="defaultno"; fi
-                if dialog_yesno "Btrfs Subvolumes" \
+                local make=0
+                dialog_yesno "Btrfs Subvolumes" \
                     "Detected btrfs on ${ROOT_PARTITION}.\n\n\
 Create these subvolumes?\n\n\
 $(_btrfs_layout_text "${layout}")\n\
-Select No to skip subvolume creation." "${without}"; then
+Select No to skip subvolume creation." "${without}" || make=$?
+                if [[ ${make} -gt 1 ]]; then return "${TUI_BACK}"; fi    # Esc goes back
+                if [[ ${make} -eq 0 ]]; then
                     BTRFS_SUBVOLUMES="${layout}"
                 else
                     BTRFS_SUBVOLUMES=""

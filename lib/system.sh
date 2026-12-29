@@ -283,10 +283,11 @@ _set_password_hash() {
 # That file goes straight to the disk, the group and the home directory follow. A power
 # cut in between, and the resumed run found the account, took it for complete and left
 # the user without a home directory; the installation ended with "successfully
-# installed" (void#56). Nobody has logged in yet, so files from /etc/skel can be written
-# again. SYS_ROOT, PASSWD_FILE and GROUP_FILE are for tests.
+# installed" (void#56). The home directory can be older than the installation (a kept
+# @home): only what is missing or empty is written, and only that changes its owner.
+# SYS_ROOT, PASSWD_FILE and GROUP_FILE are for tests.
 _finish_account() {
-    local user="$1" uid gid home mode
+    local user="$1" uid gid home mode owner skel="${SYS_ROOT:-}/etc/skel" name
     IFS=: read -r _ _ uid gid _ home _ < <(awk -F: -v u="${user}" '$1 == u { print; exit }' "${PASSWD_FILE:-/etc/passwd}") || true
     [[ -n "${gid:-}" ]] || return 0
     if ! awk -F: -v g="${gid}" '$3 == g { found = 1 } END { exit !found }' "${GROUP_FILE:-/etc/group}"; then
@@ -294,13 +295,30 @@ _finish_account() {
     fi
     [[ "${home}" == /home/?* ]] || return 0
     home="${SYS_ROOT:-}${home}"
-    # Copying /etc/skel would also give the directory itself the mode of that one
-    mode=$(stat -c %a "${home}" 2>/dev/null) || \
-        mode=$(awk '$1 == "HOME_MODE" { print $2; exit }' "${SYS_ROOT:-}/etc/login.defs" 2>/dev/null) || mode=""
+    # useradd makes the directory with mode 0 as root, and only at the end gives it to the
+    # user with HOME_MODE or what UMASK leaves. So what is there counts only if it is his.
+    read -r owner mode < <(stat -c '%u %a' "${home}" 2>/dev/null || true) || true
+    if [[ "${owner:-}" != "${uid}" || "${mode:-0}" == "0" ]]; then
+        mode=$(awk '$1 == "HOME_MODE" { h = $2 } $1 == "UMASK" { u = $2 } END { print h, u }' "${SYS_ROOT:-}/etc/login.defs" 2>/dev/null) || mode=""
+        if [[ "${mode}" =~ ^([0-7]+)\  ]]; then mode="${BASH_REMATCH[1]}"
+        elif [[ "${mode}" =~ ^\ ([0-7]+)$ ]]; then mode=$(printf '%o' $(( 0777 & ~8#${BASH_REMATCH[1]} )))
+        else mode=755; fi
+    fi
     try "Creating ${home}" mkdir -p "${home}"
-    try "Filling ${home}" cp -a "${SYS_ROOT:-}/etc/skel/." "${home}/"
-    try "Giving ${home} to ${user}" chown -R "${uid}:${gid}" "${home}"
-    try "Setting the mode of ${home}" chmod "${mode:-755}" "${home}"
+    try "Opening ${home}" chmod 700 "${home}"
+    while IFS= read -r -d '' name; do
+        if [[ -d "${skel}/${name}" && ! -L "${skel}/${name}" ]]; then
+            [[ ! -e "${home}/${name}" && ! -L "${home}/${name}" ]] || continue
+            try "Creating ${home}/${name}" mkdir "${home}/${name}"
+        else
+            # -s follows links: one of the user's own stays, wherever it leads
+            [[ ! -L "${home}/${name}" && ! -s "${home}/${name}" ]] || continue
+            try "Copying ${home}/${name}" cp -a "${skel}/${name}" "${home}/${name}"
+        fi
+        try "Giving ${home}/${name} to ${user}" chown -h "${uid}:${gid}" "${home}/${name}"
+    done < <(cd "${skel}" 2>/dev/null && find . -mindepth 1 -print0)
+    try "Giving ${home} to ${user}" chown "${uid}:${gid}" "${home}"
+    try "Setting the mode of ${home}" chmod "${mode}" "${home}"
 }
 
 # system_create_users — Create root password and user account
@@ -348,8 +366,8 @@ system_create_users() {
             # of the system with this name is not ours to take over.
             local uid
             uid=$(id -u "${USERNAME}" 2>/dev/null) || uid=""
-            if [[ "${uid}" =~ ^[0-9]+$ && ${uid} -lt 1000 ]]; then
-                die "'${USERNAME}' is a system account of Void - choose another user name"
+            if [[ "${uid}" =~ ^[0-9]+$ ]] && (( uid < 1000 || uid >= 60000 )); then
+                die "'${USERNAME}' is a system account of Void. Change USERNAME in ${CONFIG_ON_TARGET:-the config} on the new system and run ./install.sh --resume"
             fi
             try "Updating user ${USERNAME}" usermod -G "${groups}" -s /bin/bash "${gecos[@]}" "${USERNAME}"
             _finish_account "${USERNAME}"

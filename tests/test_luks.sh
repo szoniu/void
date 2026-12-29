@@ -321,6 +321,15 @@ _ANS_LUKS=0
 rc=0; ( FILESYSTEM=btrfs BTRFS_SUBVOLUMES="@:/:@snapshots:/.snapshots" ENABLE_SNAPPER=yes _ANS_SNAP=255; _screen_snapshots_prompt || exit 7; exit 0 ) >/dev/null 2>&1 || rc=$?
 assert_eq "Esc on the snapshot question goes back" "7" "${rc}"
 
+# …through the whole screen: back, and nothing is decided
+for _which in SNAP LUKS; do
+    out=$( FILESYSTEM=btrfs PARTITION_SCHEME=auto BTRFS_SUBVOLUMES="@:/:@snapshots:/.snapshots" ENABLE_SNAPPER=yes LUKS_ENABLED=yes _ANS_SNAP=0 _ANS_LUKS=0
+        dialog_radiolist() { echo btrfs; }; eval "_ANS_${_which}=128"; _subvol() { return 0; }
+        eval "$(declare -f dialog_yesno | sed '1s/dialog_yesno/_stub/')"; dialog_yesno() { [[ "$1" != *Subvolumes* ]] || return 0; _stub "$@"; }
+        rc=0; screen_filesystem_select >/dev/null 2>&1 || rc=$?; echo "${rc} ${ENABLE_SNAPPER} ${LUKS_ENABLED}" )
+    assert_eq "Esc on ${_which}: the screen goes back" "${TUI_BACK} yes yes" "${out}"
+done
+
 # a spinning disk: no cron job is ever written for it, so a "yes" would buy
 # nothing and the question must not be asked at all
 # `unset -f` is safe HERE and only here: this file never sources lib/system.sh,

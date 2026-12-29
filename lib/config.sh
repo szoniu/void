@@ -248,6 +248,16 @@ validate_config() {
         fi
     done
 
+    # The rule of useradd, without the leading underscore: Void names its own accounts
+    # that way. Found out only by the users phase, the disk would be erased already.
+    if [[ -n "${USERNAME:-}" ]]; then
+        if [[ ! "${USERNAME}" =~ ^[a-z][a-z0-9_-]{0,31}$ ]]; then
+            errors+=("USERNAME='${USERNAME}' — lowercase letters, digits, underscore and hyphen, a letter first")
+        elif [[ " ${SYSTEM_ACCOUNTS} " == *" ${USERNAME} "* ]]; then
+            errors+=("USERNAME='${USERNAME}' — Void uses this name for a system account")
+        fi
+    fi
+
     # --- Enum validation (only check if non-empty) ---
     if [[ -n "${PARTITION_SCHEME:-}" ]] && \
        [[ "${PARTITION_SCHEME}" != "auto" && "${PARTITION_SCHEME}" != "dual-boot" && "${PARTITION_SCHEME}" != "manual" ]]; then

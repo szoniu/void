@@ -191,6 +191,7 @@ assert_eq "ext4, powrót i preset z btrfs bez układu: domyślny" "[${BTRFS_DEFA
 assert_eq "tryb ręczny na gotowym ext4: układ btrfs z presetu nie zostaje" "ext4 unset" "$(
     FILESYSTEM=btrfs PARTITION_SCHEME=manual ROOT_PARTITION=/dev/x2 BTRFS_SUBVOLUMES="${_own}"; blkid() { echo ext4; }
     screen_filesystem_select >/dev/null 2>&1; echo "${FILESYSTEM} ${BTRFS_SUBVOLUMES-unset}")"
+assert_eq "tryb ręczny: Esc cofa i niczego nie zmienia, nie znaczy 'bez subwolumenów'" "btrfs [${_own}]" "$(SCHEME=manual _fs "${_own}" 255)"
 assert_eq "można wpisać inny" "btrfs [@:/]" "$(_fs "${_own}" 1 "@:/")"
 assert_eq "tryb ręczny na gotowym btrfs: tak samo" "btrfs [${_own}]" "$(SCHEME=manual _fs "${_own}" 0)"
 assert_eq "tryb ręczny, bez subwolumenów" "btrfs []" "$(SCHEME=manual _fs "${_own}" 1)"
@@ -287,6 +288,9 @@ assert_eq "walidacja przyjmuje polskie znaki" "0" \
 _account() {
     (
         CALLS="${TEST_TMPDIR}/acct"; : > "${CALLS}"
+        # Never the accounts and home directories of the machine this runs on
+        SYS_ROOT="${TEST_TMPDIR}/acct-root" PASSWD_FILE="${TEST_TMPDIR}/acct-passwd" GROUP_FILE="${TEST_TMPDIR}/acct-group"
+        : > "${PASSWD_FILE}"; : > "${GROUP_FILE}"
         local exists="$1"
         id() { [[ "${exists}" -eq 1 ]]; }
         getent() { :; }

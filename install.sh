@@ -350,6 +350,8 @@ _do_chroot_phases() {
         checkpoint_set "networking"
     else
         einfo "Skipping networking (checkpoint reached)"
+        # Wi-Fi set up only for this --resume has to get into the system all the same
+        [[ "${DRY_RUN:-0}" == "1" ]] || _install_staged_wifi_profile
     fi
 
     # Phase 10: Bootloader
@@ -574,8 +576,13 @@ preflight_checks() {
 offer_network() {
     local _
     if [[ "${NON_INTERACTIVE}" == "1" || "${DRY_RUN}" == "1" ]]; then return 0; fi
+    { true >/dev/tty; } 2>/dev/null || return 0    # nobody to ask
+    # A cable with no working name server is a network, too
+    ensure_dns
     for _ in 1 2 3; do
         if screen_wifi_config; then return 0; fi
+        # Without a card there is nothing to try again
+        [[ -n "$(_wifi_list_interfaces)" ]] || return 0
     done
 }
 
