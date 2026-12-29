@@ -65,7 +65,8 @@ journal_is_empty() {
         return
     fi
     mount_untouched "$1" "" "$3" || return 1
-    release_untouched "$3" || true
+    # Still open from the look before, it was not asked anything
+    release_untouched "$3"
 }
 
 # release_untouched <dir> — Unmount it and let the device be written to again
@@ -395,7 +396,8 @@ checkpoint_settle() {
     sync -f "${CHECKPOINT_DIR}" 2>/dev/null || sync
     # Only a mounted target: fsfreeze takes any directory and freezes what it lies on.
     # Ctrl+C must not come in between, everything would hang.
-    if [[ "${FILESYSTEM:-}" == "xfs" ]] && mountpoint -q "${MOUNTPOINT}" 2>/dev/null; then
+    # By the filesystem that is there: in the manual scheme the config can be wrong.
+    if mountpoint -q "${MOUNTPOINT}" 2>/dev/null && [[ "$(findmnt -nro FSTYPE "${MOUNTPOINT}" 2>/dev/null | tail -1)" == "xfs" ]]; then
         ( trap '' INT TERM HUP; if fsfreeze -f "${MOUNTPOINT}" 2>/dev/null; then fsfreeze -u "${MOUNTPOINT}"; fi ) || \
             die "Cannot thaw ${MOUNTPOINT}: fsfreeze -u ${MOUNTPOINT}"
     fi
