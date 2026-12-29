@@ -727,9 +727,9 @@ detect_installed_oses() {
                 ;;
             btrfs)
                 _detect_linux_on_partition "${part}" "${fstype}" ""
-                if [[ -z "${DETECTED_OSES[${part}]:-}" ]]; then
-                    _detect_linux_on_partition "${part}" "${fstype}" "subvolid=5"
-                fi
+                # Always: with one system found there can be another next to it, and the
+                # user has to read the names of all that would be erased
+                _detect_linux_on_partition "${part}" "${fstype}" "subvolid=5"
                 ;;
             ntfs)
                 _detect_ntfs_on_partition "${part}"
@@ -787,6 +787,24 @@ _os_releases() {
     return "${rc}"
 }
 
+# _os_name <directory> <file> — PRETTY_NAME from the os-release found there, or nothing
+#
+# Only from below that directory: a link in it can lead into the running system, whose
+# name would then stand for the one on the disk. And as text one can show: somebody else
+# has written it.
+_os_name() {
+    local base path="$1/$2" to name
+    base=$(readlink -f "$1") || return 0
+    if [[ -L "${path}" ]]; then
+        to=$(readlink "${path}") || return 0
+        if [[ "${to}" == /* ]]; then path="$1/${2%etc/os-release}${to}"; fi
+    fi
+    path=$(readlink -f "${path}") || return 0
+    [[ "${path}" == "${base%/}/"* && -f "${path}" ]] || return 0
+    name=$(head -c 65536 "${path}" 2>/dev/null | sed -n 's/^PRETTY_NAME="\?\([^"]*\)"\?$/\1/p' | head -1 | tr -d '[:cntrl:]\\|') || true
+    printf '%s' "${name:0:80}"
+}
+
 # _detect_linux_on_partition <partition> <fstype> [mount option] — Find /etc/os-release
 #
 # What cannot be read, or can be in the journal only, is noted as unreadable: "nothing
@@ -812,14 +830,11 @@ _detect_linux_on_partition() {
         needs_umount=1
     fi
 
+    names="${DETECTED_OSES[${part}]:-}"    # from the first look at a btrfs
     files=$(_os_releases "${tmp_mount}" "${depth}") || unclear=1
     while IFS= read -r file; do
         [[ -n "${file}" ]] || continue
-        name=""
-        # A file, and not a whole disk of it: what is there was written by somebody else
-        if [[ -f "${tmp_mount}/${file}" ]]; then
-            name=$(head -c 65536 "${tmp_mount}/${file}" 2>/dev/null | sed -n 's/^PRETTY_NAME="\?\([^"]*\)"\?$/\1/p' | head -1) || true
-        fi
+        name=$(_os_name "${tmp_mount}" "${file}")
         # Without a name (cut off by a crash, a link that leads nowhere from here) it is a
         # system all the same. This is what os-prober calls it: _verify_grub_config looks
         # for the first word in the menu.
