@@ -131,6 +131,7 @@ assert_eq "wizard, another disk: a new installation without the old checkpoints"
 _shows='RESUME_UNREADABLE=/dev/sda7; dialog_msgbox() { echo "BOX $2"; };'
 assert_contains "a partition that cannot be mounted is named before going on" "cannot be mounted: /dev/sda7" "$(_main 0 /dev/sdb2 "${_shows}" | grep BOX)"
 assert_contains "…also when the config is worked out" "cannot be mounted: /dev/sda7" "$(_main 1 /dev/sdb2 "${_shows}" | grep BOX)"
+assert_contains "…or filled in with the wizard" "cannot be mounted: /dev/sda7" "$(INFER_FAILS=1 _main 1 /dev/sdb2 "${_shows}" | grep BOX)"
 # Without root every mount fails, and the answer was "nothing found"
 out=$(ROOT=false _main 2 "")
 assert_contains "not root: said before anything is looked for" "as root" "${out}"

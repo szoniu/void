@@ -223,10 +223,20 @@ assert_eq "…and the dual-boot plan is told whose files those are" "/dev/x2" \
         mkdir -p "${MOUNTPOINT}${CHECKPOINT_DIR_SUFFIX}"; touch "${MOUNTPOINT}${CHECKPOINT_DIR_SUFFIX}/disks"
         _mounted_root_device() { echo /dev/x2; }; whole_disk_of() { echo /dev/x; }; dialog_yesno() { return 1; }
         _detect_and_handle_resume >/dev/null 2>&1 || true; echo "${_DECLINED_ROOT}" ))"
+# The wizard has just asked for ERASE on that disk; --install asks nothing at all, and SSH
+# lost at the very end leaves a finished system mounted
 assert_eq "a finished system mounted there is not progress: no question" "FORMAT mount rootfs chroot" \
-    "$(LEFT_CPS="preflight disks rootfs_extract finalize chroot" _go install "" "" root yes LEFT=/dev/x2)"
-assert_eq "…also when the config names it: not a success after doing nothing" "FORMAT mount rootfs chroot" \
-    "$(LEFT_CPS="preflight disks rootfs_extract finalize chroot" _go install "" "${R}" root yes LEFT="${R}")"
+    "$(LEFT_CPS="preflight disks rootfs_extract finalize chroot" _go full "" "" root yes LEFT=/dev/x2)"
+assert_eq "--install once more by mistake: stop, not FORMAT" "STOP" "$(LEFT_CPS="disks finalize" _go install "" "" root yes LEFT=/dev/x2)"
+assert_contains "…with a reason" "holds a finished system" "$(cat "${T}/err")"
+assert_eq "…also when the config names it: not a success after doing nothing" "STOP" \
+    "$(LEFT_CPS="preflight disks rootfs_extract finalize chroot" _go install "" "${R}" root yes LEFT="${R}" NON_INTERACTIVE=1)"
+assert_eq "one finished by an older installer is left as it is" "disks" \
+    "$( MODE=full TARGET_DISK=/dev/x ROOT_PARTITION="" CHECKPOINT_DIR="${T}/none"; rm -rf "${MOUNTPOINT}"
+        mkdir -p "${MOUNTPOINT}${CHECKPOINT_DIR_SUFFIX}" "${MOUNTPOINT}${MOUNTPOINT}${CHECKPOINT_DIR_SUFFIX}"
+        touch "${MOUNTPOINT}${CHECKPOINT_DIR_SUFFIX}/disks" "${MOUNTPOINT}${MOUNTPOINT}${CHECKPOINT_DIR_SUFFIX}/finalize"
+        _mounted_root_device() { echo /dev/x2; }; whole_disk_of() { echo /dev/x; }
+        _adopt_mounted_progress >/dev/null 2>&1 && echo adopted; command ls "${MOUNTPOINT}${CHECKPOINT_DIR_SUFFIX}" )"
 assert_eq "one that did not get to the disk leaves the checkpoints where they were" "${T}/cp" \
     "$( MODE=install TARGET_DISK=/dev/x ROOT_PARTITION="" CHECKPOINT_DIR="${T}/cp"; rm -rf "${MOUNTPOINT}"
         mkdir -p "${MOUNTPOINT}${CHECKPOINT_DIR_SUFFIX}"; touch "${MOUNTPOINT}${CHECKPOINT_DIR_SUFFIX}/preflight"

@@ -565,21 +565,25 @@ _is_btrfs_subvolume() {
 # _btrfs_layout_on_disk — Subvolumes of partition $1 as "name:mount point:..."
 #
 # Where they are mounted is known for those named in $2 (the answer given in the
-# wizard) and for the default layout. The second line of the output names the others:
+# wizard) and for the default layout. The names of the others follow, one per line:
 # left out without a word, their files would be missing from the finished system.
 _btrfs_layout_on_disk() {
-    local mp idx layout="" others="" dir
-    local -a pairs
-    IFS=':' read -ra pairs <<< "${2:+$2:}${BTRFS_DEFAULT_SUBVOLUMES}"
+    local mp idx known layout="" dir
+    local -a pairs others=()
     mp=$(mktemp -d "${TMPDIR:-/tmp}/void-resume.XXXXXX") || return 1
     if mount -o ro,subvolid=5 "$1" "${mp}" 2>/dev/null; then
-        for (( idx = 0; idx < ${#pairs[@]}; idx += 2 )); do
-            if [[ -n "${pairs[idx]}" && -d "${mp}/${pairs[idx]}" && ":${layout}:" != *":${pairs[idx]}:"* ]]; then
-                layout+="${layout:+:}${pairs[idx]}:${pairs[idx + 1]:-/${pairs[idx]#@}}"
-            fi
+        # One after the other: an answer without its last mount point must not shift
+        # the pairs of the default layout
+        for known in "$2" "${BTRFS_DEFAULT_SUBVOLUMES}"; do
+            IFS=':' read -ra pairs <<< "${known}"
+            for (( idx = 0; idx < ${#pairs[@]}; idx += 2 )); do
+                if [[ -n "${pairs[idx]}" && -d "${mp}/${pairs[idx]}" && ":${layout}:" != *":${pairs[idx]}:"* ]]; then
+                    layout+="${layout:+:}${pairs[idx]}:${pairs[idx + 1]:-/${pairs[idx]#@}}"
+                fi
+            done
         done
         for dir in "${mp}"/* "${mp}"/.[!.]*; do
-            if [[ ":${layout}:" != *":${dir##*/}:"* ]] && _is_btrfs_subvolume "${dir}"; then others+="${others:+ }${dir##*/}"; fi
+            if [[ ":${layout}:" != *":${dir##*/}:"* ]] && _is_btrfs_subvolume "${dir}"; then others+=("${dir##*/}"); fi
         done
         umount "${mp}" 2>/dev/null || umount -l "${mp}" 2>/dev/null || true
     else
@@ -589,23 +593,54 @@ _btrfs_layout_on_disk() {
     fi
     rmdir "${mp}" 2>/dev/null || true
     # Without @ the root is the top level, and what lies in it is its own business
-    if [[ ":${layout}:" != *":@:"* ]]; then others=""; fi
-    printf '%s\n%s\n' "${layout}" "${others}"
+    if [[ ":${layout}:" != *":@:"* ]]; then others=(); fi
+    printf '%s\n' "${layout}" "${others[@]}"
+}
+
+# _btrfs_parents_first — A layout in the order it can be mounted in
+# With /home/docs before /home, the second one would cover the first.
+_btrfs_parents_first() {
+    local idx
+    local -a pairs
+    IFS=':' read -ra pairs <<< "$1"
+    for (( idx = 0; idx < ${#pairs[@]}; idx += 2 )); do
+        printf '%s:%s\n' "${pairs[idx]}" "${pairs[idx + 1]:-}"
+    done | LC_ALL=C sort -t: -k2,2 | paste -sd: -
+}
+
+# _ask_subvolume_mount — Where does subvolume $1 belong? $2 — the layout so far
+# Prints nothing when it is not part of this installation. Returns 1 on Cancel.
+_ask_subvolume_mount() {
+    local where
+    while true; do
+        where=$(dialog_inputbox "Subvolume $1" \
+            "${RESUME_FOUND_PARTITION} has a subvolume '$1', and it is not known\nwhere it is mounted.\n\nEnter the mount point, for example /srv.\n\nEmpty = it is not part of this installation, leave it alone." "") || return 1
+        if [[ -z "${where}" ]]; then return 0; fi
+        if [[ "${where}" =~ ^/[A-Za-z0-9._/-]+$ && ":$2:" != *":${where}:"* ]]; then echo "${where}"; return 0; fi
+        dialog_msgbox "Not a Mount Point" \
+            "'${where}' is not a path like /srv, or another subvolume\nis mounted there." || true
+    done
 }
 
 # resume_keep_layout — What is on the disk decides, not what the wizard asked
 # The filesystem screens know nothing about an existing installation.
-# Returns 1 when the user wants to go back and fill in what the disk does not say.
+# Returns 1 when the user wants to go back.
 resume_keep_layout() {
     # "Swap partition" chosen in the wizard means the one that is there: nothing is
-    # partitioned any more, and without a name the system was left without swap
+    # partitioned any more, and without a name the system was left without swap. Next
+    # to another system it can be theirs, so there it takes a "yes".
     if [[ "${SWAP_TYPE:-}" == "partition" && -z "${SWAP_PARTITION:-}" ]]; then
-        if ! SWAP_PARTITION=$(_swap_next_to_root); then
-            SWAP_PARTITION="" SWAP_TYPE="none"
+        local swap
+        if swap=$(_swap_next_to_root) && { [[ "${PARTITION_SCHEME:-auto}" == "auto" ]] || \
+            dialog_yesno "Swap Partition" \
+                "${swap} is the only swap partition on $(resume_disk).\nAnother system on this disk may be using it.\n\nUse it for Void as well?" "defaultno"; }; then
+            SWAP_PARTITION="${swap}"
+        else
+            SWAP_PARTITION="" SWAP_TYPE="none" SWAP_SIZE_MIB=""
             dialog_msgbox "No Swap Partition" \
-                "There is no single swap partition on $(resume_disk), and none will\nbe created now. The installation goes on without swap; to have it,\ngo back and choose zram or a file." || true
+                "No partition will be created now, and there is none on\n$(resume_disk) to use for swap. The installation goes on without it;\nto have swap, go back and choose zram or a file." || true
         fi
-        export SWAP_PARTITION SWAP_TYPE
+        export SWAP_PARTITION SWAP_TYPE SWAP_SIZE_MIB
     fi
 
     FILESYSTEM="${RESUME_FOUND_FSTYPE}"
@@ -617,18 +652,19 @@ resume_keep_layout() {
     luks_from_mapping "${RESUME_FOUND_PARTITION}" || LUKS_ALLOW_DISCARDS="no"
 
     if [[ "${FILESYSTEM}" == "btrfs" ]]; then
-        local answer="${BTRFS_SUBVOLUMES:-}" layout others
+        local answer="${BTRFS_SUBVOLUMES:-}" layout name where
+        local -a found
         resume_recall BTRFS_SUBVOLUMES
         if [[ -z "${BTRFS_SUBVOLUMES+x}" ]]; then
             layout=$(_btrfs_layout_on_disk "${RESUME_FOUND_PARTITION}" "${answer}") || \
                 die "Cannot read the subvolumes of ${RESUME_FOUND_PARTITION}. Nothing was changed."
-            { read -r BTRFS_SUBVOLUMES; read -r others; } <<< "${layout}" || true
-            # They can also belong to another system on the same btrfs
-            if [[ -n "${others}" ]] && dialog_yesno "Unknown Subvolumes" \
-                "${RESUME_FOUND_PARTITION} has subvolumes and it is not known where\nthey are mounted:\n\n  ${others// /\\n  }\n\nGo back to add them on the filesystem screen (name:mount point)?\n\nNo = they are not part of this installation, leave them alone."; then
-                BTRFS_SUBVOLUMES="${answer}"
-                return 1
-            fi
+            readarray -t found <<< "${layout}"
+            export BTRFS_SUBVOLUMES="${found[0]}"
+            for name in "${found[@]:1}"; do
+                where=$(_ask_subvolume_mount "${name}" "${BTRFS_SUBVOLUMES}") || return 1
+                if [[ -n "${where}" ]]; then BTRFS_SUBVOLUMES+=":${name}:${where}"; fi
+            done
+            BTRFS_SUBVOLUMES=$(_btrfs_parents_first "${BTRFS_SUBVOLUMES}")
         fi
     else
         unset BTRFS_SUBVOLUMES

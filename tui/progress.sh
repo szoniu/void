@@ -69,11 +69,20 @@ _adopt_mounted_progress() {
     else
         same_device "$(whole_disk_of "${mounted}")" "${TARGET_DISK:-}" || return 1
     fi
-    checkpoint_adopt_nested "${MOUNTPOINT}" "${dir}" || return 1
     # A finished system mounted there is not progress: every phase counted as done and
-    # the run ended with "successfully installed" after doing nothing. Checkpoints from
-    # before the disks phase are none either.
-    if [[ -e "${dir}/chroot" || -e "${dir}/finalize" ]]; then return 1; fi
+    # the run ended with "successfully installed" after doing nothing. In the wizard its
+    # disk was chosen and ERASE typed. --install asks nothing, and a connection lost at
+    # the very end is enough to leave a finished system mounted: it must not be erased.
+    local place
+    for place in "${dir}" "${MOUNTPOINT}${dir}"; do     # the second: see checkpoint_adopt_nested
+        [[ -e "${place}/chroot" || -e "${place}/finalize" ]] || continue
+        if [[ "${MODE:-}" == "install" ]]; then
+            die "${MOUNTPOINT} holds a finished system (${mounted}), and this configuration would install over it. Nothing was changed. The system is ready: unmount it (umount -R ${MOUNTPOINT}) and reboot. To install over it all the same, unmount it and run --install again."
+        fi
+        return 1
+    done
+    checkpoint_adopt_nested "${MOUNTPOINT}" "${dir}" || return 1
+    # Checkpoints from before the disks phase are no progress either
     local plain="${CHECKPOINT_DIR}"
     CHECKPOINT_DIR="${dir}"
     if ! _past_disks_phase; then CHECKPOINT_DIR="${plain}"; return 1; fi

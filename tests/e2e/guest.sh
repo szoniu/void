@@ -108,14 +108,16 @@ ok "installed with a subvolume of the user's own" 0 "$(step _own_layout)"; _unpl
 # The config is lost and there is no fstab yet; the filesystem screen has said $1
 _layout() {
     NON_INTERACTIVE=0; try_resume_from_disk; unset BTRFS_SUBVOLUMES; resume_remember; BTRFS_SUBVOLUMES="$1"
-    dialog_yesno() { printf '%b\n' "ASKED $2"; }
+    dialog_inputbox() { echo "ASKED $1" >&2; echo "${ANSWER}"; }
     rc=0; resume_keep_layout || rc=$?; echo "LAYOUT ${rc} ${BTRFS_SUBVOLUMES}"
 }
+ANSWER=/home/games
 ok "not named on the screen" 0 "$(step _layout "@:/:@home:/home")"
-has "…it is asked about, by its real name" $'where\nthey are mounted:\n\n  @games\n\n' "$(cat "${T}/step")"
-has "…and the wizard goes back" "LAYOUT 1 @:/:@home:/home" "$(cat "${T}/step")"
-ok "named there" 0 "$(step _layout "@:/:@games:/games")"
-has "…all of them are mounted again" "LAYOUT 0 @:/:@games:/games:@home:/home:@snapshots:/.snapshots" "$(cat "${T}/step")"; _unplug
+ok "…it is asked about, by its real name, and nothing else is" "ASKED Subvolume @games" "$(grep ASKED "${T}/step")"
+has "…and mounted after the one it is in" "LAYOUT 0 @:/:@snapshots:/.snapshots:@home:/home:@games:/home/games" "$(cat "${T}/step")"
+ANSWER=""
+ok "the user says it belongs to another system" 0 "$(step _layout "@:/:@home:/home")"
+has "…left alone" "LAYOUT 0 @:/:@snapshots:/.snapshots:@home:/home" "$(cat "${T}/step")"; _unplug
 
 echo "=== A finished system is not progress (void#55) ==="
 ok "an installation" 0 "$(step _auto "${TARGET}" ext4)"; _unplug

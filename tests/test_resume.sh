@@ -461,23 +461,29 @@ assert_eq "layout known from fstab: kept" "btrfs [@:/:@snapshots:/.snapshots] sn
 
 # A subvolume is told by its inode number; here by a file in it
 _is_btrfs_subvolume() { [[ -e "$1/.subvolume" ]]; }
-# _own <answer of the filesystem screen> [leave] — @, @home, the user's own @opt and a plain directory
+# _own <answer of the filesystem screen> <answers to "where is it mounted?"...> — on the
+# disk: @, @home, the user's own @opt and a plain directory. "cancel" is Cancel.
 _own() {
     (
         _reset; _moved; mkdir -p "${DEV}/sdb2/@" "${DEV}/sdb2/@home" "${DEV}/sdb2/${OWN:-@opt}" "${DEV}/sdb2/plain"; touch "${DEV}/sdb2/${OWN:-@opt}/.subvolume"
-        RESUME_FOUND_PARTITION=/dev/sdb2 RESUME_FOUND_FSTYPE=btrfs; unset BTRFS_SUBVOLUMES; resume_remember; BTRFS_SUBVOLUMES="$1"; : > "${T}/said"
-        leave="${2:-}"; dialog_yesno() { printf '%b\n' "$2" > "${T}/said"; [[ -z "${leave}" ]]; }
+        RESUME_FOUND_PARTITION=/dev/sdb2 RESUME_FOUND_FSTYPE=btrfs; unset BTRFS_SUBVOLUMES; resume_remember; BTRFS_SUBVOLUMES="$1"; shift
+        : > "${T}/said"; printf '%s\n' "$@" > "${T}/answers"; dialog_msgbox() { :; }
+        dialog_inputbox() { echo "$1" >> "${T}/said"; local a; a=$(head -1 "${T}/answers"); sed -i 1d "${T}/answers"; [[ "${a}" != cancel ]] || return 1; echo "${a}"; }
         rc=0; resume_keep_layout >/dev/null 2>&1 || rc=$?; echo "${rc} ${BTRFS_SUBVOLUMES}"
     )
 }
-assert_eq "a subvolume of the user's own is not dropped in silence: back to the screens, with the answer kept" \
-    "1 @:/:@home:/home:@x:/x" "$(_own "@:/:@home:/home:@x:/x")"
-assert_eq "…it is named, a plain directory is not" "1 0" "$(grep -c '^  @opt$' "${T}/said" || true) $(grep -c plain "${T}/said" || true)"
-assert_eq "…also with a hidden name" "1 1" "$(OWN=.x _own "@:/:@home:/home" | cut -c1) $(grep -c '^  [.]x$' "${T}/said" || true)"
-assert_eq "it can belong to another system: left alone when told so" "0 @:/:@home:/home" "$(_own "@:/:@home:/home" leave)"
-assert_eq "named on the screen, it is mounted where the user wants it" "0 @:/:@opt:/opt:@home:/home" "$(_own "@:/:@opt:/opt")"
+assert_eq "a subvolume of the user's own is not dropped in silence: where is it mounted?" "0 @:/:@home:/home:@opt:/opt" "$(_own "@:/:@home:/home" /opt)"
+assert_eq "…it is named, a plain directory is not" "Subvolume @opt" "$(cat "${T}/said")"
+assert_eq "…also with a hidden name, or one with a space" "Subvolume .x Subvolume my data" \
+    "$(OWN=.x _own "" "" >/dev/null; cat "${T}/said" | paste -sd' ') $(OWN="my data" _own "" "" >/dev/null; cat "${T}/said")"
+assert_eq "it can belong to another system: no answer leaves it alone" "0 @:/:@home:/home" "$(_own "@:/:@home:/home" "")"
+assert_eq "not a path, or a place that is taken: asked again" "0 @:/:@home:/home:@opt:/srv 3" "$(_own "" "opt" "/home" "/srv") $(grep -c . "${T}/said")"
+assert_eq "Cancel goes back, and what is known stays" "1 @:/:@home:/home" "$(_own "@:/:@home:/home" cancel)"
+assert_eq "named on the screen, it is mounted where the user wants it" "0 @:/:@home:/home:@opt:/opt" "$(_own "@:/:@opt:/opt")"
 assert_eq "a mount point typed in wins over the default one" "0 @:/:@home:/data:@opt:/opt" "$(_own "@:/:@home:/data:@opt:/opt")"
-
+assert_eq "one without a mount point does not shift the others" "0 @:/:@home:/home:@opt:/opt" "$(_own "@:/:@opt")"
+# Mounted the other way round, /home would cover it
+assert_eq "what is inside another one is mounted after it" "0 @:/:@home:/home:@opt:/home/opt" "$(_own "@:/:@opt:/home/opt")"
 assert_eq "back means back: the summary is not shown" "1 " \
     "$( source "${SCRIPT_DIR}/tui/summary.sh"; resuming_in_wizard() { return 0; }; resume_keep_layout() { return 1; }; validate_config() { echo shown >&2; }
         rc=0; out=$(screen_summary 2>&1) || rc=$?; echo "${rc} ${out}" )"
@@ -485,14 +491,16 @@ assert_eq "back means back: the summary is not shown" "1 " \
 # _swap <partitions of the disk...> — "swap partition" chosen in the wizard
 _swap() {
     (
-        _reset; _disk sda "$@"; RESUME_FOUND_PARTITION=/dev/sda2 RESUME_FOUND_FSTYPE=ext4 SWAP_TYPE=partition SWAP_PARTITION=""; unset BTRFS_SUBVOLUMES
-        dialog_msgbox() { :; }
-        resume_keep_layout >/dev/null 2>&1; echo "${SWAP_TYPE}:${SWAP_PARTITION}"
+        _reset; _disk sda "$@"; RESUME_FOUND_PARTITION=/dev/sda2 RESUME_FOUND_FSTYPE=ext4 SWAP_TYPE=partition SWAP_PARTITION="" SWAP_SIZE_MIB=4096; unset BTRFS_SUBVOLUMES
+        PARTITION_SCHEME="${SCHEME:-auto}"; dialog_msgbox() { :; }; dialog_yesno() { [[ "${3:-}" == defaultno && "${SHARE:-}" == yes ]]; }
+        resume_keep_layout >/dev/null 2>&1; echo "${SWAP_TYPE}:${SWAP_PARTITION}${SWAP_SIZE_MIB:+ ${SWAP_SIZE_MIB}}"
     )
 }
-assert_eq "swap partition: the one that is there" "partition:/dev/sda3" "$(_swap sda2:ext4:R1 sda3:swap:S1)"
+assert_eq "swap partition: the one that is there" "partition:/dev/sda3 4096" "$(_swap sda2:ext4:R1 sda3:swap:S1)"
 assert_eq "none there: no swap, and not a promise of one" "none:" "$(_swap sda2:ext4:R1)"
 assert_eq "two: nobody can tell which" "none:" "$(_swap sda2:ext4:R1 sda3:swap:S1 sda4:swap:S2)"
+assert_eq "next to another system it can be theirs: not without asking" "none:" "$(SCHEME=dual-boot _swap sda2:ext4:R1 sda3:swap:S1)"
+assert_eq "…and used when the user says so" "partition:/dev/sda3 4096" "$(SCHEME=dual-boot SHARE=yes _swap sda2:ext4:R1 sda3:swap:S1)"
 # The installer knows no ext3, and the driver of ext4 mounts it
 _reset; _disk sda sda2:ext3:R1; _install sda2 "" 0
 assert_eq "ext3 goes under a name validate_config accepts" "ext4" "$(try_resume_from_disk >/dev/null 2>&1 || true; echo "${RESUME_FOUND_FSTYPE}")"
