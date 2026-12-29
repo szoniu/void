@@ -744,7 +744,7 @@ bash tests/test_preset_wizard.sh  # Preset skip, way back, package list, GECOS, 
 bash tests/shellcheck.sh         # Static analysis / lint (needs shellcheck)
 ```
 
-All tests are standalone — they do not require root or hardware. They use `DRY_RUN=1` and `NON_INTERACTIVE=1`. The full suite is 23 functional files (1179 assertions) + `shellcheck.sh` (lints all 75 `.sh` files; needs `shellcheck` installed).
+All tests are standalone — they do not require root or hardware. They use `DRY_RUN=1` and `NON_INTERACTIVE=1`. The full suite is 23 functional files (1176 assertions) + `shellcheck.sh` (lints all 75 `.sh` files; needs `shellcheck` installed).
 
 Real disks only in a virtual machine: `tests/e2e/vm.sh` (QEMU, live ISO, any number of disks; their order decides who is `/dev/vda`).
 
@@ -757,7 +757,7 @@ tests/e2e/two-disks.sh ext4      # whole installer, power cut, disks swapped, --
 tests/e2e/luks-boot.sh           # encrypted install up to GRUB, then cold starts from the disk (void#53)
 ```
 
-On a host without systemd (void-oneau) QEMU runs in a Docker container: `VM_NAME=vm-void tests/e2e/vm.sh image` once.
+On a host without systemd QEMU runs in a Docker container: `tests/e2e/vm.sh image` once.
 Nothing to install, no membership in the `kvm` group. `VM_DIR`, `VM_NAME` and `SSH_PORT` keep machines of several sessions apart.
 
 ## Known patterns and pitfalls

@@ -21,6 +21,7 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 VM_DIR="${VM_DIR:-${HOME}/vm/void}"
 NAME="${VM_NAME:-vm-void}"
+IMAGE="void-e2e-qemu"        # one for all machines, whatever they are called
 SSH_PORT="${SSH_PORT:-2244}"
 CPUS=4
 GUEST_MEM="4G"
@@ -54,11 +55,11 @@ running() {
 # tool <command...> — a QEMU tool from the host or from the image
 tool() {
     if [[ ${DOCKER} -eq 0 ]]; then "$@"; return; fi
-    docker run --rm --network none --user "$(id -u):$(id -g)" -v "${VM_DIR}:${VM_DIR}" -w "${VM_DIR}" "${NAME}" "$@"
+    docker run --rm --network none --user "$(id -u):$(id -g)" -v "${VM_DIR}:${VM_DIR}" -w "${VM_DIR}" "${IMAGE}" "$@"
 }
 image() {
     [[ ${DOCKER} -eq 1 ]] || die "there is systemd here, QEMU from a package is enough"
-    docker build -q -t "${NAME}" - <<'IMAGE'
+    docker build -q -t "${IMAGE}" - <<'IMAGE'
 FROM docker.io/library/fedora:latest
 RUN dnf -y install --setopt=install_weak_deps=False qemu-system-x86-core qemu-img edk2-ovmf && dnf clean all
 IMAGE
@@ -88,7 +89,7 @@ start() {   # live|disk <disk>...
     [[ -w /dev/kvm || ( ${DOCKER} -eq 1 && -e /dev/kvm ) ]] || die "no access to /dev/kvm"
     [[ $# -gt 0 ]] || die "which disks?"
     cd "${VM_DIR}"
-    if [[ "${mode}" == live || ! -f vars.fd ]]; then tool cat "$(ovmf VARS)" > vars.fd; fi
+    if [[ "${mode}" == live || ! -f vars.fd ]]; then tool cat "$(ovmf VARS)" > vars.new; mv vars.new vars.fd; fi
 
     # shellcheck disable=SC2054  # commas belong to QEMU options
     local -a q=(
@@ -121,7 +122,7 @@ start() {   # live|disk <disk>...
         docker run -d --init --name "${NAME}" -p "127.0.0.1:${SSH_PORT}:${SSH_PORT}" \
             --sysctl net.ipv4.ping_group_range="0 2147483647" --user "$(id -u):$(id -g)" \
             --group-add "$(stat -c %g /dev/kvm)" --device /dev/kvm --cpus "${CPUS}" --cpu-shares 200 \
-            --memory 5g --memory-swap 5g -v "${VM_DIR}:${VM_DIR}" -w "${VM_DIR}" "${NAME}" qemu-system-x86_64 "${q[@]}" >/dev/null
+            --memory 5g --memory-swap 5g -v "${VM_DIR}:${VM_DIR}" -w "${VM_DIR}" "${IMAGE}" qemu-system-x86_64 "${q[@]}" >/dev/null
     else
         systemctl --user reset-failed "${NAME}.service" 2>/dev/null || true
         systemd-run --user --quiet --collect --unit="${NAME}" "${LIMITS[@]}" -- "$(qemu)" "${q[@]}"
@@ -144,7 +145,13 @@ stop() {
         if [[ ${DOCKER} -eq 1 ]]; then docker kill -s KILL "${NAME}" >/dev/null
         else systemctl --user kill -s KILL "${NAME}.service"; fi
     fi
-    for _ in $(seq 1 20); do running || return 0; sleep 0.5; done
+    for _ in $(seq 1 20); do
+        if ! running; then
+            [[ ${DOCKER} -eq 0 ]] || docker rm "${NAME}" >/dev/null 2>&1 || true
+            return 0
+        fi
+        sleep 0.5
+    done
     die "still running"
 }
 

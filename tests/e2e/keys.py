@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
-"""keys.py [-t seconds] [-u regex] -k 'regex=keys'... -- command... — answer dialogs.
+"""keys.py [-t seconds] [-u regex [-d seconds] [-x command]] -k 'regex=keys'... -- command...
+
+Answers dialogs.
 
 Runs a command on a pseudo-terminal and types an answer whenever its text shows
 up. In keys, \\r is Enter and \\e is Esc. Ends when the command does (its exit
-code) or when the -u text appears (0); 124 when the time is up. Prints the output
-without escape sequences.
+code) or when the -u text appears (0); 124 when the time is up. Ending hangs up on the
+command; -x runs a shell command just before that, and -d lets everything go on for a
+while first. Prints the output without escape sequences.
 """
 import argparse
 import os
@@ -13,6 +16,7 @@ import re
 import select
 import signal
 import struct
+import subprocess
 import sys
 import time
 import fcntl
@@ -25,6 +29,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("-t", type=int, default=120)
     ap.add_argument("-u")
+    ap.add_argument("-d", type=float, default=0)
+    ap.add_argument("-x")
     ap.add_argument("-k", action="append", default=[])
     ap.add_argument("command", nargs="+")
     a = ap.parse_args()
@@ -44,7 +50,13 @@ def main():
     # A text box redraws itself with every blink of its cursor: the same text over
     # and over is as good as silence
     recent, changed = [], time.time()
+    found = 0
     while time.time() < end:
+        if found and time.time() - found >= a.d:
+            if a.x:
+                subprocess.run(a.x, shell=True, check=True)
+            code = 0
+            break
         if select.select([fd], [], [], 0.7)[0]:
             try:
                 data = os.read(fd, 65536)
@@ -60,9 +72,10 @@ def main():
             if text.strip():  # not just the echo of our own Enter
                 if text.strip() not in recent:
                     recent, changed, entered = (recent + [text.strip()])[-4:], time.time(), 0
-            if until and until.search(seen):
-                code = 0
-                break
+            if until and not found and until.search(seen):
+                found = time.time()
+            if found:
+                continue
             if time.time() - changed < 1.5:
                 continue
         # Quiet for a moment: the dialog is drawn and waits

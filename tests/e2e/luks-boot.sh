@@ -5,7 +5,7 @@
 # Host side; the machine is vm.sh. The installer runs up to the boot loader, then the
 # machine starts from the disk. OVMF has the serial port among its consoles, so GRUB
 # and the initramfs both ask there. A second disk plays somebody else's system. The
-# last start is with the parameter as it was before the fix.
+# first start is with the parameter as it was before the fix, on a copy of the disk.
 #
 #   luks-boot.sh         all of it
 #   luks-boot.sh boot    only the starts, from the disk installed before
@@ -54,26 +54,34 @@ HOOK
     vm ssh 'sync'; vm stop
 fi
 
-# boot <name> — start from the disk and type the passphrase whenever it is asked for
+# boot <disk> <name> — start from the disk and type the passphrase whenever it is asked for
 boot() {
-    vm disk target other
-    ASKED=$(python3 "${HERE}/serial-boot.py" "${VM_DIR}/serial.sock" "${VM_DIR}/serial.log" "${PASSPHRASE}") || true
+    vm disk "$1" other
+    ASKED=$(python3 "${HERE}/serial-boot.py" "${VM_DIR}/serial.sock" "${VM_DIR}/serial.log" "${PASSPHRASE}") || ASKED+=" (and then nothing came for 300 s)"
     for _ in $(seq 1 60); do vm ssh true 2>/dev/null && break; sleep 2; done
-    cp "${VM_DIR}/serial.log" "${VM_DIR}/serial-$1.log"
+    cp "${VM_DIR}/serial.log" "${VM_DIR}/serial-$2.log"
     check "it starts" "luksboot" "$(vm ssh hostname 2>/dev/null || true)"
+    KEY=$(vm ssh 'tr " " "\n" < /proc/cmdline | grep -E "^(rd.info|rd.luks.key=.*|console=ttyS0.*)$" | sort | paste -sd" "' || true)
     echo "  passphrase asked for: ${ASKED}"
-    echo "  $(vm ssh 'tr " " "\n" < /proc/cmdline | grep rd.luks.key' || true)"
-    PROBED=$(grep -a -o 'Probing /dev/[a-z0-9-]* for' "${VM_DIR}/serial-$1.log" | sort -u | cut -d' ' -f2 | paste -sd' ' -) || true
+    PROBED=$(sed 's/\x1b\[[0-9;?]*[a-zA-Z]//g' "${VM_DIR}/serial-$2.log" | grep -a -o 'Probing /dev/[^ ]* for' | sort -u | cut -d' ' -f2 | paste -sd' ' -) || true
     echo "  looked for the key on: ${PROBED:-no disk}"
 }
-say "Cold start"
-boot new
+TOLD="console=ttyS0,115200 rd.info rd.luks.key=/boot/luks-keyfile"
+
+say "The parameter from before the fix (on a copy of the disk)"
+vm stop; vm copy target target-old
+boot target-old change
+vm ssh "sed -i 's#\(rd.luks.key=[^ :]*\):/#\1#' /etc/default/grub && grub-mkconfig -o /boot/grub/grub.cfg && sync" >/dev/null 2>&1; vm stop
+boot target-old old
+check "the old parameter is in use, and dracut tells what it does" "${TOLD}" "${KEY}"
+# Also proof that the check below can see it
+check "the disk of the other system is looked into" "yes" "$([[ "${PROBED}" == */dev/vdb* ]] && echo yes || echo no)"
+vm stop
+
+say "Cold start as installed"
+boot target new
+check "the parameter with :/ is in use" "${TOLD}:/" "${KEY}"
 check "GRUB asks, the initramfs does not" "grub" "${ASKED}"
 check "no disk is mounted to look for the key" "" "${PROBED}"
-
-say "The same system with the parameter from before the fix"
-vm ssh "sed -i 's#\(rd.luks.key=[^ :]*\):/#\1#' /etc/default/grub && grub-mkconfig -o /boot/grub/grub.cfg && sync" >/dev/null 2>&1; vm stop
-boot old
-echo "  (for comparison, not a check)"
 vm stop
 if [[ ${BAD} -eq 0 ]]; then echo "ALL PASSED"; else echo "FAILED"; exit 1; fi

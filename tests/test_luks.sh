@@ -666,7 +666,7 @@ if [[ -r "${_keydev}" ]]; then
         source <(sed "s|/etc/udev/rules.d|${_kd}|; s|/tmp/luks.keys|${_kd}/luks.keys|" "${_keydev}")
     )
     assert_eq "dracut reads it as a key in the initramfs" "*:/:${LUKS_KEYFILE_TARGET}" "$(cat "${_kd}/luks.keys" 2>/dev/null || true)"
-    assert_eq "…and probes no device for it" "0" "$(grep -c 'probe-keydev' "${_kd}/65-luks-keydev.rules" || true)"
+    assert_eq "…and probes no device for it" "0" "$(cat "${_kd}/65-luks-keydev.rules" 2>/dev/null | grep -c 'probe-keydev' || true)"
     rm -rf "${_kd}"
 else
     echo "  SKIP: dracut is not installed here — its parser was not asked"

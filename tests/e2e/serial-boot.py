@@ -28,7 +28,7 @@ def main():
                 pass
         except BlockingIOError:
             pass
-        buf += re.sub(rb"\x1b\[[0-9;?]*[A-Za-z]", b"", out.read())
+        buf = re.sub(rb"\x1b\[[0-9;?]*[A-Za-z]", b"", buf + out.read())
         m = ASKS.search(buf)
         if m:
             asked.append("grub" if m.group(1).startswith(b"Enter") else "initramfs")
