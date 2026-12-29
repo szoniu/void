@@ -376,6 +376,19 @@ _keep_resumed_disk() {
     fi
     PARTITION_SCHEME="${PARTITION_SCHEME:-auto}"
     export ROOT_PARTITION PARTITION_SCHEME ESP_PARTITION
+    scheme_from_neighbours
+
+    # Known from fstab: a preset must not turn it into something else. Not known, but
+    # this disk was divided by the auto scheme: a swap partition on it was asked for.
+    if [[ -n "${_RESUME_REMEMBERED[SWAP_TYPE]:-}" ]]; then
+        resume_recall SWAP_TYPE SWAP_SIZE_MIB
+    elif [[ -z "${SWAP_TYPE:-}${SWAP_PARTITION:-}" && "${PARTITION_SCHEME}" == "auto" ]]; then
+        local swap
+        if swap=$(_swap_next_to_root); then
+            SWAP_TYPE="partition" SWAP_PARTITION="${swap}"
+            export SWAP_TYPE SWAP_PARTITION
+        fi
+    fi
 
     dialog_msgbox "Resuming" \
         "The interrupted installation on ${disk} will be continued.\n\n\

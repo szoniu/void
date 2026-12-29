@@ -70,7 +70,11 @@ _go() {
             # The real one unmounts what was left there; this is where it goes
             if [[ -n "${LEFT}" ]]; then rm -rf "${T}/old"; mv "${MOUNTPOINT}" "${T}/old"; mkdir "${MOUNTPOINT}"; LEFT=""; fi
         }
-        mount_filesystems() { _t mount; }
+        # APPEARS: checkpoints that lie on the partition and show up once it is mounted
+        mount_filesystems() {
+            _t mount
+            for c in ${APPEARS:-}; do mkdir -p "${MOUNTPOINT}${CHECKPOINT_DIR_SUFFIX}"; touch "${MOUNTPOINT}${CHECKPOINT_DIR_SUFFIX}/${c}"; done
+        }
         lsblk() { case "$*" in "-nsrpo NAME,TYPE /dev/x"*) echo "/dev/x disk" ;; "-nsrpo NAME,TYPE"*) echo "/dev/y disk" ;; esac; }
         _mounted_root_device() {
             if [[ -n "${LEFT}" ]]; then echo "${LEFT}"; return 0; fi
@@ -219,6 +223,39 @@ assert_eq "…and the dual-boot plan is told whose files those are" "/dev/x2" \
         mkdir -p "${MOUNTPOINT}${CHECKPOINT_DIR_SUFFIX}"; touch "${MOUNTPOINT}${CHECKPOINT_DIR_SUFFIX}/disks"
         _mounted_root_device() { echo /dev/x2; }; whole_disk_of() { echo /dev/x; }; dialog_yesno() { return 1; }
         _detect_and_handle_resume >/dev/null 2>&1 || true; echo "${_DECLINED_ROOT}" ))"
+# The wizard has just asked for ERASE on that disk; --install asks nothing at all, and SSH
+# lost at the very end leaves a finished system mounted
+assert_eq "a finished system mounted there is not progress: no question" "FORMAT mount rootfs chroot" \
+    "$(LEFT_CPS="preflight disks rootfs_extract finalize chroot" _go full "" "" root yes LEFT=/dev/x2)"
+assert_eq "--install once more by mistake: stop, not FORMAT" "STOP" "$(LEFT_CPS="disks finalize" _go install "" "" root yes LEFT=/dev/x2)"
+assert_contains "…with a reason" "holds a finished system" "$(cat "${T}/err")"
+assert_eq "…also when the config names it: not a success after doing nothing" "STOP" \
+    "$(LEFT_CPS="preflight disks rootfs_extract finalize chroot" _go install "" "${R}" root yes LEFT="${R}" NON_INTERACTIVE=1)"
+assert_eq "one finished by an older installer is left as it is" "disks" \
+    "$( MODE=full TARGET_DISK=/dev/x ROOT_PARTITION="" CHECKPOINT_DIR="${T}/none"; rm -rf "${MOUNTPOINT}"
+        mkdir -p "${MOUNTPOINT}${CHECKPOINT_DIR_SUFFIX}" "${MOUNTPOINT}${MOUNTPOINT}${CHECKPOINT_DIR_SUFFIX}"
+        touch "${MOUNTPOINT}${CHECKPOINT_DIR_SUFFIX}/disks" "${MOUNTPOINT}${MOUNTPOINT}${CHECKPOINT_DIR_SUFFIX}/finalize"
+        _mounted_root_device() { echo /dev/x2; }; whole_disk_of() { echo /dev/x; }
+        _adopt_mounted_progress >/dev/null 2>&1 && echo adopted; command ls "${MOUNTPOINT}${CHECKPOINT_DIR_SUFFIX}" )"
+assert_eq "one that did not get to the disk leaves the checkpoints where they were" "${T}/cp" \
+    "$( MODE=install TARGET_DISK=/dev/x ROOT_PARTITION="" CHECKPOINT_DIR="${T}/cp"; rm -rf "${MOUNTPOINT}"
+        mkdir -p "${MOUNTPOINT}${CHECKPOINT_DIR_SUFFIX}"; touch "${MOUNTPOINT}${CHECKPOINT_DIR_SUFFIX}/preflight"
+        _mounted_root_device() { echo /dev/x2; }; whole_disk_of() { echo /dev/x; }
+        _detect_and_handle_resume >/dev/null 2>&1 || true; echo "${CHECKPOINT_DIR}" )"
+# The manual scheme formats nothing. Checkpoints that are on the partition count as our
+# own once it is mounted: every phase was skipped and the result was "successfully installed".
+_used() {
+    (
+        with_installed_root() { local d="${T}/used"; rm -rf "${d}"; mkdir -p "${d}${CHECKPOINT_DIR_SUFFIX}"; local c; for c in ${HAS}; do touch "${d}${CHECKPOINT_DIR_SUFFIX}/${c}"; done; "${@:3}" "${d}"; }
+        if [[ "${1:-manual}" == manual ]]; then APPEARS="${HAS}"; fi
+        _go install "" "${R}" root yes PARTITION_SCHEME="${1:-manual}"
+    )
+}
+assert_eq "manual scheme, a finished system on the root partition: stop" "STOP" "$(HAS="disks finalize chroot" _used)"
+assert_contains "…with a reason" "format the partition" "$(cat "${T}/err")"
+assert_eq "…an interrupted one: the same, --resume is for that" "STOP" "$(HAS="disks users" _used)"
+assert_eq "…a clean one: goes on" "FORMAT mount rootfs chroot" "$(HAS="" _used)"
+assert_eq "the other schemes format it, so it does not matter" "FORMAT mount rootfs chroot" "$(HAS="disks finalize chroot" _used dual-boot)"
 # Another disk is chosen now. Nobody asks about the old one and nothing on it is
 # touched, so --resume can still find it.
 assert_eq "left mounted from another disk: no question" "FORMAT mount rootfs chroot" "$(_go full "" "" root no LEFT=/dev/y2)"

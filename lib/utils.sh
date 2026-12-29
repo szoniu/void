@@ -428,7 +428,10 @@ mounts_of() {
 
 # same_device — do two paths name the same device?
 same_device() {
-    [[ -n "$1" && -n "$2" && "$(readlink -f "$1" 2>/dev/null)" == "$(readlink -f "$2" 2>/dev/null)" ]]
+    local first
+    # A path that leads nowhere is not the same device as another such path
+    first=$(readlink -f "$1" 2>/dev/null) || return 1
+    [[ "${first}" == "$(readlink -f "$2" 2>/dev/null)" ]]
 }
 
 # disk_problem — Why disk $1 cannot be used by scheme $2 (prints nothing when it can)
@@ -776,11 +779,14 @@ _infer_swap_type() {
         return 0
     fi
 
+    # Nothing there yet is not "none": before the swap phase it is only not known
+    checkpoint_reached "swap_setup" || return 0
     SWAP_TYPE="none"
     export SWAP_TYPE
 }
 
 # _infer_partition_scheme — Determine if auto or dual-boot
+# By the disk of the ESP. Another system on the same disk: scheme_from_neighbours.
 _infer_partition_scheme() {
     local esp_disk="" root_disk=""
 

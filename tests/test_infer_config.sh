@@ -481,7 +481,13 @@ FSTAB
 
 rc=0
 infer_config_from_partition "/dev/sda2" "ext4" || rc=$?
-assert_eq "SWAP_TYPE none (no swap detected)" "none" "${SWAP_TYPE:-}"
+assert_eq "SWAP_TYPE unknown: the swap phase has not run yet" "unknown" "${SWAP_TYPE:-unknown}"
+
+unset SWAP_TYPE
+mkdir -p "${CHECKPOINT_DIR}"; touch "${CHECKPOINT_DIR}/swap_setup"
+infer_config_from_partition "/dev/sda2" "ext4" || true
+assert_eq "SWAP_TYPE none (no swap after the swap phase)" "none" "${SWAP_TYPE:-}"
+rm -rf "${CHECKPOINT_DIR}"
 
 rm -rf "${ROOTS}"
 

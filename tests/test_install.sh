@@ -98,7 +98,9 @@ echo "=== What main does with the result of the scan ==="
 # _main <code of the scan> <found partition> [more stubs] — the real main in resume
 # mode. The disk was /dev/sda when the config was written and it is /dev/sdb now.
 _main() {
-    _installer "init_dialog() { :; }
+    _installer "is_root() { ${ROOT:-true}; }; init_dialog() { :; }
+        detect_esp() { ESP_PARTITIONS=(/dev/sdb1); }
+        detect_installed_oses() { declare -gA DETECTED_OSES=(${OSES:-}); serialize_detected_oses; }
         try_resume_from_disk() {
             RESUME_PROBLEM='Locked: /dev/sda2.' RESUME_FOUND_PARTITION=$2 RESUME_FOUND_FSTYPE=ext4
             mkdir -p \"\${CHECKPOINT_DIR}\"; touch \"\${CHECKPOINT_DIR}/disks\"; echo \"DATA IN \${CHECKPOINT_DIR}\"
@@ -106,7 +108,7 @@ _main() {
         infer_config_from_partition() { [[ -z \"\${INFER_FAILS:-}\" ]] || return 1; ROOT_PARTITION=/dev/sda2 ESP_PARTITION=/dev/sda1 TARGET_DISK=/dev/sda SWAP_TYPE=zram; }
         lsblk() { [[ \"\$1\" != -nsrpo ]] || echo \"\$(_partition_to_disk \"\${*: -1}\") disk\"; }; cryptsetup() { return 4; }
         dialog_msgbox() { return 1; }; run_wizard() { echo WIZARD; TARGET_DISK=\${WIZARD_DISK:-/dev/sdc}; ROOT_PARTITION=\${WIZARD_ROOT:-}; }; release_mountpoint() { :; }
-        screen_progress() { echo \"PROGRESS \${MODE} root=\${ROOT_PARTITION:-} esp=\${ESP_PARTITION:-} disk=\${TARGET_DISK} \$(command ls \"\${CHECKPOINT_DIR}\" 2>/dev/null) config=\$(grep -c ESP_PARTITION=./dev/sdb1 \"\${CONFIG_FILE}\")\"; }
+        screen_progress() { echo \"SCHEME \${PARTITION_SCHEME:-} reuse=\${ESP_REUSE:-} windows=\${WINDOWS_DETECTED:-0} swap=\${SWAP_TYPE:-}\"; echo \"PROGRESS \${MODE} root=\${ROOT_PARTITION:-} esp=\${ESP_PARTITION:-} disk=\${TARGET_DISK} \$(command ls \"\${CHECKPOINT_DIR}\" 2>/dev/null) config=\$(grep -c ESP_PARTITION=./dev/sdb1 \"\${CONFIG_FILE}\")\"; }
         run_post_install() { :; }; ${3:-} main" --resume || echo "CODE $?"
 }
 _progress() { grep -o 'PROGRESS.*' <<< "$1" || true; }
@@ -124,6 +126,26 @@ assert_contains "wizard, that partition kept: still a resume" "PROGRESS resume r
 out=$(INFER_FAILS=1 _main 1 /dev/sdb2)
 assert_eq "wizard, another disk: a new installation without the old checkpoints" "PROGRESS full root= esp= disk=/dev/sdc" \
     "$(_progress "${out}" | sed 's/esp=[^ ]*/esp=/; s/  *config=.*//')"
+# The one that could not be looked into can be the right one, so it is said where the
+# user is about to say yes
+_shows='RESUME_UNREADABLE=/dev/sda7; dialog_msgbox() { echo "BOX $2"; };'
+assert_contains "a partition that cannot be mounted is named before going on" "cannot be mounted: /dev/sda7" "$(_main 0 /dev/sdb2 "${_shows}" | grep BOX)"
+assert_contains "…also when the config is worked out" "cannot be mounted: /dev/sda7" "$(_main 1 /dev/sdb2 "${_shows}" | grep BOX)"
+assert_contains "…or filled in with the wizard" "cannot be mounted: /dev/sda7" "$(INFER_FAILS=1 _main 1 /dev/sdb2 "${_shows}" | grep BOX)"
+# Without root every mount fails, and the answer was "nothing found"
+out=$(ROOT=false _main 2 "")
+assert_contains "not root: said before anything is looked for" "as root" "${out}"
+assert_eq "…instead of looking" "0" "$(grep -c 'DATA IN\|was found' <<< "${out}" || true)"
+# The config is lost and Windows is on the same disk, next to the root. The auto scheme
+# would have erased it, so this is a dual-boot; without that GRUB does not look for it.
+_scheme() { grep -o 'SCHEME.*' <<< "$1" || true; }
+_infers='infer_config_from_partition() { ROOT_PARTITION=/dev/sdb2 ESP_PARTITION=/dev/sdb1 TARGET_DISK=/dev/sdb; RESUME_HAS_CONFIG=0; _infer_partition_scheme; };'
+out=$(OSES="[/dev/sdb3]=Windows [/dev/sdb2]=Void" _main 1 /dev/sdb2 "${_infers}")
+assert_eq "worked out next to another system on the same disk: dual-boot" "SCHEME dual-boot reuse=yes windows=1 swap=zram" "$(_scheme "${out}")"
+out=$(OSES="[/dev/sdb2]=Void" _main 1 /dev/sdb2 "${_infers}")
+assert_eq "…the half-installed Void is not another system" "SCHEME auto reuse= windows=0 swap=zram" "$(_scheme "${out}")"
+out=$(OSES="[/dev/sdc3]=Windows" _main 1 /dev/sdb2 "${_infers}")
+assert_eq "…and one on another disk says nothing about this one" "SCHEME auto reuse= windows=1 swap=zram" "$(_scheme "${out}")"
 out=$(_main 2 "")
 assert_contains "nothing found: stop" "No interrupted installation was found" "${out}"
 assert_eq "…and no wizard: --resume does not lead to partitioning" "0" "$(grep -c 'WIZARD' <<< "${out}" || true)"

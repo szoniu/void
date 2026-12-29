@@ -5,7 +5,9 @@ source "${LIB_DIR}/protection.sh"
 screen_summary() {
     # Going on with an installation found by --resume: show what is on the disk,
     # not what the filesystem screens were told
-    if resuming_in_wizard; then resume_keep_layout; fi
+    if resuming_in_wizard; then
+        resume_keep_layout || return "${TUI_BACK}"
+    fi
 
     # Validate configuration before showing summary
     local validation_errors
