@@ -128,6 +128,7 @@ assert_eq "what was not frozen is not thawed" "sync|-f TARGET" "$(_settle xfs NO
 # fsfreeze takes any directory: it would stop the disk of the running system
 assert_eq "a dry run freezes nothing" "" "$(_settle xfs DRY_RUN=1)"
 assert_eq "nor does a target that is not mounted" "sync" "$(_settle xfs NOT_MOUNTED=1)"
+assert_eq "a live system without findmnt: what the config says" "sync|-f TARGET|-u TARGET" "$(_settle "" 'FILESYSTEM=xfs; findmnt() { return 127; }')"
 unset -f fsfreeze sync mountpoint
 
 # Cleanup

@@ -205,34 +205,16 @@ _mount_other_oses_for_osprober() {
         # Without its filesystem nobody knows how to leave the journal alone
         local fstype
         fstype=$(blkid -s TYPE -o value "${part}" 2>/dev/null) || fstype=""
-        if [[ -n "${fstype}" ]] && \
-           mount_untouched "${part}" "${fstype}" "${mpoint}" "$(_osprober_option "${part}" "${fstype}" "${mpoint}")"; then
+        # The default subvolume of a btrfs, also with the system in another one: os-prober
+        # would write an entry for that without its subvolume, and it would not start. No
+        # entry and a warning (_verify_grub_config) is better.
+        if [[ -n "${fstype}" ]] && mount_untouched "${part}" "${fstype}" "${mpoint}"; then
             _OSPROBER_MOUNTS+=("${mpoint}")
             einfo "  Mounted ${part} at ${mpoint}"
         else
             rmdir "${mpoint}" 2>/dev/null || true
         fi
     done
-}
-
-# _osprober_option <partition> <fstype> <directory> — The subvolume os-prober has to see
-#
-# It looks for /etc/os-release where the partition is mounted, and knows nothing of
-# subvolumes. What a btrfs mounts by default need not be the system on it: Fedora is in
-# root, Debian in @rootfs. Empty when the default will do.
-_osprober_option() {
-    local file=""
-    [[ "$2" == "btrfs" ]] || return 0
-    mount_untouched "$1" "$2" "$3" || return 0
-    file=$(_os_releases "$3" 2 | head -1) || true
-    release_untouched "$3" || true
-    [[ -z "${file}" ]] || return 0
-    mount_untouched "$1" "$2" "$3" "subvolid=5" || return 0
-    file=$(_os_releases "$3" 4 | head -1) || true
-    release_untouched "$3" || true
-    file="${file#./}"
-    # A comma would end the option; such a name only means that nothing is found
-    if [[ "${file}" == ?*/etc/os-release && "${file}" != *,* ]]; then echo "subvol=${file%/etc/os-release}"; fi
 }
 
 # _unmount_osprober_mounts — Clean up temporary os-prober mounts

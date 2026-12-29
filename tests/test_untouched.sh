@@ -140,9 +140,11 @@ for _sub in @ root @rootfs "my system" systems/arch .hidden; do
 done
 _fresh; _system @rootfs Somebody
 assert_eq "mounted by default is another subvolume, without a system" "[Somebody]" "$(mkdir -p "${T}/empty-dir"; ONLY_TOP="${T}/empty-dir" _scan)"
-_fresh; mkdir -p "${T}/plain/@/etc" "${T}/plain/@nix/store/abc-etc/etc" "${T}/plain/store/def-etc/etc"; : > "${T}/plain/@/etc/NIXOS"
+_fresh; mkdir -p "${T}/plain/@/etc" "${T}/plain/@nix/store/abc-etc/etc" "${T}/plain/store/def-etc/etc" "${T}/plain/store/.links"; : > "${T}/plain/@/etc/NIXOS"
 ln -s /etc/static/os-release "${T}/plain/@/etc/os-release"; echo 'PRETTY_NAME="Not a system"' | tee "${T}/plain/@nix/store/abc-etc/etc/os-release" > "${T}/plain/store/def-etc/etc/os-release"
 assert_eq "NixOS by its name, and nothing out of its store" "[NixOS]" "$(_scan)"
+_fresh; _system store "Somebody"; _system systems/store "Another"
+assert_eq "a system in a subvolume that is only called store" "[Somebody (also Another)]" "$(_scan)"
 _fresh; _system @ "Debian GNU/Linux 12"; _system old "Debian"
 assert_eq "a name that is the beginning of another is a name" "[Debian GNU/Linux 12 (also Debian)]" "$(_scan)"
 _fresh; _system a-backup "Debian of 2019"; _system root "Fedora"; _system zz "Fedora"
@@ -220,16 +222,9 @@ rmdir() { if [[ "$*" == *"/mnt/osprober-"* ]]; then return 0; fi; command rmdir 
 blkid() { echo xfs; }
 _fresh; MOUNT_FAILS=1; _mount_other_oses_for_osprober >/dev/null 2>&1
 assert_eq "by the filesystem they have" "protected -o ro,norecovery /dev/x1" "$(_mounts)"
-# os-prober looks for a system where the partition is mounted, and knows no subvolumes
-blkid() { echo btrfs; }
-_option() { _osprober_option /dev/x1 "${1:-btrfs}" "$(mktemp -d "${T}/look.XXXXXX")"; }
-_put() { command mkdir -p "$1/etc"; echo 'PRETTY_NAME="X"' > "$1/etc/os-release"; }
-_fresh; _put "${T}/plain/root"; assert_eq "Fedora in a subvolume: that one" "subvol=root" "$(_option)"
-assert_eq "…and all looks were untouched" "protected -o ro,rescue=nologreplay /dev/x1|protected -o ro,rescue=nologreplay,subvolid=5 /dev/x1" "$(_mounts)"
-_fresh; _put "${T}/plain/systems/arch"; assert_eq "deeper" "subvol=systems/arch" "$(_option)"
-_fresh; _put "${T}/plain"; assert_eq "what is mounted by default is a system: nothing to choose" "" "$(_option)"
-_fresh; assert_eq "nothing there" "" "$(_option)"
-_fresh; _put "${T}/plain/root"; assert_eq "no btrfs, no question" " " "$(_option ext4) $(_mounts)"
+# With subvol= os-prober would write an entry that does not start, and it would count as found
+blkid() { echo btrfs; }; _fresh; MOUNT_FAILS=1; _mount_other_oses_for_osprober >/dev/null 2>&1
+assert_eq "a btrfs as it is mounted by default" "protected -o ro,rescue=nologreplay /dev/x1" "$(_mounts)"
 # "Try again" in _verify_grub_config: the second time it is mounted already
 mount() { echo 1 > "${T}/is-mounted"; }; umount() { rm -f "${T}/is-mounted"; }; findmnt() { [[ -e "${T}/is-mounted" ]]; }; _device_in_use() { return 1; }
 _fresh; _mount_other_oses_for_osprober >/dev/null 2>&1; _first=$(cat "${T}/locked"); _mount_other_oses_for_osprober >/dev/null 2>&1; _unmount_osprober_mounts

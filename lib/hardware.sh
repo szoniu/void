@@ -788,7 +788,10 @@ _journal_replayed() {
 # a Nix store: it has tens of thousands of directories, and none of them is a system.
 _os_releases() {
     local list rc=0
-    list=$(cd "$1" && find . -maxdepth "$2" -path '*/store' -prune -o -path '*/etc/os-release' -print 2>/dev/null) || rc=1
+    local -a store=(-path '*/nix/store' -o -path '*/@nix/store')
+    # /nix on a btrfs of its own; any other directory can be called store
+    if [[ -d "$1/store/.links" ]]; then store+=(-o -path ./store); fi
+    list=$(cd "$1" && find . -maxdepth "$2" \( "${store[@]}" \) -prune -o -path '*/etc/os-release' -print 2>/dev/null) || rc=1
     awk 'NF { n = 4; if ($0 ~ /^\.\/etc\//) n = 0; if ($0 ~ /^\.\/@\//) n = 1; if ($0 ~ /^\.\/root\//) n = 2; if ($0 ~ /^\.\/@rootfs\//) n = 3
               print n "\t" $0 }' <<< "${list}" | LC_ALL=C sort | cut -f2-
     return "${rc}"

@@ -397,7 +397,9 @@ checkpoint_settle() {
     # Only a mounted target: fsfreeze takes any directory and freezes what it lies on.
     # Ctrl+C must not come in between, everything would hang.
     # By the filesystem that is there: in the manual scheme the config can be wrong.
-    if mountpoint -q "${MOUNTPOINT}" 2>/dev/null && [[ "$(findmnt -nro FSTYPE "${MOUNTPOINT}" 2>/dev/null | tail -1)" == "xfs" ]]; then
+    local fstype
+    fstype=$(findmnt -nro FSTYPE "${MOUNTPOINT}" 2>/dev/null | tail -1) || fstype=""
+    if mountpoint -q "${MOUNTPOINT}" 2>/dev/null && [[ "${fstype:-${FILESYSTEM:-}}" == "xfs" ]]; then
         ( trap '' INT TERM HUP; if fsfreeze -f "${MOUNTPOINT}" 2>/dev/null; then fsfreeze -u "${MOUNTPOINT}"; fi ) || \
             die "Cannot thaw ${MOUNTPOINT}: fsfreeze -u ${MOUNTPOINT}"
     fi
