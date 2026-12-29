@@ -121,6 +121,12 @@ assert_true "mango po weryfikacji Waylanda" test "${mango_line}" -gt "${verify_l
 assert_true "mango po niri" test "${mango_line}" -gt "${niri_line}"
 
 echo ""
+echo "=== mount of busybox has no long options (void#56) ==="
+assert_true "none are used" test -z "$(grep -rnE 'mount .*--(types|options)' "${SCRIPT_DIR}/install.sh" "${SCRIPT_DIR}/lib" "${SCRIPT_DIR}/tui" || true)"
+assert_true "both ways of mounting the root keep it out of other namespaces" \
+    test "$(sed -n '/^mount_filesystems()/,/^}/p' "${SCRIPT_DIR}/lib/disk.sh" | grep -c '^            _keep_mounts_here$')" -eq 2
+
+echo ""
 echo "=== Results ==="
 echo "Passed: ${PASS}"
 echo "Failed: ${FAIL}"

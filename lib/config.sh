@@ -209,6 +209,13 @@ _validate_phase_pending() {
     return 0
 }
 
+# _matches_ascii <text> <pattern> — With [a-z] meaning those 26 letters
+# In en_US.UTF-8 bash counts "ł" among them, and useradd does not.
+_matches_ascii() {
+    local LC_ALL=C
+    [[ "$1" =~ $2 ]]
+}
+
 # $1 — validation mode:
 #   full   (default) every field the wizard collects must be present. Used by
 #          the summary screen and by --install, where the config file is
@@ -247,6 +254,17 @@ validate_config() {
             errors+=("${var} is required but not set")
         fi
     done
+
+    # The rule of useradd, without the leading underscore: Void names its own accounts
+    # that way. Found out only by the users phase, the disk would be erased already.
+    # Later the account is there, and its name no longer ours to judge.
+    if [[ -n "${USERNAME:-}" ]] && _validate_phase_pending "${mode}" "users"; then
+        if ! _matches_ascii "${USERNAME}" '^[a-z][a-z0-9_-]{0,31}$'; then
+            errors+=("USERNAME='${USERNAME}' — lowercase letters, digits, underscore and hyphen, a letter first")
+        elif [[ " ${SYSTEM_ACCOUNTS} " == *" ${USERNAME} "* ]]; then
+            errors+=("USERNAME='${USERNAME}' — Void uses this name for a system account")
+        fi
+    fi
 
     # --- Enum validation (only check if non-empty) ---
     if [[ -n "${PARTITION_SCHEME:-}" ]] && \
@@ -345,8 +363,8 @@ validate_config() {
 
     # --- Format validation ---
     # Hostname: RFC 1123
-    if [[ -n "${HOSTNAME:-}" ]] && \
-       [[ ! "${HOSTNAME}" =~ ^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$ ]]; then
+    if [[ -n "${HOSTNAME:-}" ]] && _validate_phase_pending "${mode}" "system_config" && \
+       ! _matches_ascii "${HOSTNAME}" '^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$'; then
         errors+=("HOSTNAME='${HOSTNAME}' — invalid (RFC 1123: alphanumeric + hyphens, 1-63 chars)")
     fi
 

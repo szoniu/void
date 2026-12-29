@@ -658,6 +658,21 @@ unset _field
 rm -f "${LOG_FILE}"
 
 echo ""
+echo "=== User names the installation would stop on after the disk is erased (void#56) ==="
+_name() { ( USERNAME="$1"; validate_config 2>/dev/null | grep -c USERNAME || true ); }
+for _n in jan jan-2 a_b x; do assert_eq "'${_n}' is fine" "0" "$(_name "${_n}")"; done
+# In this locale bash counts "ł" among [a-z]
+if locale -a 2>/dev/null | grep -ix 'en_US.utf-\?8' >/dev/null; then
+    for _n in łukasz jósef; do
+        assert_eq "'${_n}' is not, in an English locale either" "1" "$(LC_ALL=en_US.UTF-8 _name "${_n}")"
+        assert_eq "…nor as a host name" "1" "$( LC_ALL=en_US.UTF-8; HOSTNAME="${_n}"; validate_config 2>/dev/null | grep -c HOSTNAME || true )"
+    done
+fi
+assert_eq "an account that is there already is not judged" "0" "$( checkpoint_reached() { [[ "$1" == users ]]; }; USERNAME=_jan; validate_config resume 2>/dev/null | grep -c USERNAME || true )"
+assert_eq "nor a host name that is written already" "0" "$( checkpoint_reached() { [[ "$1" == system_config ]]; }; HOSTNAME=a_b; validate_config resume 2>/dev/null | grep -c HOSTNAME || true )"
+assert_eq "…one still to be made is" "1" "$( checkpoint_reached() { return 1; }; USERNAME=_jan; validate_config resume 2>/dev/null | grep -c USERNAME || true )"
+for _n in root nobody dbus sddm _jan Jan 2jan "jan kowalski" "a/b" "$(printf 'x%.0s' {1..33})"; do assert_eq "'${_n}' is not" "1" "$(_name "${_n}")"; done
+
 echo "=== Results ==="
 echo "Passed: ${PASS}"
 echo "Failed: ${FAIL}"

@@ -272,6 +272,7 @@ dialog_yesno() {
     local title="$1" default="${3:-}"
     case "${title}" in
         *"Encryption"*) return "${_ANS_LUKS:-0}" ;;
+        *"Snapshots"*) return "${_ANS_SNAP:-0}" ;;
         *"TRIM"*)
             _TRIM_ASKED=1
             _TRIM_DEFAULT_ARG="${default}"
@@ -307,6 +308,27 @@ _run_luks_screen auto
 assert_eq "no TRIM question when encryption is declined" "0" "${_TRIM_ASKED}"
 assert_eq "…and a stale preset yes is cleared" "no" "${LUKS_ALLOW_DISCARDS}"
 assert_eq "…encryption itself stays off" "no" "${LUKS_ENABLED}"
+
+# Esc used to count as "no" and left the disk unencrypted (void#56)
+for _esc in 128 255; do
+    LUKS_ENABLED=yes; _ANS_LUKS=${_esc}; rc=0
+    _run_luks_screen auto || rc=$?
+    assert_eq "Esc (${_esc}) goes back" "1" "${rc}"
+    assert_eq "…and answers nothing" "yes" "${LUKS_ENABLED}"
+done
+_ANS_LUKS=0
+# …the same on the question before it, so that Esc there is no "no" either
+rc=0; ( FILESYSTEM=btrfs BTRFS_SUBVOLUMES="@:/:@snapshots:/.snapshots" ENABLE_SNAPPER=yes _ANS_SNAP=255; _screen_snapshots_prompt || exit 7; exit 0 ) >/dev/null 2>&1 || rc=$?
+assert_eq "Esc on the snapshot question goes back" "7" "${rc}"
+
+# …through the whole screen: back, and nothing is decided
+for _which in SNAP LUKS; do
+    out=$( FILESYSTEM=btrfs PARTITION_SCHEME=auto BTRFS_SUBVOLUMES="@:/:@snapshots:/.snapshots" ENABLE_SNAPPER=yes LUKS_ENABLED=yes _ANS_SNAP=0 _ANS_LUKS=0
+        dialog_radiolist() { echo btrfs; }; eval "_ANS_${_which}=128"; _subvol() { return 0; }
+        eval "$(declare -f dialog_yesno | sed '1s/dialog_yesno/_stub/')"; dialog_yesno() { [[ "$1" != *Subvolumes* ]] || return 0; _stub "$@"; }
+        rc=0; screen_filesystem_select >/dev/null 2>&1 || rc=$?; echo "${rc} ${ENABLE_SNAPPER} ${LUKS_ENABLED}" )
+    assert_eq "Esc on ${_which}: the screen goes back" "${TUI_BACK} yes yes" "${out}"
+done
 
 # a spinning disk: no cron job is ever written for it, so a "yes" would buy
 # nothing and the question must not be asked at all

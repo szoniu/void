@@ -37,6 +37,9 @@ readonly ESP_SIZE_MIB=512
 readonly SWAP_DEFAULT_SIZE_MIB=4096
 readonly VOID_MIN_SIZE_MIB=10240  # 10 GiB minimum for Void
 
+# Accounts of the base system and of packages this installer can bring
+: "${SYSTEM_ACCOUNTS:=root nobody bin daemon sys adm mail lp ftp http sshd dbus polkitd avahi colord cups sddm gdm lightdm greeter pulse pipewire rtkit usbmux tss nm-openvpn openvpn libvirt-qemu}"
+
 # GPT partition type GUIDs (for sfdisk)
 readonly GPT_TYPE_EFI="C12A7328-F81F-11D2-BA4B-00A0C93EC93B"
 readonly GPT_TYPE_LINUX="0FC63DAF-8483-4772-8E79-3D69D8477DE4"

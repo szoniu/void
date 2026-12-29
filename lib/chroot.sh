@@ -18,7 +18,7 @@ chroot_setup() {
 
     # Bind mount /proc
     if ! mountpoint -q "${MOUNTPOINT}/proc" 2>/dev/null; then
-        try "Mounting /proc" mount --types proc /proc "${MOUNTPOINT}/proc"
+        try "Mounting /proc" mount -t proc /proc "${MOUNTPOINT}/proc"
     fi
 
     # Bind mount /sys
@@ -45,7 +45,7 @@ chroot_setup() {
             local target
             target=$(readlink /dev/shm)
             mkdir -p "${MOUNTPOINT}/${target}"
-            mount --types tmpfs tmpfs "${MOUNTPOINT}/${target}"
+            mount -t tmpfs tmpfs "${MOUNTPOINT}/${target}"
         fi
     fi
 

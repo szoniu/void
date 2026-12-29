@@ -40,6 +40,8 @@ mv "$(find "${T}" -type f -name gum | head -1)" "${T}/gum-real"
 cat > "${T}/bin/gum" <<WRAPPER
 #!/usr/bin/env bash
 if [[ "\$1" == choose || "\$1" == input ]]; then
+    # Gone at once every time, as when the terminal's own answers close the window
+    if [[ -n "\${GUM_CLOSES:-}" ]]; then : > "\${CASE}/starting"; exit 1; fi
     if [[ ! -e "\${CASE}/typed" ]]; then
         : > "\${CASE}/starting"
         until [[ -e "\${CASE}/typed" ]]; do sleep 0.05; done
@@ -92,6 +94,12 @@ INSTALLER
 # of its own. The early key is typed after the installer has thrown away what was
 # waiting and before gum has started. Without one, nothing is typed until the window
 # is on the screen. The later key follows every 1.5 s until the command is done.
+# The last seconds before the disk is erased, with whiptail. Its window switched Ctrl+C off.
+# shellcheck disable=SC2016
+_under_test countdown.sh 'DIALOG_CMD=whiptail; whiptail() { command sleep 20; }
+validate_config() { :; }; dialog_msgbox() { :; }; dialog_yesno() { :; }; dialog_inputbox() { echo YES; }
+TARGET_DISK=/dev/x ROOT_PARTITION=/dev/x2 PARTITION_SCHEME=auto FILESYSTEM=ext4 RESUME_FOUND_PARTITION=""; declare -A DETECTED_OSES=()
+echo x > "${CASE}/starting"; echo "▸"; screen_summary; echo went-on > "${CASE}/answer"'
 _case() {
     local early="$2" later="$3" n
     export CASE="${T}/case-$1"; shift 3
@@ -125,6 +133,12 @@ _case input '\r' '\r' "${D}" dialog_inputbox "Test" "Name?" "void" &
 _case down '' '\e[B\r' "${D}" dialog_menu "Test" a "First" b "Second" &
 _case esc '' '\e' "${D}" dialog_menu "Test" a "First" b "Second" &
 _case ctrlc '' '\003' "${D}" dialog_menu "Test" a "First" b "Second" &
+# gum that closes at once: a plain question in one line (void#56)
+GUM_CLOSES=1 _case plainenter 'x' '\r' "${D}" dialog_yesno "Test" "Encrypt?" &
+GUM_CLOSES=1 _case plaindefno 'x' '\r' "${D}" dialog_yesno "Test" "TRIM?" defaultno &
+GUM_CLOSES=1 _case plainesc 'x' '\e' "${D}" dialog_yesno "Test" "Encrypt?" &
+GUM_CLOSES=1 _case plainn 'x' 'n' "${D}" dialog_yesno "Test" "Encrypt?" &
+_case countdown '' '\003' "${T}/installer.sh" "${T}/countdown.sh" &
 GUM_FAILS=2 _case error '' '' "${D}" dialog_menu "Test" a "First" b "Second" &
 _case message '' '\003' "${T}/installer.sh" "${T}/message.sh" &
 _case anykey '' 'x' "${T}/installer.sh" "${T}/message.sh" &
@@ -140,12 +154,26 @@ assert_eq "input box: the default text" "0 void" "$(_read input code) $(_read in
 assert_eq "keys pressed in the window work as before" "0 b" "$(_read down code) $(_read down answer)"
 
 echo "=== The terminal is left as it was ==="
-for c in radio yesno menu check input down esc ctrlc error message anykey killed; do
+for c in radio yesno menu check input down esc ctrlc error message anykey killed countdown; do
     assert_eq "${c}: the same state before and after" "$(_read "${c}" before)" "$(_read "${c}" after)"
     assert_eq "${c}: …which was read at all" "yes" "$([[ "$(_read "${c}" after)" == *:*:* ]] && echo yes || echo no)"
 done
 assert_eq "Esc is not an answer" "yes" "$([[ "$(_read esc code)" -gt 0 && -z "$(_read esc answer)" ]] && echo yes || echo no)"
 assert_eq "Ctrl-C in the window is not an answer" "yes" "$([[ "$(_read ctrlc code)" -gt 0 && -z "$(_read ctrlc answer)" ]] && echo yes || echo no)"
+assert_eq "plain question: Enter is the default, yes" "0" "$(_read plainenter code)"
+assert_eq "…or no" "1" "$(_read plaindefno code)"
+assert_eq "…Esc goes back, it is no 'no'" "128" "$(_read plainesc code)"
+# One call after the other: the arrow is Esc with more behind it, then n
+assert_eq "…an arrow is neither" "1" "$( for _m in constants logging utils dialog; do source "${LIB_DIR}/${_m}.sh"; done; DIALOG_CMD=gum
+    gum() { :; }; _gum_ask() { return "${_GUM_NO_ANSWER}"; }; _gum_drain_tty() { :; }; stty() { :; }; echo 0 > "${T}/nth"
+    _gum_read_key() { local n; n=$(( $(cat "${T}/nth") + 1 )); echo "${n}" > "${T}/nth"; case ${n} in 1) echo -n $'\e' ;; 2) echo -n '[A'; return 1 ;; *) echo -n n ;; esac; }
+    printf() { :; }; rc=0; dialog_yesno "Test" "Encrypt?" >/dev/null 2>&1 || rc=$?; echo "${rc}" )"
+assert_eq "…n is no" "1" "$(_read plainn code)"
+assert_eq "…no terminal is no consent" "128" "$( for _m in constants logging utils dialog; do source "${LIB_DIR}/${_m}.sh"; done; DIALOG_CMD=gum
+    gum() { :; }; _gum_ask() { return "${_GUM_NO_ANSWER}"; }; _gum_drain_tty() { :; }; _gum_read_key() { return 1; }; stty() { :; }; printf() { :; }
+    rc=0; dialog_yesno "Reboot" "Now?" >/dev/null 2>&1 || rc=$?; echo "${rc}" )"
+assert_eq "whiptail: the countdown is seen" "yes" "$([[ "$(_read countdown screen)" == *"will begin in"*"Ctrl+C to abort"* ]] && echo yes || echo no)"
+assert_eq "…and Ctrl+C stops it" "130 " "$(_read countdown code) $(_read countdown answer)"
 assert_eq "a failure of gum is passed on" "2" "$(_read error code)"
 assert_eq "Ctrl-C in a message box ends the installer" "130 " "$(_read message code) $(_read message answer)"
 assert_eq "any other key goes on" "0 went-on" "$(_read anykey code) $(_read anykey answer)"

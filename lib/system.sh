@@ -278,6 +278,67 @@ _set_password_hash() {
         bash -c 'printf "%s:%s\n" "$1" "${_PASSWORD_HASH}" | chpasswd -e' -- "${user}"
 }
 
+# _finish_account <user> — What useradd does after it has written /etc/passwd
+#
+# That file goes straight to the disk, the group and the home directory follow. A power
+# cut in between, and the resumed run found the account, took it for complete and left
+# the user without a home directory; the installation ended with "successfully
+# installed" (void#56). The home directory can be older than the installation (a kept
+# @home): only what is missing or empty is written, and only that changes its owner.
+# SYS_ROOT, PASSWD_FILE and GROUP_FILE are for tests.
+_finish_account() {
+    local user="$1" uid gid home mode owner skel="${SYS_ROOT:-}/etc/skel" name
+    IFS=: read -r _ _ uid gid _ home _ < <(awk -F: -v u="${user}" '$1 == u { print; exit }' "${PASSWD_FILE:-/etc/passwd}") || true
+    [[ -n "${gid:-}" ]] || return 0
+    if ! awk -F: -v g="${gid}" '$3 == g { found = 1 } END { exit !found }' "${GROUP_FILE:-/etc/group}"; then
+        try "Creating group ${user}" groupadd -g "${gid}" "${user}"
+    fi
+    [[ "${home}" == /home/?* ]] || return 0
+    home="${SYS_ROOT:-}${home}"
+    # A link in a kept @home leads to a place of his own; its mode is not that of the link
+    [[ ! -L "${home}" ]] || return 0
+    # useradd makes the directory with mode 0 as root, and only at the end gives it to the
+    # user with HOME_MODE or what UMASK leaves. So what is there counts only if it is his.
+    read -r owner mode < <(stat -c '%u %a' "${home}" 2>/dev/null || true) || true
+    try "Creating ${home}" mkdir -p "${home}"
+    if [[ "${owner:-}" != "${uid}" || "${mode:-0}" == "0" ]]; then
+        mode=$(awk '$1 == "HOME_MODE" { h = $2 } $1 == "UMASK" { u = $2 } END { print h, u }' "${SYS_ROOT:-}/etc/login.defs" 2>/dev/null) || mode=""
+        if [[ "${mode}" =~ ^([0-7]+)\  ]]; then mode="${BASH_REMATCH[1]}"
+        elif [[ "${mode}" =~ ^\ ([0-7]+)$ ]]; then mode=$(printf '%o' $(( 0777 & ~8#${BASH_REMATCH[1]} )))
+        else mode=755; fi
+        try "Closing ${home}" chmod 700 "${home}"    # until everything in it is his
+    fi
+    # On a descriptor of its own: the shell `try` offers after a failure reads stdin
+    while IFS= read -r -d '' name <&3; do
+        _finish_home_entry "${skel}" "${home}" "${name}" "${uid}:${gid}"
+    done 3< <(cd "${skel}" 2>/dev/null && find . -mindepth 1 -print0)
+    try "Giving ${home} to ${user}" chown "${uid}:${gid}" "${home}"
+    try "Setting the mode of ${home}" chmod "${mode}" "${home}"
+}
+
+# _finish_home_entry <skel> <home> <name> <uid:gid> — One file or directory of /etc/skel
+#
+# What the user has stays as it is. What belongs to root was made by us or by useradd and
+# not given away before the power went.
+_finish_home_entry() {
+    local from="$1/$3" to="$2/$3" up="${3%/*}"
+    # A directory the user has put somewhere else, his dotfiles for one, or something of
+    # his in its place: not our business
+    while [[ "${up}" != "." ]]; do
+        [[ -d "$2/${up}" && ! -L "$2/${up}" ]] || return 0
+        up="${up%/*}"
+    done
+    if [[ ! -e "${to}" && ! -L "${to}" && -d "${from}" && ! -L "${from}" ]]; then
+        try "Creating ${to}" mkdir -m "$(stat -c %a "${from}")" "${to}"
+    elif [[ ! -d "${from}" || -L "${from}" ]] && \
+         { [[ ! -e "${to}" && ! -L "${to}" ]] || [[ -f "${to}" && ! -L "${to}" && ! -s "${to}" ]]; }; then
+        try "Copying ${to}" cp -a "${from}" "${to}"
+    elif [[ "$(stat -c %u "${to}" 2>/dev/null)" != "0" ]]; then
+        return 0
+    fi
+    try "Giving ${to} to $4" chown -h "$4" "${to}"
+}
+
 # system_create_users — Create root password and user account
 system_create_users() {
     einfo "Creating users..."
@@ -318,8 +379,16 @@ system_create_users() {
         if ! id "${USERNAME}" &>/dev/null; then
             try "Creating user ${USERNAME}" \
                 useradd -m -G "${groups}" -s /bin/bash "${gecos[@]}" "${USERNAME}"
-        elif [[ ${#gecos[@]} -gt 0 ]]; then
-            try "Setting full name of ${USERNAME}" usermod "${gecos[@]}" "${USERNAME}"
+        else
+            # Left by an interrupted run: finish what useradd would have done. An account
+            # of the system with this name is not ours to take over.
+            local uid
+            uid=$(id -u "${USERNAME}" 2>/dev/null) || uid=""
+            if [[ "${uid}" =~ ^[0-9]+$ ]] && (( uid < 1000 || uid >= 60000 )); then
+                die "'${USERNAME}' is a system account of Void. Change USERNAME in ${CONFIG_ON_TARGET:-the config} on the new system and run ./install.sh --resume"
+            fi
+            try "Updating user ${USERNAME}" usermod -G "${groups}" -s /bin/bash "${gecos[@]}" "${USERNAME}"
+            _finish_account "${USERNAME}"
         fi
 
         if [[ -n "${USER_PASSWORD_HASH:-}" ]]; then

@@ -266,6 +266,7 @@ out=$( unset SWAP_PARTITION ESP_PARTITION; TARGET_DISK=/dev/known; printf "SWAP_
 assert_eq "partitions from the file are not taken over" "unset /dev/known UTC" "${out}"
 
 echo "=== Summary when an installation is being continued (void#48) ==="
+DIALOG_CMD=gum    # its countdown is a dialog_gauge; the other one needs a terminal
 # _summary <found partition> — the questions asked, then the filesystem it ends with
 _summary() {
     (
@@ -287,6 +288,27 @@ assert_eq "dual-boot: a system inside the container being formatted is not 'pres
     said=$( { screen_summary >/dev/null 2>&1; } 3>&1 )
     echo "$(grep -c Debian <<< "${said}" || true) $(grep -c Fedora <<< "${said}" || true)" )"
 assert_eq "a new installation is confirmed as before" "Installation Summary|WARNING|type: Confirm Installation ext4" "$(_summary "")"
+
+echo "=== Wi-Fi without the wizard (void#56) ==="
+# _offer <non-interactive> <works at try number> — how often the screen was shown. On a
+# terminal of its own: without one there is nobody to ask.
+_offer_here() { eval "$(sed -n '/^offer_network() {/,/^}/p' "${SCRIPT_DIR}/install.sh")"; NON_INTERACTIVE="$1" DRY_RUN="${DRY:-0}"; n=0
+                eval "screen_wifi_config() { n=\$(( n + 1 )); [[ \${n} -ge $2 ]]; }"; _wifi_list_interfaces() { echo "${CARD-wlan0}"; }; ensure_dns() { DNS="dns "; return 1; }
+                offer_network && echo "${DNS:-}${n}"; }
+_offer() { ( export -f _offer_here; export SCRIPT_DIR DRY="${DRY:-0}"; [[ -z "${CARD+x}" ]] || export CARD
+             script -qec "bash -c '_offer_here $1 $2 > ${T}/offer'" /dev/null >/dev/null 2>&1 < /dev/null ); cat "${T}/offer"; }
+assert_eq "works at once, with a name server first" "dns 1" "$(_offer 0 1)"
+assert_eq "a wrong passphrase: once more" "dns 2" "$(_offer 0 2)"
+assert_eq "three times at the most, then preflight decides" "dns 3" "$(_offer 0 9)"
+assert_eq "no Wi-Fi card: said once, not three times" "dns 1" "$(CARD='' _offer 0 9)"
+assert_eq "nobody there: not asked" "0" "$(_offer 1 1)"
+assert_eq "nor in a dry run" "0" "$(DRY=1 _offer 0 1)"
+assert_eq "nor without a terminal" "0" "$(setsid -w bash -c "$(declare -f _offer_here); SCRIPT_DIR='${SCRIPT_DIR}'; _offer_here 0 1" < /dev/null 2>/dev/null)"
+assert_eq "Wi-Fi set up for --resume gets into the system also when the networking phase was done" "install skipped" \
+    "$(sed -n '/checkpoint_reached "networking"/,/^    fi/p' "${SCRIPT_DIR}/install.sh" | sed -n 's/.*install_network_manager.*/install/p; s/.*|| _install_staged_wifi_profile$/skipped/p' | paste -sd' ' -)"
+# Every way to the phases that does not lead through the wizard
+assert_eq "--install and both ways of --resume ask before the phases" "3 3" "$(sed -n '/^main() {/,/^}/p' "${SCRIPT_DIR}/install.sh" | \
+    awk '$1 == "offer_network" { o++; last = NR } $1 == "screen_progress" && last == NR - 1 { p++ } END { print o, p }')"
 
 echo "=== The target has to be a disk one can erase ==="
 # _problem <type> <ro> <mount point> [scheme]

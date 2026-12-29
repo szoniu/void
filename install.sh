@@ -350,6 +350,8 @@ _do_chroot_phases() {
         checkpoint_set "networking"
     else
         einfo "Skipping networking (checkpoint reached)"
+        # Wi-Fi set up only for this --resume has to get into the system all the same
+        [[ "${DRY_RUN:-0}" == "1" ]] || _install_staged_wifi_profile
     fi
 
     # Phase 10: Bootloader
@@ -566,6 +568,24 @@ preflight_checks() {
     einfo "Preflight checks passed"
 }
 
+# offer_network — Wi-Fi for --install and --resume, which skip the wizard (void#56)
+#
+# After a power cut the live medium has forgotten the network, and a laptop may have no
+# other. Going back from the screen means another try, three at the most; preflight says
+# what is wrong if there is still none.
+offer_network() {
+    local _
+    if [[ "${NON_INTERACTIVE}" == "1" || "${DRY_RUN}" == "1" ]]; then return 0; fi
+    { true >/dev/tty; } 2>/dev/null || return 0    # nobody to ask
+    # A cable with no working name server is a network, too
+    ensure_dns || true
+    for _ in 1 2 3; do
+        if screen_wifi_config; then return 0; fi
+        # Without a card there is nothing to try again
+        [[ -n "$(_wifi_list_interfaces)" ]] || return 0
+    done
+}
+
 # _adopt_found_installation — Tie the recovered config to what was found, or stop
 _adopt_found_installation() {
     if ! rebase_on_found_partition; then
@@ -628,6 +648,7 @@ main() {
             config_load "${CONFIG_FILE}"
             deserialize_detected_oses
             init_dialog
+            offer_network
             screen_progress
             run_post_install
             ;;
@@ -659,6 +680,7 @@ main() {
                     dialog_msgbox "Resume: Data Recovered" \
                         "Found previous installation on ${RESUME_FOUND_PARTITION}.\n\nDisk: ${TARGET_DISK}\nEFI:  ${ESP_PARTITION:-?}\nHost: ${HOSTNAME:-?}${not_looked_into}\n\nRecovered config and checkpoints:\n\n${completed_list}\nResuming installation..." || true
 
+                    offer_network
                     screen_progress
                     run_post_install
                     ;;
@@ -696,6 +718,7 @@ main() {
                         dialog_msgbox "Resume: Config Inferred" \
                             "Found checkpoints on ${RESUME_FOUND_PARTITION} (no config file).${not_looked_into}\n\nInferred configuration:\n${inferred_summary}\nCompleted phases:\n${completed_list}\nResuming installation..." || true
 
+                        offer_network
                         screen_progress
                         run_post_install
                     else

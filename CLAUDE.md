@@ -777,7 +777,7 @@ bash tests/test_preset_wizard.sh  # Preset skip, way back, package list, GECOS, 
 bash tests/shellcheck.sh         # Static analysis / lint (needs shellcheck)
 ```
 
-All tests are standalone — they do not require root or hardware. They use `DRY_RUN=1` and `NON_INTERACTIVE=1`. The full suite is 26 functional files (1565 assertions) + `shellcheck.sh` (lints all 80 `.sh` files; needs `shellcheck` installed).
+All tests are standalone — they do not require root or hardware. They use `DRY_RUN=1` and `NON_INTERACTIVE=1`. The full suite is 26 functional files (1635 assertions) + `shellcheck.sh` (lints all 80 `.sh` files; needs `shellcheck` installed).
 
 Real disks only in a virtual machine: `tests/e2e/vm.sh` (QEMU, live ISO, any number of disks; their order decides who is `/dev/vda`).
 
@@ -990,6 +990,15 @@ Nothing to install, no membership in the `kvm` group. `VM_DIR`, `VM_NAME` and `S
   (`_os_releases`), not by a list of names: Debian has its root in `@rootfs`, Fedora in `root`. A read error there means
   "unknown", never "nothing". os-prober itself only uses `grub-mount`, which
   does not write.
+- **An account that exists is not a finished one** (void#56): `useradd` writes `/etc/passwd` to the disk at once, the group
+  and `/home/<user>` follow. After a power cut in between `--resume` finishes the rest (`_finish_account`). The home
+  directory can be older than the installation (a kept `@home`): only what is missing or empty is written. Tests that get
+  there set `SYS_ROOT`, `PASSWD_FILE` and `GROUP_FILE`, or they work on the accounts of the machine they run on.
+- **A user name is judged before the disk is erased** (`SYSTEM_ACCOUNTS`, `validate_config`): the users phase cannot ask again.
+- **The mounted root is made private** (`_keep_mounts_here`) before anything is mounted below it: under systemd some twenty
+  services of the live medium get copies of all mounts and keep the disk, and the LUKS container, busy.
+- **Esc on a question goes back** (exit code over 1), it is never "no": on the encryption screen it left the disk
+  unencrypted. The plain question without gum follows the same rule, Enter is the default there, and no terminal is no consent.
 - **os-prober mount/unmount cycle**: For accurate GRUB dual-boot detection, other OS partitions must be mounted before `grub-mkconfig`. The installer mounts detected OS partitions read-only in `/mnt/osprober-*`, runs grub-mkconfig, then unmounts them. Missing this step causes os-prober to miss Windows/Linux entries.
 - **`blkid` parsing without `eval`**: The ESP detection code in `hardware.sh` parses `blkid -o export` output line-by-line using `read` and `case` instead of `eval` — safe against injection via partition labels.
 - **Secure Boot shim download requires network**: `_setup_shim()` downloads shim RPM from Fedora koji. If network fails in chroot, `try` provides recovery. The shim is extracted with `bsdtar` (libarchive, in Void base).

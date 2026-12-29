@@ -39,11 +39,14 @@ screen_filesystem_select() {
                 local without=""
                 layout=$(_btrfs_layout "${fs_before}")
                 if [[ -z "${layout}" ]]; then layout="${BTRFS_DEFAULT_SUBVOLUMES}" without="defaultno"; fi
-                if dialog_yesno "Btrfs Subvolumes" \
+                local make=0
+                dialog_yesno "Btrfs Subvolumes" \
                     "Detected btrfs on ${ROOT_PARTITION}.\n\n\
 Create these subvolumes?\n\n\
 $(_btrfs_layout_text "${layout}")\n\
-Select No to skip subvolume creation." "${without}"; then
+Select No to skip subvolume creation." "${without}" || make=$?
+                if [[ ${make} -gt 1 ]]; then return "${TUI_BACK}"; fi    # Esc goes back
+                if [[ ${make} -eq 0 ]]; then
                     BTRFS_SUBVOLUMES="${layout}"
                 else
                     BTRFS_SUBVOLUMES=""
@@ -104,7 +107,7 @@ Leave empty to install without subvolumes (no snapshots)." \
         unset BTRFS_SUBVOLUMES
     fi
 
-    _screen_snapshots_prompt
+    _screen_snapshots_prompt || return "${TUI_BACK}"
     _screen_luks_prompt || return "${TUI_BACK}"
 
     einfo "Filesystem: ${FILESYSTEM}, LUKS: ${LUKS_ENABLED:-no}"
@@ -131,14 +134,17 @@ _screen_snapshots_prompt() {
         return 0
     fi
 
-    if dialog_yesno "Btrfs Snapshots" \
+    local answer=0
+    dialog_yesno "Btrfs Snapshots" \
         "Set up automatic snapshots (snapper + grub-btrfs)?\n\n\
   - hourly timeline snapshot, daily cleanup (via cron)\n\
   - snapshots appear in the GRUB menu automatically\n\
   - 'xbps-snapshot -Su' wraps an update in two snapshots\n\n\
 Useful on a rolling release: a bad update is one reboot\n\
 away from being undone. Costs disk space — retention is\n\
-5 hourly / 7 daily / 2 weekly / 1 monthly by default."; then
+5 hourly / 7 daily / 2 weekly / 1 monthly by default." || answer=$?
+    if [[ ${answer} -gt 1 ]]; then return 1; fi    # Esc goes back
+    if [[ ${answer} -eq 0 ]]; then
         ENABLE_SNAPPER="yes"
     else
         ENABLE_SNAPPER="no"
@@ -179,11 +185,17 @@ _screen_luks_prompt() {
         warn="\n\nThis Mac's keyboard is on SPI; the installer puts its\ndrivers in the initramfs so you can type the passphrase\nat boot. An external USB keyboard is a good backup.\n"
     fi
 
-    if dialog_yesno "Disk Encryption (LUKS)" \
+    # Esc goes back instead of counting as "no": leaving the disk unencrypted has to be
+    # an answer, not an accident (void#56).
+    local answer=0
+    dialog_yesno "Disk Encryption (LUKS)" \
         "Encrypt the root partition with LUKS?\n\n\
 Everything except the EFI partition is encrypted. You type\n\
 a passphrase at every boot, before the system starts.\n\n\
-There is NO recovery if the passphrase is lost.${warn}"; then
+There is NO recovery if the passphrase is lost.${warn}" || answer=$?
+    if [[ ${answer} -gt 1 ]]; then return 1; fi
+
+    if [[ ${answer} -eq 0 ]]; then
         LUKS_ENABLED="yes"
         export LUKS_ENABLED
 

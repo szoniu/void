@@ -191,6 +191,7 @@ assert_eq "ext4, powrót i preset z btrfs bez układu: domyślny" "[${BTRFS_DEFA
 assert_eq "tryb ręczny na gotowym ext4: układ btrfs z presetu nie zostaje" "ext4 unset" "$(
     FILESYSTEM=btrfs PARTITION_SCHEME=manual ROOT_PARTITION=/dev/x2 BTRFS_SUBVOLUMES="${_own}"; blkid() { echo ext4; }
     screen_filesystem_select >/dev/null 2>&1; echo "${FILESYSTEM} ${BTRFS_SUBVOLUMES-unset}")"
+assert_eq "tryb ręczny: Esc cofa i niczego nie zmienia, nie znaczy 'bez subwolumenów'" "btrfs [${_own}]" "$(SCHEME=manual _fs "${_own}" 255)"
 assert_eq "można wpisać inny" "btrfs [@:/]" "$(_fs "${_own}" 1 "@:/")"
 assert_eq "tryb ręczny na gotowym btrfs: tak samo" "btrfs [${_own}]" "$(SCHEME=manual _fs "${_own}" 0)"
 assert_eq "tryb ręczny, bez subwolumenów" "btrfs []" "$(SCHEME=manual _fs "${_own}" 1)"
@@ -287,6 +288,9 @@ assert_eq "walidacja przyjmuje polskie znaki" "0" \
 _account() {
     (
         CALLS="${TEST_TMPDIR}/acct"; : > "${CALLS}"
+        # Never the accounts and home directories of the machine this runs on
+        SYS_ROOT="${TEST_TMPDIR}/acct-root" PASSWD_FILE="${TEST_TMPDIR}/acct-passwd" GROUP_FILE="${TEST_TMPDIR}/acct-group"
+        : > "${PASSWD_FILE}"; : > "${GROUP_FILE}"
         local exists="$1"
         id() { [[ "${exists}" -eq 1 ]]; }
         getent() { :; }
@@ -304,8 +308,8 @@ _account() {
 USERNAME="maciej" USER_FULLNAME="Maciej Szostak"
 assert_eq "useradd dostaje pełne imię jako jeden argument" \
     "[useradd][-m][-G][wheel][-s][/bin/bash][-c][Maciej Szostak][maciej]" "$(_account 0)"
-assert_eq "konto z przerwanej instalacji dostaje imię przez usermod" \
-    "[usermod][-c][Maciej Szostak][maciej]" "$(_account 1)"
+assert_eq "konto z przerwanej instalacji dostaje grupy, powłokę i imię przez usermod" \
+    "[usermod][-G][wheel][-s][/bin/bash][-c][Maciej Szostak][maciej]" "$(_account 1)"
 USER_FULLNAME=""
 assert_eq "bez pełnego imienia: useradd bez -c" \
     "[useradd][-m][-G][wheel][-s][/bin/bash][maciej]" "$(_account 0)"
@@ -340,7 +344,7 @@ _btrfs_mounts() {
 
 BTRFS_SUBVOLUMES="@:/:@home:/home"
 assert_eq "układ @/@home: utworzony i zamontowany" \
-    "mount /dev/fake2 T|create @|create @home|umount|mount -o subvol=@,compress=zstd,noatime /dev/fake2 T|mount -o subvol=@home,compress=zstd,noatime /dev/fake2 T/home
+    "mount /dev/fake2 T|create @|create @home|umount|mount -o subvol=@,compress=zstd,noatime /dev/fake2 T|mount --make-private T|mount -o subvol=@home,compress=zstd,noatime /dev/fake2 T/home
 układ=[@:/:@home:/home]" "$(_btrfs_mounts 0)"
 
 # Zmienna nieustawiona znaczy to samo co w config_load i fstab: układ domyślny.
@@ -354,10 +358,10 @@ subvol=@," "$(_unset_mount)"
 
 BTRFS_SUBVOLUMES=""
 assert_eq "pusty układ: root bez subvol=, nic nie powstaje" \
-    "mount /dev/fake2 T|umount|mount -o compress=zstd,noatime /dev/fake2 T
+    "mount /dev/fake2 T|umount|mount -o compress=zstd,noatime /dev/fake2 T|mount --make-private T
 układ=[]" "$(_btrfs_mounts 0)"
 assert_eq "pusty układ, ale @ przygotował użytkownik: montowane @ i zapisane w układzie" \
-    "mount /dev/fake2 T|umount|mount -o subvol=@,compress=zstd,noatime /dev/fake2 T
+    "mount /dev/fake2 T|umount|mount -o subvol=@,compress=zstd,noatime /dev/fake2 T|mount --make-private T
 układ=[@:/]" "$(_btrfs_mounts 1)"
 
 # Drugi przebieg w tej samej sesji: root jest już zamontowany, a plik
