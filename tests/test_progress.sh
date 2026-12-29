@@ -16,7 +16,7 @@ export LIB_DIR="${SCRIPT_DIR}/lib" TUI_DIR="${SCRIPT_DIR}/tui" DATA_DIR="${SCRIP
 export LOG_FILE="${T}/test.log" SKIPPED_LOG="${T}/skipped.log" CONFIG_FILE="${T}/config.conf"
 export CHECKPOINT_DIR="${T}/cp" MOUNTPOINT="${T}/mnt" DRY_RUN=0 NON_INTERACTIVE=0
 : > "${LOG_FILE}"
-for _m in constants logging utils resume dialog config hardware disk luks swap chroot hooks preset; do
+for _m in constants logging utils resume dialog config hardware disk luks swap rootfs chroot hooks preset; do
     source "${LIB_DIR}/${_m}.sh"
 done
 source "${TUI_DIR}/progress.sh"
@@ -98,7 +98,8 @@ assert_eq "partitions once, then the rest" "FORMAT mount rootfs chroot" "$(_go f
 echo "=== --resume never partitions (void#44) ==="
 # The first mount is for looking at the checkpoints, the second is the disks phase
 assert_eq "the disks checkpoint is there" "mount mount rootfs chroot" "$(_go resume disks "${R}" root yes)"
-assert_eq "it is missing, the installation is not" "mount mount rootfs chroot" "$(_go resume users "${R}" root yes)"
+# …and past the first update nothing is unpacked over the system any more
+assert_eq "it is missing, the installation is not" "mount mount chroot" "$(_go resume users "${R}" root yes)"
 assert_eq "no checkpoint that would prove anything: still only mounts" "mount mount rootfs chroot" "$(_go resume preflight "${R}" root yes)"
 assert_eq "the partition cannot be mounted: stop" "mount STOP" "$(_go resume "disks users" "${R}" nothing yes)"
 assert_contains "…with a reason" "cannot be mounted" "$(cat "${T}/err")"
@@ -109,6 +110,81 @@ assert_eq "no such partition: stop" "STOP" "$(_go resume disks /dev/none2 root y
 assert_eq "unattended: the same" "mount STOP" "$(_go resume disks "${R}" nothing yes NON_INTERACTIVE=1)"
 assert_eq "answer No: stop, a new installation goes through the wizard" "mount STOP" "$(_go resume disks "${R}" root no)"
 assert_contains "…with a reason" "Nothing was changed" "$(cat "${T}/err")"
+
+echo "=== A checkpoint found invalid is gone for good (void#36) ==="
+# --resume works on a copy. Dropped only there, it came back from the disk with the
+# next step and the phase was skipped after all.
+(
+    CHECKPOINT_DIR="${T}/copy" ROOT_PARTITION="${R}" KERNEL_TYPE=lts MODE=resume NON_INTERACTIVE=1
+    disk="${MOUNTPOINT}${CHECKPOINT_DIR_SUFFIX}"
+    rm -rf "${MOUNTPOINT}"; mkdir -p "${disk}" "${MOUNTPOINT}/usr/bin" "${MOUNTPOINT}/boot"
+    echo x > "${MOUNTPOINT}/usr/bin/xbps-install"; touch "${MOUNTPOINT}/boot/vmlinuz-6"
+    for c in disks rootfs_extract xbps_update users; do touch "${disk}/${c}"; done
+    echo mainline > "${disk}/kernel"
+    cp -a "${disk}" "${CHECKPOINT_DIR}"
+    mountpoint() { return 0; }
+    _detect_and_handle_resume
+    checkpoint_migrate_to_target
+    command ls "${CHECKPOINT_DIR}" | paste -sd' ' - > "${T}/left"
+) >/dev/null 2>&1
+assert_eq "the kernel of another type is installed again" "disks rootfs_extract users xbps_update" "$(cat "${T}/left")"
+
+echo "=== The same session, begun with an older installer ==="
+# Its checkpoints of the chroot are in the wrong place. Not seen, a system that is
+# nearly finished would lose everything newer than the ROOTFS.
+assert_eq "they are found and moved" "disks users yes" "$(
+    MODE=install ROOT_PARTITION=/dev/x2 TARGET_DISK=/dev/x CHECKPOINT_DIR="${T}/none" NON_INTERACTIVE=1; rm -rf "${MOUNTPOINT}"
+    mkdir -p "${MOUNTPOINT}${CHECKPOINT_DIR_SUFFIX}" "${MOUNTPOINT}${MOUNTPOINT}${CHECKPOINT_DIR_SUFFIX}"
+    touch "${MOUNTPOINT}${CHECKPOINT_DIR_SUFFIX}/disks" "${MOUNTPOINT}${MOUNTPOINT}${CHECKPOINT_DIR_SUFFIX}/users"
+    _mounted_root_device() { echo /dev/x2; }; is_on_partition() { return 0; }
+    _adopt_mounted_progress >/dev/null 2>&1
+    echo "$(command ls "${CHECKPOINT_DIR}" | paste -sd' ' -) $(xbps_update_done && echo yes || echo no)")"
+
+echo "=== What an interrupted update has written goes away first (void#51) ==="
+_interrupted() {
+    (
+        MOUNTPOINT="${T}/int" CHECKPOINT_DIR="${T}/int${CHECKPOINT_DIR_SUFFIX}" ROOT_PARTITION="${R}" MODE=resume NON_INTERACTIVE=1
+        rm -rf "${MOUNTPOINT}"; mkdir -p "${CHECKPOINT_DIR}" "${MOUNTPOINT}"/{etc/ssh,usr/bin,home/jan,var/cache/xbps,var/log}
+        echo old > "${MOUNTPOINT}/usr/bin/bash"; echo rootfs > "${MOUNTPOINT}/etc/hosts"
+        for c in disks rootfs_extract xbps_preconfig $1; do touch "${CHECKPOINT_DIR}/${c}"; done
+        sleep 0.1
+        for f in usr/bin/bash etc/ssh/sshd_config var/cache/xbps/bash.xbps home/jan/file var/log/void-installer.log; do : > "${MOUNTPOINT}/${f}"; done
+        touch -d 2020-01-01 "${MOUNTPOINT}/etc/ssh/sshd_config"      # packages carry their own dates
+        mountpoint() { return 0; }
+        _detect_and_handle_resume
+        cd "${MOUNTPOINT}"; find . -type f ! -path './tmp/*' | sort | paste -sd' ' -
+    ) 2>/dev/null
+}
+assert_eq "gone; the ROOTFS, homes and the log stay" "./etc/hosts ./home/jan/file ./var/log/void-installer.log" "$(_interrupted "")"
+assert_eq "update finished: nothing is removed" \
+    "./etc/hosts ./etc/ssh/sshd_config ./home/jan/file ./usr/bin/bash ./var/cache/xbps/bash.xbps ./var/log/void-installer.log" "$(_interrupted xbps_update)"
+
+echo "=== ROOTFS: downloaded whole, unpacked again when needed (void#51) ==="
+_rootfs() (
+    MOUNTPOINT="${T}/rfs" DRY_RUN=0 NON_INTERACTIVE=1 ROOTFS_FILE="" ROOTFS_EXPECTED_NAME=void-x86_64-ROOTFS-20250202.tar.xz
+    CHECKPOINT_DIR="${MOUNTPOINT}/cp"
+    rootfs_get_url() { ROOTFS_URL=https://x/y; }
+    chroot_teardown() { echo teardown; }
+    "$@"
+) 2>/dev/null
+rm -rf "${T}/rfs"; mkdir -p "${T}/rfs/usr/bin"
+curl() { while [[ "$1" != -o ]]; do shift; done; echo part > "$2"; return "${CURL_RC:-0}"; }
+( CURL_RC=1 _rootfs rootfs_download ) >/dev/null 2>&1 || true
+assert_eq "download cut off: not taken for the ROOTFS" "no" "$( ( MOUNTPOINT="${T}/rfs" _find_rootfs_file ) 2>/dev/null && echo yes || echo no)"
+_rootfs rootfs_download >/dev/null
+assert_eq "…and the next attempt gets it" "void-x86_64-ROOTFS-20250202.tar.xz" "$(cd "${T}/rfs"; command ls -d void-*)"
+unset -f curl
+mkdir -p "${T}/pack/usr/bin"; echo from-rootfs > "${T}/pack/usr/bin/xbps-install"
+tar cJf "${T}/rfs/void-x86_64-ROOTFS-20250202.tar.xz" -C "${T}/pack" .
+: > "${T}/rfs/usr/bin/xbps-install"
+out=$(_rootfs rootfs_extract)
+assert_eq "an xbps-install that is there does not stop the unpacking" "from-rootfs" "$(cat "${T}/rfs/usr/bin/xbps-install")"
+assert_contains "/dev and /proc of the live system are out of the way first" "teardown" "${out}"
+assert_eq "the ROOTFS stays for another attempt" "yes" "$([[ -s "${T}/rfs/void-x86_64-ROOTFS-20250202.tar.xz" ]] && echo yes || echo no)"
+curl() { while [[ "$1" != -o ]]; do shift; done; echo "SHA256 (void-x86_64-ROOTFS-20250202.tar.xz) = $(printf 'a%.0s' {1..64})" > "$2"; }
+( _rootfs rootfs_verify ) >/dev/null 2>&1 && rc=0 || rc=$?
+assert_eq "wrong checksum: stop, and the file is not used again" "1 no" "${rc} $([[ -e "${T}/rfs/void-x86_64-ROOTFS-20250202.tar.xz" ]] && echo yes || echo no)"
+unset -f curl
 
 echo "=== --resume and LUKS ==="
 _luks=(LUKS_ENABLED=yes LUKS_PARTITION="${R}")

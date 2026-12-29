@@ -607,6 +607,28 @@ Partitioning uses `sfdisk` (util-linux) — atomic stdin script instead of seque
 
 Resume after crash: `screen_progress()` checks for existing checkpoints and asks the user whether to resume. `checkpoint_validate()` verifies phase artifacts (e.g. whether ROOTFS is extracted, whether kernel is installed) — invalid checkpoints are removed.
 
+**In the chroot `CHECKPOINT_DIR` is `CHECKPOINT_DIR_SUFFIX`** (void#36). The exported value carries the host's path; used
+inside, the checkpoints went to `/mnt/void/mnt/void/tmp/…`, where the outer process never saw them. A checkpoint found
+invalid is removed from the copy `--resume` works on AND from the disk, or it comes back with `checkpoint_migrate_to_target`.
+
+**After a power cut a file can be there by name only** (void#51). `checkpoint_set` syncs, so everything up to the last
+checkpoint is whole; what came later may be empty. xbps does not notice: a damaged package is "already installed" (code 0),
+an empty file in `/etc` is taken for the user's own and kept even by a package only about to be installed, and
+`xbps-pkgdb -a` says nothing about it. Two answers, depending on where it stopped:
+
+- **Before `xbps_update` is finished: from the ROOTFS again.** `rootfs_forget_update` removes what the phase has written
+  (by ctime, newer than the `rootfs_extract` checkpoint, in `/etc`, `/usr`, `/boot` and the xbps directories), then the
+  tarball is unpacked over the rest. It therefore stays on the disk until the update is done (`rootfs_remove_tarball`).
+  Whether that point is behind us is one question, `xbps_update_done`; past it nothing is ever unpacked over the system.
+- **Later: `xbps_repair_interrupted`** at every new entry to the chroot. Empty files in `/etc` newer than the last checkpoint
+  go and their packages are reinstalled, the system is updated (the repository may have moved on since), and
+  `xbps-install -f` mends what `xbps-pkgdb -a` finds damaged. What decides is the ctime of the damaged FILE: one changed
+  before the last checkpoint is a setting of a finished step (zramen, a hidden session file) and is left alone.
+- **`finalize` is written before anything is cleaned up.** `system_finalize` used to clear the checkpoints first; once they
+  were in the right place, a crash at that moment left a finished system that the next run offered to format.
+
+`tests/e2e/xbps-repair.sh` runs both against the real xbps in Docker (a few minutes, no root on the host).
+
 **`--resume` mode** (`lib/resume.sh`): `try_resume_from_disk()` scans partitions (ext4/xfs/btrfs, for btrfs `subvol=@` first) looking for checkpoints and config; when nothing is found it asks for the passphrase of closed LUKS containers and looks inside; with several interrupted installations it asks which. Returns: 0 = config + checkpoints, 1 = only checkpoints, 2 = nothing found, 3 = no answer, the reason in `RESUME_PROBLEM` (a container stayed locked, its name is taken, nothing was chosen). 2 and 3 end with a message and never open the wizard. What is copied off the disk lives in a private directory (`_RESUME_DIR`) deleted on exit: under the usual names in `/tmp` it outlived a refused resume, and the next run took it for its own progress. `_save_config_to_target()` in `tui/progress.sh` saves config to the target disk after the partitioning phase.
 
 **`--resume` never partitions or formats** (void#44). `_KEEP_DISK=1` makes the disks phase mount only; a disk that cannot be unlocked or mounted ends the run (`_require_kept_disk`) instead of invalidating the checkpoints. Outside `--resume` only an installation still mounted at `MOUNTPOINT` from this session counts, and only when it is on the partition or disk chosen now (`_adopt_mounted_progress`); one from another disk is neither asked about nor touched. Rules that go with it:
@@ -730,6 +752,7 @@ bash tests/test_disk.sh          # Disk planning dry-run with sfdisk
 bash tests/test_checkpoint.sh    # Checkpoint validate + migrate
 bash tests/test_resume.sh        # Resume: scan, LUKS, device names of this boot, wizard
 bash tests/test_progress.sh      # When the disk may be partitioned and when never
+bash tests/test_interrupted.sh    # Packages after a power cut in a later phase (stubs with real xbps messages)
 bash tests/test_install.sh       # install.sh itself: traps, dry run, chroot arguments; void#47
 bash tests/test_multiboot.sh     # Multi-boot OS detection + serialization
 bash tests/test_infer_config.sh  # Config inference from installed system

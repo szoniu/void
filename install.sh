@@ -272,7 +272,9 @@ _do_chroot_phases() {
         checkpoint_set "xbps_update"
     else
         einfo "Skipping xbps update (checkpoint reached)"
+        xbps_repair_interrupted
     fi
+    rootfs_remove_tarball
 
     # Phase 6: System config
     if ! checkpoint_reached "system_config"; then
@@ -465,6 +467,9 @@ _do_chroot_phases() {
         system_finalize
         maybe_exec 'after_finalize'
         checkpoint_set "finalize"
+        # Only now: `finalize` says that this system is finished. The config carries
+        # password hashes, the checkpoints stay and are hidden by the tmpfs on /tmp.
+        rm -f "${CONFIG_ON_TARGET}"
     else
         einfo "Skipping finalization (checkpoint reached)"
     fi
@@ -576,6 +581,10 @@ main() {
         LOG_FILE="/var/log/void-installer.log"
         LOG_APPEND=1
         SKIPPED_LOG="/var/log/void-installer-skipped.log"
+        # The variable arrives with the host's path in it. Used in here, it put the
+        # checkpoints where the outer process does not see them (void#36).
+        CHECKPOINT_DIR="${CHECKPOINT_DIR_SUFFIX}"
+        export CHECKPOINT_DIR
     fi
 
     # A dry run must not touch the checkpoints, the config or the mount point of a

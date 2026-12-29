@@ -78,7 +78,11 @@ rootfs_download() {
     export ROOTFS_FILE
 
     einfo "Downloading ROOTFS to ${ROOTFS_FILE}..."
-    try "Downloading Void ROOTFS" curl -fSL -o "${ROOTFS_FILE}" "${ROOTFS_URL}"
+    # Under its own name only when it is whole and on the disk: a file that is there
+    # is not downloaded again, and half of one failed the checksum on every --resume.
+    try "Downloading Void ROOTFS" curl -fSL -o "${ROOTFS_FILE}.part" "${ROOTFS_URL}"
+    sync -f "${ROOTFS_FILE}.part" 2>/dev/null || sync
+    mv -f "${ROOTFS_FILE}.part" "${ROOTFS_FILE}"
 
     einfo "ROOTFS downloaded: ${ROOTFS_FILE}"
 }
@@ -125,10 +129,36 @@ rootfs_verify() {
         eerror "SHA256 mismatch!"
         eerror "Expected: ${expected_hash}"
         eerror "Got:      ${actual_hash}"
-        die "ROOTFS verification failed"
+        rm -f "${ROOTFS_FILE}"
+        die "ROOTFS verification failed. The file has been removed, so the next run downloads it again"
     fi
 
     einfo "SHA256 verification passed"
+}
+
+# rootfs_forget_update — Remove what an interrupted update of the packages has written
+# $1 — the checkpoint set when the ROOTFS had been unpacked
+#
+# The ROOTFS brings back its own files, but not everything can stay until then: xbps
+# takes a file in /etc for the user's own and leaves it, also when it is empty and the
+# package is only about to be installed. By the time of the inode (ctime), because
+# files from packages carry the dates they were built with. Homes, logs and whatever
+# else is on the partition are not touched.
+rootfs_forget_update() {
+    local unpacked="$1" dir
+    ewarn "The update of the packages was interrupted: starting again from the ROOTFS"
+    for dir in etc usr boot var/db/xbps var/cache/xbps; do
+        [[ -d "${MOUNTPOINT}/${dir}" ]] || continue
+        find "${MOUNTPOINT}/${dir}" -xdev ! -type d -cnewer "${unpacked}" -delete || \
+            ewarn "Not everything in /${dir} could be removed"
+    done
+    sync -f "${MOUNTPOINT}" 2>/dev/null || sync
+}
+
+# rootfs_remove_tarball — Called in the chroot once the update is finished: until then
+# --resume may have to unpack it again
+rootfs_remove_tarball() {
+    rm -f /void-x86_64-ROOTFS-*.tar.xz
 }
 
 # rootfs_extract — Extract ROOTFS tarball to mountpoint
@@ -144,17 +174,13 @@ rootfs_extract() {
         _find_rootfs_file || die "No ROOTFS file found to extract"
     fi
 
-    # Check if already extracted (resume case)
-    if [[ -f "${MOUNTPOINT}/usr/bin/xbps-install" ]]; then
-        einfo "ROOTFS already extracted (xbps-install found)"
-        return 0
-    fi
+    # An attempt that was killed leaves /dev and /proc of the live system in there
+    chroot_teardown
 
+    # Also over what is there. An xbps-install in place says only that the unpacking
+    # had got to it, not that it was finished.
     einfo "Extracting ROOTFS to ${MOUNTPOINT}..."
     try "Extracting Void ROOTFS" tar xpf "${ROOTFS_FILE}" -C "${MOUNTPOINT}"
 
     einfo "ROOTFS extracted successfully"
-
-    # Clean up tarball to save space (after checkpoint to allow resume)
-    rm -f "${ROOTFS_FILE}"
 }

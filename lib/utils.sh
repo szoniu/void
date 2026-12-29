@@ -299,12 +299,13 @@ checkpoint_validate() {
             return 1 ;;  # always re-run (fast)
         disks)
             [[ -b "${ROOT_PARTITION:-}" ]] && mountpoint -q "${MOUNTPOINT}" 2>/dev/null ;;
-        rootfs_extract)
-            [[ -f "${MOUNTPOINT}/usr/bin/xbps-install" ]] ;;
-        xbps_preconfig)
-            [[ -d "${MOUNTPOINT}/etc/xbps.d/" ]] ;;
+        # An update of the packages cut off in the middle leaves files that are there
+        # by name only, xbps-install and bash among them (void#51). Until it is
+        # finished, start again from the ROOTFS, which stays on the disk for that.
         rootfs_download|rootfs_verify)
-            ls "${MOUNTPOINT}"/void-x86_64-ROOTFS-*.tar.xz &>/dev/null 2>&1 ;;
+            xbps_update_done || compgen -G "${MOUNTPOINT}/void-x86_64-ROOTFS-*.tar.xz" >/dev/null ;;
+        rootfs_extract|xbps_preconfig)
+            xbps_update_done ;;
         chroot)
             [[ -f "${MOUNTPOINT}${CHECKPOINT_DIR_SUFFIX}/finalize" ]] ;;
         kernel)
@@ -328,10 +329,40 @@ checkpoint_validate() {
     esac
 }
 
+# xbps_update_done — Is the first update of the packages behind us?
+# Any later step of the chroot proves it, also when its own checkpoint is missing.
+xbps_update_done() {
+    local cp_name inner=0
+    for cp_name in "${CHECKPOINTS[@]}"; do
+        if [[ "${cp_name}" == "xbps_update" ]]; then inner=1; fi
+        if [[ ${inner} -eq 1 ]] && checkpoint_reached "${cp_name}"; then return 0; fi
+    done
+    return 1
+}
+
+# checkpoint_adopt_nested — Bring in what an older installer has set in the chroot
+# $1 — root directory of the target, $2 — where to
+#
+# Installers before void#36 kept those under the host's path. Not seen, a system that is
+# nearly finished would be unpacked over again. A newer checkpoint is never replaced.
+checkpoint_adopt_nested() {
+    local nested="$1${MOUNTPOINT}${CHECKPOINT_DIR_SUFFIX}" f
+    [[ -d "${nested}" && ! -L "${nested}" && -O "${nested}" ]] || return 0
+    for f in "${nested}"/*; do
+        if [[ -f "${f}" && ! -e "$2/${f##*/}" ]]; then cp -a "${f}" "$2/" || return 1; fi
+    done
+}
+
 # checkpoint_migrate_to_target — Move checkpoints from /tmp to target disk
 # Called after mounting filesystems so checkpoints survive reformat
 checkpoint_migrate_to_target() {
-    local target_dir="${MOUNTPOINT}${CHECKPOINT_DIR_SUFFIX}"
+    local target_dir="${MOUNTPOINT}${CHECKPOINT_DIR_SUFFIX}" nested="${MOUNTPOINT}${MOUNTPOINT}"
+    # Taken over already (checkpoint_adopt_nested). Left there, they would come back
+    # with every --resume, also after they were found invalid.
+    if [[ -d "${nested}${CHECKPOINT_DIR_SUFFIX}" ]]; then
+        rm -rf "${nested}${CHECKPOINT_DIR_SUFFIX}"
+        ( cd "${MOUNTPOINT}" && rmdir -p ".${MOUNTPOINT}${CHECKPOINT_DIR_SUFFIX%/*}" ) 2>/dev/null || true
+    fi
     [[ "${CHECKPOINT_DIR}" == "${target_dir}" ]] && return 0
     mkdir -p "${target_dir}"
     [[ -d "${CHECKPOINT_DIR}" ]] && cp -a "${CHECKPOINT_DIR}/"* "${target_dir}/" 2>/dev/null || true

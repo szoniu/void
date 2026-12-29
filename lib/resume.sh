@@ -110,6 +110,7 @@ _copy_resume_data() {
     rm -rf "${CHECKPOINT_DIR}"
     mkdir -p "${CHECKPOINT_DIR}"
     cp -a "${root}${CHECKPOINT_DIR_SUFFIX}/." "${CHECKPOINT_DIR}/" || return 1
+    checkpoint_adopt_nested "${root}" "${CHECKPOINT_DIR}" || return 1
 
     RESUME_FSTAB=$(cat "${root}/etc/fstab" 2>/dev/null) || RESUME_FSTAB=""
     RESUME_HAS_CONFIG=0
