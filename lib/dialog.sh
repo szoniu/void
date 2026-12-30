@@ -758,7 +758,9 @@ dialog_checklist() {
             "${items[@]}" \
             3>&1 1>&2 2>&3) || return $?
     fi
-    echo "${result}"
+    # whiptail puts every tag in quotes, and config_load takes no value with them: the
+    # chroot phase of this very installation would stop on it
+    echo "${result//\"/}"
 }
 
 # dialog_gauge — Display a progress gauge

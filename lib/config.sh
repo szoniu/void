@@ -86,6 +86,12 @@ _config_values_fit() (
     source "$1"
     while IFS='=' read -r name _; do
         value="${!name}"
+        # A word starting with "-" is an option to the package manager, another
+        # repository for instance
+        if [[ "${name}" =~ ^(EXTRA_PACKAGES|DESKTOP_EXTRAS)$ && " ${value}" == *[[:space:]]-* ]]; then
+            eerror "${name} must not contain options, only names"
+            bad=1; continue
+        fi
         case "${name}" in
             SWAP_SIZE_MIB|SHRINK_NEW_SIZE_MIB)
                 if [[ "${value}" =~ ^(0|[1-9][0-9]*)?$ ]]; then continue; fi
@@ -96,6 +102,9 @@ _config_values_fit() (
             UMPC_PANEL_ORIENTATION|UMPC_VIDEO_CONNECTOR|UMPC_FBCON_ROTATE)
                 if [[ "${value}" =~ ^[A-Za-z0-9_.-]*$ ]]; then continue; fi
                 eerror "${name} has to be one plain word" ;;
+            TARGET_DISK|*_PARTITION)
+                if [[ "${value}" =~ ^(/[A-Za-z0-9_./:@+=,-]+)?$ ]]; then continue; fi
+                eerror "${name} has to be the path of a device" ;;
             USER_FULLNAME|DETECTED_OSES_SERIALIZED|*_DEVICE_NAME|*_MODEL|UMPC_VENDOR)
                 continue ;;
             *)  if [[ "${value}" != *[\$\`\"\\\'[:cntrl:]]* ]]; then continue; fi
@@ -105,6 +114,15 @@ _config_values_fit() (
     done < "$1"
     exit "${bad}"
 )
+
+# config_is_safe <file> — Would config_load take it?
+config_is_safe() {
+    local plain rc=0
+    plain=$(mktemp "${TMPDIR:-/tmp}/void-config-check.XXXXXX") || return 1
+    _config_plain_lines "$1" > "${plain}" && _config_values_fit "${plain}" || rc=1
+    rm -f "${plain}"
+    return "${rc}"
+}
 
 # config_load — Load configuration from file
 config_load() {
@@ -118,7 +136,7 @@ config_load() {
     # Only what has passed the check is sourced, and nothing of the file is taken when
     # a single line has not: half a configuration is worse than none.
     local safe_file
-    safe_file=$(mktemp "${TMPDIR:-/tmp}/void-config-safe.XXXXXX")
+    safe_file=$(mktemp "${TMPDIR:-/tmp}/void-config-safe.XXXXXX") || return 1
     if ! _config_plain_lines "${file}" > "${safe_file}" || ! _config_values_fit "${safe_file}"; then
         rm -f "${safe_file}"
         eerror "Nothing was loaded from ${file}"
@@ -450,6 +468,19 @@ validate_config() {
         if [[ ! "${SHRINK_NEW_SIZE_MIB:-}" =~ ^[1-9][0-9]*$ ]]; then
             errors+=("SHRINK_PARTITION set requires SHRINK_NEW_SIZE_MIB > 0")
         fi
+    fi
+
+    # --- Can it be read back? ---
+    # The chroot phase, --install and --resume take the saved file only when every value
+    # fits. Found out there, it is after the disk has been erased, or too late to go back
+    # to the screen where it was typed.
+    local plain line
+    if plain=$(mktemp "${TMPDIR:-/tmp}/void-config-check.XXXXXX"); then
+        config_dump > "${plain}"
+        while IFS= read -r line; do
+            if [[ "${line}" == *"[ERROR]"* ]]; then errors+=("${line#*"[ERROR] "}"); fi
+        done < <(_config_values_fit "${plain}" 2>&1 || true)
+        rm -f "${plain}"
     fi
 
     # --- Output ---

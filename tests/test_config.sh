@@ -133,7 +133,8 @@ done
 for _line in "SWAP_SIZE_MIB='a[\$(touch ${RAN})]'" "SHRINK_NEW_SIZE_MIB='1+1'" "KEYMAP='\$(touch ${RAN})'" "TIMEZONE='\`touch ${RAN}\`'" \
              "USER_PASSWORD_HASH=\$'\$6\$a\$b\\nroot:\$6\$c\$d'" "ROOT_PASSWORD_HASH='a:b'" "SWAP_SIZE_MIB='08'" "SHRINK_NEW_SIZE_MIB='04000'" \
              "UMPC_PANEL_ORIENTATION='right_side_up init=/bin/sh'" "KEYMAP=\$'\\x24(touch ${RAN})'" \
-             "UMPC_VIDEO_CONNECTOR='x\";touch ${RAN};\"'" "LOCALE=\$'C\\ntouch ${RAN}'"; do
+             "UMPC_VIDEO_CONNECTOR='x\";touch ${RAN};\"'" "LOCALE=\$'C\\ntouch ${RAN}'" \
+             "SHRINK_PARTITION='/dev/sda1 -o bind /etc'" "ROOT_PARTITION='-t'" "EXTRA_PACKAGES='vim -R http://x/'" "DESKTOP_EXTRAS='-C /tmp/x'"; do
     assert_eq "refused, though it is only text: $(printf '%q' "${_line//${RAN}/F}")" "1 quiet before de" "$(_loads "${_line}")"
 done
 assert_eq "a hash keeps its dollars" '$6$a$b' "$(printf '%s\n' "ROOT_PASSWORD_HASH='\$6\$a\$b'" > "${TMPFILE3}"; config_load "${TMPFILE3}" >/dev/null 2>&1; echo "${ROOT_PASSWORD_HASH}")"
@@ -145,6 +146,7 @@ assert_eq "a plain word" "0 quiet void-1 pl" "$(_loads 'HOSTNAME=void-1')"
 assert_eq "an empty value" "0 quiet  pl" "$(_loads 'HOSTNAME=')"
 assert_eq "export in front" "0 quiet nuc pl" "$(_loads $'export \t HOSTNAME=\'nuc\'')"
 assert_eq "the last line without its end" "0 last" "$(printf "KEYMAP='pl'\nHOSTNAME='last'" > "${TMPFILE3}"; HOSTNAME=x; config_load "${TMPFILE3}" >/dev/null 2>&1; echo "$? ${HOSTNAME}")"
+assert_eq "a device by its id, a name with a hyphen inside" "0 quiet nuc pl" "$(_loads $'HOSTNAME=nuc\nROOT_PARTITION=/dev/disk/by-id/nvme-X_1.2:3-part1\nLUKS_PARTITION=\nEXTRA_PACKAGES=\'libreoffice-kde gst-plugins-good1\'')"
 # Whatever config_save writes has to come back
 for _value in "it's" 'a"b' 'back\slash' $'two\nlines\ttab' $'\e[2J' 'żółć $HOME `x`' "'" "\\'" ' '; do
     USER_FULLNAME="${_value}"; config_save "${TMPFILE3}" >/dev/null 2>&1; USER_FULLNAME=""
@@ -153,6 +155,34 @@ for _value in "it's" 'a"b' 'back\slash' $'two\nlines\ttab' $'\e[2J' 'żółć $H
     assert_eq "…also in the C locale" "0 ${_value@Q}" "$(export LC_ALL=C; USER_FULLNAME=""; _rc=0; config_load "${TMPFILE3}" >/dev/null 2>&1 || _rc=$?; unset LC_ALL; echo "${_rc} ${USER_FULLNAME@Q}")"
 done
 rm -f "${RAN}"
+
+# Comparing printed the values and read them back line by line: the second line of one
+# was taken for a name, and ${!name} runs a command standing in an index
+echo ""
+echo "=== Test: comparing with a preset ==="
+export DATA_DIR
+source "${LIB_DIR}/preset.sh"
+printf '%s\n' "USER_FULLNAME=\$'x\\na[\$(touch ${RAN})]=y'" > "${TMPFILE3}"
+assert_eq "a command in the second line of a value is not run" "quiet" "$(preset_compare "${TMPFILE3}" >/dev/null 2>&1 || true; [[ -e "${RAN}" ]] && echo RAN || echo quiet)"
+printf '%s\n' "KEYMAP='pl'" "HOSTNAME='box'" > "${TMPFILE3}"
+assert_eq "only what differs is listed" "DIFF: HOSTNAME: preset='box' current='mine'" "$(for v in "${CONFIG_VARS[@]}"; do unset "${v}"; done; HOSTNAME=mine KEYMAP=pl; preset_compare "${TMPFILE3}" 2>/dev/null)"
+rm -f "${RAN}"
+
+echo ""
+echo "=== Test: what the wizard saves can be loaded ==="
+# whiptail puts the chosen items in quotes. The config with them stopped the chroot phase
+# of the same installation, after the disk had been erased.
+export NON_INTERACTIVE=1
+source "${LIB_DIR}/utils.sh"
+source "${LIB_DIR}/dialog.sh"
+WT=$(mktemp -d); printf '#!/bin/sh\nprintf %%s "\\"firefox\\" \\"kate\\"" >&2\n' > "${WT}/whiptail"; chmod +x "${WT}/whiptail"
+assert_eq "a list from whiptail comes without quotes" "firefox kate" "$(DIALOG_CMD="${WT}/whiptail"; dialog_checklist "Apps" firefox "Web" on kate "Text" on 2>/dev/null || true)"
+rm -rf "${WT}"
+# _summary <variable> <value> — what the summary screen says about it
+_summary() { ( printf -v "$1" '%s' "$2"; DRY_RUN=1 validate_config 2>/dev/null || true ) | grep -- "- $1 " || true; }
+assert_eq "a value that would be refused later is said on the summary" "1" "$(_summary EXTRA_PACKAGES "vim 'x'" | grep -c 'must not contain' || true)"
+assert_eq "…a size with a zero in front too" "- SWAP_SIZE_MIB has to be a number" "$(_summary SWAP_SIZE_MIB 04096)"
+assert_eq "…a good one is not mentioned" "" "$(_summary EXTRA_PACKAGES "vim htop")"
 
 # Cleanup
 rm -f "${TMPFILE}" "${TMPFILE2}" "${TMPFILE3}" "${LOG_FILE}"
