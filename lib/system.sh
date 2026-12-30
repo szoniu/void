@@ -87,6 +87,9 @@ EOF
 # system_set_keymap — Configure console keymap
 system_set_keymap() {
     local keymap="${KEYMAP:-us}"
+    # What the menu offered before (void#47): kbd has br-abnt and br-abnt2 only, and the
+    # console stayed without the chosen keymap
+    if [[ "${keymap}" == "br" ]]; then keymap="br-abnt2"; fi
     einfo "Setting keymap: ${keymap}"
 
     # Void uses /etc/rc.conf for keymap

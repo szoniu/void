@@ -18,6 +18,8 @@ screen_desktop_select() {
         return "${TUI_BACK}"
     fi
 
+    # Applications chosen for the other desktop say nothing about this one
+    if [[ "${choice}" != "${current}" ]]; then unset DESKTOP_EXTRAS; fi
     DESKTOP_TYPE="${choice}"
     export DESKTOP_TYPE
 
@@ -49,12 +51,17 @@ switched to Wayland (kwin_wayland), which is the piece\n\
 that would otherwise start an X server at boot."
     fi
 
-    if dialog_yesno "Wayland-only Installation" \
+    # Enter keeps what a preset or an earlier visit has said, Esc goes back
+    local answer=0
+    dialog_yesno "Wayland-only Installation" \
         "Install without the X server (xorg-server)?\n\n\
 ${detail}\n\n\
 X11 applications keep working through Xwayland.\n\
 Say no if you rely on X-only tooling (screen sharing in\n\
-older apps, some remote-desktop and automation tools)."; then
+older apps, some remote-desktop and automation tools)." \
+        "$([[ "${WAYLAND_ONLY:-}" != "no" ]] || echo defaultno)" || answer=$?
+    if [[ ${answer} -gt 1 ]]; then return 1; fi
+    if [[ ${answer} -eq 0 ]]; then
         WAYLAND_ONLY="yes"
     else
         WAYLAND_ONLY="no"

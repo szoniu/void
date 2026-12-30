@@ -93,7 +93,8 @@ Each screen is a `screen_*()` function that returns:
 `run_wizard()` in `lib/dialog.sh` manages the screen index based on return code. Cancel in any dialog is treated as `TUI_BACK`.
 
 A screen must not lose a value it was given: preselect from the variable, not from a constant (`_extra_pkg_state` in
-`tui/extra_packages.sh` is the pattern). Otherwise Enter-Enter-Enter through a loaded preset silently resets it.
+`tui/extra_packages.sh` is the pattern). Otherwise Enter-Enter-Enter through a loaded preset silently resets it. In a
+menu Enter takes the first row, so the list goes through `menu_current_first`; a value that is not on the list is put on it.
 
 ### Configuration variables
 

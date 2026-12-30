@@ -18,7 +18,7 @@ Tip: Run 'ls /usr/share/zoneinfo/' to see available zones." \
 
     # Locale
     local locale_choice
-    locale_choice=$(dialog_menu "System Locale" \
+    menu_current_first "${LOCALE:-}" \
         "en_US.UTF-8" "English (US)" \
         "en_GB.UTF-8" "English (UK)" \
         "de_DE.UTF-8" "German" \
@@ -31,13 +31,13 @@ Tip: Run 'ls /usr/share/zoneinfo/' to see available zones." \
         "ja_JP.UTF-8" "Japanese" \
         "zh_CN.UTF-8" "Chinese (Simplified)" \
         "ko_KR.UTF-8" "Korean" \
-        "custom"       "Enter custom locale") \
-        || return "${TUI_BACK}"
+        "custom"       "Enter custom locale"
+    locale_choice=$(dialog_menu "System Locale" "${MENU_ITEMS[@]}") || return "${TUI_BACK}"
 
     if [[ "${locale_choice}" == "custom" ]]; then
         locale_choice=$(dialog_inputbox "Custom Locale" \
             "Enter locale (e.g., nl_NL.UTF-8):" \
-            "en_US.UTF-8") || return "${TUI_BACK}"
+            "${LOCALE:-en_US.UTF-8}") || return "${TUI_BACK}"
     fi
 
     LOCALE="${locale_choice}"
@@ -45,7 +45,8 @@ Tip: Run 'ls /usr/share/zoneinfo/' to see available zones." \
 
     # Keymap
     local keymap_choice
-    keymap_choice=$(dialog_menu "Console Keymap" \
+    if [[ "${KEYMAP:-}" == "br" ]]; then KEYMAP="br-abnt2"; fi     # an older preset, see system_set_keymap
+    menu_current_first "${KEYMAP:-}" \
         "us"    "US English" \
         "uk"    "UK English" \
         "de"    "German" \
@@ -53,15 +54,15 @@ Tip: Run 'ls /usr/share/zoneinfo/' to see available zones." \
         "es"    "Spanish" \
         "it"    "Italian" \
         "pl"    "Polish" \
-        "br"    "Brazilian Portuguese" \
+        "br-abnt2" "Brazilian Portuguese" \
         "ru"    "Russian" \
         "jp106" "Japanese" \
-        "custom" "Enter custom keymap") \
-        || return "${TUI_BACK}"
+        "custom" "Enter custom keymap"
+    keymap_choice=$(dialog_menu "Console Keymap" "${MENU_ITEMS[@]}") || return "${TUI_BACK}"
 
     if [[ "${keymap_choice}" == "custom" ]]; then
         keymap_choice=$(dialog_inputbox "Custom Keymap" \
-            "Enter keymap name:" "us") || return "${TUI_BACK}"
+            "Enter keymap name:" "${KEYMAP:-us}") || return "${TUI_BACK}"
     fi
 
     KEYMAP="${keymap_choice}"
@@ -101,7 +102,8 @@ Tip: Run 'ls /usr/share/zoneinfo/' to see available zones." \
     done
 
     local font_choice
-    font_choice=$(dialog_menu "${font_title}" "${font_items[@]}") \
+    menu_current_first "${CONSOLE_FONT:-}" "${font_items[@]}"
+    font_choice=$(dialog_menu "${font_title}" "${MENU_ITEMS[@]}") \
         || return "${TUI_BACK}"
 
     # "default" is a menu tag, not a font name — the empty value is what tells

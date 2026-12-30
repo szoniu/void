@@ -2,6 +2,32 @@
 # tui/desktop_config.sh — Desktop applications selection for Void Linux
 source "${LIB_DIR}/protection.sh"
 
+# _ask_apps <name> <description> <on|off>... — The list of applications
+#
+# Ticked is what a preset or an earlier visit has said, and the given state only when
+# nothing has been chosen yet (unset): Enter must not lose it (void#47). Applications
+# from a preset that are not on the list stay chosen. Sets DESKTOP_EXTRAS.
+_ask_apps() {
+    local -a items=()
+    local chosen=" ${DESKTOP_EXTRAS:-} " unlisted state app extras
+    chosen="${chosen//\"/}"     # a preset saved with whiptail
+    unlisted="${chosen}"
+    while (( $# >= 3 )); do
+        state="$3"
+        if [[ -n "${DESKTOP_EXTRAS+x}" ]]; then
+            state="off"
+            if [[ "${chosen}" == *" $1 "* ]]; then state="on"; fi
+        fi
+        items+=("$1" "$2" "${state}")
+        unlisted="${unlisted// $1 / }"
+        shift 3
+    done
+    extras=$(dialog_checklist "Desktop Applications" "${items[@]}") || return 1
+    for app in ${unlisted}; do extras+="${extras:+ }${app}"; done
+    DESKTOP_EXTRAS="${extras}"
+    export DESKTOP_EXTRAS
+}
+
 screen_desktop_config() {
     local desktop="${DESKTOP_TYPE:-kde}"
 
@@ -25,8 +51,7 @@ _screen_desktop_config_kde() {
     dialog_msgbox "Desktop Environment" "${info_text}" || return "${TUI_ABORT}"
 
     # Desktop application checklist
-    local extras
-    extras=$(dialog_checklist "Desktop Applications" \
+    _ask_apps \
         "konsole"      "Terminal emulator"        "on"  \
         "dolphin"      "File manager"             "on"  \
         "kate"         "Text editor"              "on"  \
@@ -45,11 +70,8 @@ _screen_desktop_config_kde() {
         "kdenlive"     "Video editor"             "off" \
         "obs"          "Screen recorder/streamer" "off" \
         "libreoffice"  "LibreOffice suite"        "off" \
-        "thunderbird"  "Thunderbird email client" "off") \
+        "thunderbird"  "Thunderbird email client" "off" \
         || return "${TUI_BACK}"
-
-    DESKTOP_EXTRAS="${extras}"
-    export DESKTOP_EXTRAS
 
     einfo "Desktop extras: ${DESKTOP_EXTRAS}"
     return "${TUI_NEXT}"
@@ -68,8 +90,7 @@ _screen_desktop_config_gnome() {
     dialog_msgbox "Desktop Environment" "${info_text}" || return "${TUI_ABORT}"
 
     # GNOME application checklist
-    local extras
-    extras=$(dialog_checklist "Desktop Applications" \
+    _ask_apps \
         "gnome-tweaks"   "GNOME Tweaks"                  "on"  \
         "gnome-calendar" "GNOME Calendar"                "off" \
         "gnome-weather"  "GNOME Weather"                 "off" \
@@ -78,11 +99,8 @@ _screen_desktop_config_gnome() {
         "firefox"        "Firefox web browser"           "on"  \
         "vlc"            "VLC media player"              "off" \
         "libreoffice"    "LibreOffice suite"             "off" \
-        "gimp"           "GIMP image editor"             "off") \
+        "gimp"           "GIMP image editor"             "off" \
         || return "${TUI_BACK}"
-
-    DESKTOP_EXTRAS="${extras}"
-    export DESKTOP_EXTRAS
 
     einfo "Desktop extras: ${DESKTOP_EXTRAS}"
     return "${TUI_NEXT}"

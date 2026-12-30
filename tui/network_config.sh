@@ -17,7 +17,8 @@ screen_network_config() {
     readarray -t mirror_items < <(get_mirror_list_for_dialog)
 
     local mirror
-    mirror=$(dialog_menu "Void Linux Mirror" "${mirror_items[@]}") || return "${TUI_BACK}"
+    menu_current_first "${MIRROR_URL:-}" "${mirror_items[@]}"
+    mirror=$(dialog_menu "Void Linux Mirror" "${MENU_ITEMS[@]}") || return "${TUI_BACK}"
 
     MIRROR_URL="${mirror}"
     export MIRROR_URL

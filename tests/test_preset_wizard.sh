@@ -211,6 +211,48 @@ for _c in niri sway Hyprland; do assert_eq "kompozytor ${_c} z presetu zostaje" 
 assert_eq "bez wyboru: Hyprland, jak dotąd" "Hyprland" "$(_noctalia "")"
 
 # ---------------------------------------------------------------------------
+echo "=== Język, klawiatura, serwer, programy: sam Enter zostawia wartości z presetu (void#47) ==="
+source "${DATA_DIR}/mirrors.sh"
+source "${TUI_DIR}/locale_config.sh"; source "${TUI_DIR}/network_config.sh"
+source "${TUI_DIR}/desktop_select.sh"; source "${TUI_DIR}/desktop_config.sh"
+# Enter: w menu pierwsza pozycja, na listach to, co zaznaczone, w polu podpowiedź,
+# w pytaniu „Yes", chyba że kursor stoi na „No"
+_enter() {
+    dialog_menu() { echo "$2"; }
+    dialog_inputbox() { echo "$3"; }
+    dialog_msgbox() { :; }
+    dialog_radiolist() { shift; while [[ $# -gt 0 ]]; do [[ "$3" != on ]] || echo "$1"; shift 3; done; }
+    dialog_checklist() { shift; local r=""; while [[ $# -gt 0 ]]; do [[ "$3" != on ]] || r+="${r:+ }$1"; shift 3; done; echo "${r}"; }
+    dialog_yesno() { [[ "${3:-}" != defaultno ]]; }
+    suggest_console_font() { echo ter-v32n; }
+}
+# _screens <NAZWA=wartość...> — cztery ekrany po samym Enter, potem wartości
+_screens() {
+    (
+        _enter; unset LOCALE KEYMAP MIRROR_URL CONSOLE_FONT TIMEZONE DESKTOP_TYPE DESKTOP_EXTRAS WAYLAND_ONLY
+        for v in "$@"; do printf -v "${v%%=*}" '%s' "${v#*=}"; done
+        for s in network_config locale_config desktop_select desktop_config; do "screen_${s}" >/dev/null 2>&1 || echo "${s}: $?"; done
+        echo "${LOCALE} ${KEYMAP} ${CONSOLE_FONT:--} ${MIRROR_URL} ${DESKTOP_TYPE} ${WAYLAND_ONLY} [${DESKTOP_EXTRAS}]"
+    )
+}
+assert_eq "wartości z listy" "pl_PL.UTF-8 pl ter-v20n https://void.sakamoto.pl kde no [firefox kcalc]" \
+    "$(_screens LOCALE=pl_PL.UTF-8 KEYMAP=pl CONSOLE_FONT=ter-v20n MIRROR_URL=https://void.sakamoto.pl WAYLAND_ONLY=no DESKTOP_TYPE=kde DESKTOP_EXTRAS="kcalc firefox")"
+assert_eq "wartości spoza listy" "nl_NL.UTF-8 dvorak - https://my.mirror/void kde yes [konsole yakuake kup]" \
+    "$(_screens LOCALE=nl_NL.UTF-8 KEYMAP=dvorak MIRROR_URL=https://my.mirror/void WAYLAND_ONLY=yes DESKTOP_EXTRAS="yakuake konsole kup")"
+assert_eq "bez presetu: jak dotąd" "en_US.UTF-8 us - https://repo-default.voidlinux.org kde yes [konsole dolphin kate firefox gwenview okular ark spectacle]" "$(_screens)"
+assert_eq "wszystkie programy odznaczone: tak zostaje" "[]" "$(_screens DESKTOP_EXTRAS= | sed 's/.* \[/[/')"
+assert_eq "programy z whiptail, w cudzysłowach" "[konsole kate]" "$(_screens 'DESKTOP_EXTRAS="konsole" "kate"' | sed 's/.* \[/[/')"
+assert_eq "GNOME z presetu ze swoimi programami" "gnome no [firefox gimp]" "$(_screens DESKTOP_TYPE=gnome WAYLAND_ONLY=no DESKTOP_EXTRAS="gimp firefox" | sed 's|.*org ||')"
+assert_eq "zmiana pulpitu: programy KDE nie przechodzą do GNOME" "gnome [gnome-tweaks firefox]" "$(
+    _enter; DESKTOP_TYPE=kde DESKTOP_EXTRAS="konsole kate" WAYLAND_ONLY=no; dialog_radiolist() { echo gnome; }
+    screen_desktop_select >/dev/null 2>&1; screen_desktop_config >/dev/null 2>&1; echo "${DESKTOP_TYPE} [${DESKTOP_EXTRAS}]")"
+assert_eq "Esc na pytaniu o Wayland cofa, to nie jest odmowa" "${TUI_BACK} yes" "$(
+    _enter; DESKTOP_TYPE=kde WAYLAND_ONLY=yes; dialog_yesno() { return 255; }; rc=0; screen_desktop_select >/dev/null 2>&1 || rc=$?; echo "${rc} ${WAYLAND_ONLY}")"
+# Pakiet kbd ma tylko br-abnt i br-abnt2
+assert_eq "klawiatura brazylijska: nazwa, która istnieje" "br-abnt2" "$(_enter; KEYMAP=br; screen_locale_config >/dev/null 2>&1; echo "${KEYMAP}")"
+assert_eq "…także na liście" "0" "$(grep -cE '^ *"br" ' "${TUI_DIR}/locale_config.sh" || true)"
+
+# ---------------------------------------------------------------------------
 echo "=== Pakiety: samo przejście przez ekran niczego nie gubi ==="
 
 # Użytkownik wciska tylko Enter: checklista oddaje to, co było zaznaczone,

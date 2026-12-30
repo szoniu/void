@@ -838,6 +838,32 @@ dialog_prgbox() {
     fi
 }
 
+# menu_current_first — Order menu items so that Enter keeps the current value
+# Usage: menu_current_first "<current value>" tag desc [tag desc...]
+# Sets MENU_ITEMS. A menu has no preselected row, Enter takes the first one: walking
+# through the screens after loading a preset replaced its language, keymap and server
+# with whatever happened to be on top (void#47). A value that is not on the list is put
+# on it.
+menu_current_first() {
+    local current="$1" found=""
+    local -a rest=()
+    shift
+    MENU_ITEMS=()
+    while (( $# >= 2 )); do
+        if [[ -n "${current}" && "$1" == "${current}" ]]; then
+            MENU_ITEMS=("$1" "$2 (current)")
+            found=1
+        else
+            rest+=("$1" "$2")
+        fi
+        shift 2
+    done
+    if [[ -n "${current}" && -z "${found}" ]]; then
+        MENU_ITEMS=("${current}" "(current)")
+    fi
+    MENU_ITEMS+=("${rest[@]}")
+}
+
 # --- Wizard navigation ---
 
 # Navigation stack for wizard
