@@ -26,6 +26,11 @@ system_set_timezone() {
 # system_set_locale — Configure locale
 system_set_locale() {
     local locale="${LOCALE:-en_US.UTF-8}"
+    # The same as with the keymap below: part of a program for sed
+    if [[ ! "${locale}" =~ ^[A-Za-z0-9._@-]+$ ]]; then
+        ewarn "Locale '${locale}' contains unexpected characters — using en_US.UTF-8"
+        locale="en_US.UTF-8"
+    fi
     einfo "Setting locale: ${locale}"
 
     # Enable locale in libc-locales
@@ -90,21 +95,19 @@ system_set_keymap() {
     # What the menu offered before (void#47): kbd has br-abnt and br-abnt2 only, and the
     # console stayed without the chosen keymap
     if [[ "${keymap}" == "br" ]]; then keymap="br-abnt2"; fi
+    # It goes into a program for sed, where "e" runs a command, and into a shell script
+    # of the installed system. It can come from a preset or be typed in by hand.
+    if [[ ! "${keymap}" =~ ^[A-Za-z0-9._-]+$ ]]; then
+        ewarn "Keymap name '${keymap}' contains unexpected characters — using us"
+        keymap="us"
+    fi
     einfo "Setting keymap: ${keymap}"
 
     # Void uses /etc/rc.conf for keymap
-    if [[ -f /etc/rc.conf ]]; then
-        if grep -q '^KEYMAP=' /etc/rc.conf; then
-            sed -i "s/^KEYMAP=.*/KEYMAP=\"${keymap}\"/" /etc/rc.conf
-        else
-            echo "KEYMAP=\"${keymap}\"" >> /etc/rc.conf
-        fi
-    else
-        echo "KEYMAP=\"${keymap}\"" > /etc/rc.conf
-    fi
+    _rc_conf_set "KEYMAP" "${keymap}"
 
     # Also set vconsole.conf for compatibility
-    echo "KEYMAP=${keymap}" > /etc/vconsole.conf
+    echo "KEYMAP=${keymap}" > "${CONSOLE_ROOT:-}/etc/vconsole.conf"
 
     einfo "Keymap set to ${keymap}"
 
