@@ -532,23 +532,11 @@ preflight_checks() {
         has_network || die "Network connectivity required"
     fi
 
-    # Sync clock (skip if NTP daemon already running). A wrong clock makes
-    # every HTTPS download fail (TLS cert validity window) — so after the
-    # best-effort sync we sanity-check the year and warn loudly if it is still
-    # implausible instead of letting curl fail cryptically later.
+    # A wrong clock makes every HTTPS download fail (TLS cert validity window) —
+    # so after the best-effort sync we sanity-check the year and warn loudly if it
+    # is still implausible instead of letting curl fail cryptically later.
     if [[ "${DRY_RUN}" != "1" ]]; then
-        if pgrep -x chronyd &>/dev/null || pgrep -x ntpd &>/dev/null; then
-            einfo "NTP daemon already running, clock should be synced"
-        elif command -v chronyc &>/dev/null; then
-            chronyc makestep &>/dev/null || chronyd -q &>/dev/null || true
-            einfo "Clock synced via chrony"
-        elif command -v ntpdate &>/dev/null; then
-            try "Syncing system clock" ntpdate pool.ntp.org || true
-        elif command -v ntpd &>/dev/null; then
-            try "Syncing system clock" ntpd -q -g || true
-        else
-            ewarn "No NTP client found — cannot sync clock automatically"
-        fi
+        sync_clock
 
         local _year
         _year=$(date -u +%Y 2>/dev/null || echo 0)

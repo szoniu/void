@@ -78,7 +78,7 @@ assert_eq "preflight woła ensure_live_tools" "1" \
     "$(sed -n '/^preflight_checks()/,/^}/p' "${SCRIPT_DIR}/install.sh" | grep -c '^ *ensure_live_tools$')"
 
 pre=$(sed -n '/^preflight_checks()/,/^}/p' "${SCRIPT_DIR}/install.sh")
-clock_line=$(grep -n 'ntpdate pool' <<< "${pre}" | cut -d: -f1)
+clock_line=$(grep -n '^ *sync_clock$' <<< "${pre}" | cut -d: -f1)
 tools_line=$(grep -n '^ *ensure_live_tools$' <<< "${pre}" | cut -d: -f1)
 assert_eq "zegar ustawiony przed pobieraniem po HTTPS" "tak" \
     "$([[ "${clock_line:-999}" -lt "${tools_line:-0}" ]] && echo tak || echo nie)"
