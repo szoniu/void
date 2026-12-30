@@ -1201,8 +1201,9 @@ disk_execute_plan() {
 # never taken down there, and the LUKS container stayed open after the installation
 # (void#56, seen with the installer of Slackware on a live medium of Fedora 45). Before
 # anything is mounted below.
+# $1 — "r" when something can be mounted below it already
 _keep_mounts_here() {
-    mount --make-private "${MOUNTPOINT}" 2>/dev/null || ewarn "Other programs of the live medium can keep the disk busy"
+    mount "--make-${1:-}private" "${MOUNTPOINT}" 2>/dev/null || ewarn "Other programs of the live medium can keep the disk busy"
 }
 
 # mount_filesystems — Mount root, ESP, and btrfs subvolumes
@@ -1232,8 +1233,15 @@ mount_filesystems() {
            findmnt -no OPTIONS "${MOUNTPOINT}" 2>/dev/null | grep -E 'subvol=/@(,|$)' >/dev/null; then
             BTRFS_SUBVOLUMES="@:/"
         fi
+        # In the order they are mounted in, here and by fstab: /home written after
+        # /home/docs would lie on top of it
+        BTRFS_SUBVOLUMES=$(_btrfs_parents_first "${BTRFS_SUBVOLUMES}")
         export BTRFS_SUBVOLUMES
     fi
+
+    # Mounted before the installer started, by hand or by a run that died: whatever is
+    # there already is shared as well
+    if mountpoint -q "${MOUNTPOINT}" 2>/dev/null; then _keep_mounts_here r; fi
 
     local fs="${FILESYSTEM:-ext4}"
 

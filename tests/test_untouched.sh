@@ -138,6 +138,13 @@ for _sub in @ root @rootfs "my system" systems/arch .hidden; do
     _fresh; mkdir -p "${T}/plain/@home"; _system "${_sub}" Somebody
     assert_eq "a system in '${_sub}'" "[Somebody]" "$(_scan)"
 done
+# A subvolume can lie deeper than one looks for directories
+btrfs() { [[ "$1 $2" != "subvolume list" ]] || printf '%s\n' "ID 256 gen 9 top level 5 path @data" "ID 257 gen 9 top level 256 path a/b/c/d/my system"; }
+_fresh; mkdir -p "${T}/plain/@data"; _system "a/b/c/d/my system" "Far away"
+assert_eq "a system in a subvolume six directories down" "[Far away]" "$(_scan)"
+_fresh; _system "a/b/c/d/my system" "Old copy"; _system @ "Here"
+assert_eq "…not looked for when one was found: snapshots are subvolumes too" "[Here]" "$(_scan)"
+unset -f btrfs
 _fresh; _system @rootfs Somebody
 assert_eq "mounted by default is another subvolume, without a system" "[Somebody]" "$(mkdir -p "${T}/empty-dir"; ONLY_TOP="${T}/empty-dir" _scan)"
 _fresh; mkdir -p "${T}/plain/@/etc" "${T}/plain/@nix/store/abc-etc/etc" "${T}/plain/store/def-etc/etc" "${T}/plain/store/.links"; : > "${T}/plain/@/etc/NIXOS"

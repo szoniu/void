@@ -132,6 +132,9 @@ assert_eq "…without going on" "" "$(_progress "${out}")"
 assert_contains "…with a reason" "does not match the disks" "${out}"
 out=$(INFER_FAILS=1 WIZARD_DISK=/dev/sdb WIZARD_ROOT=/dev/sdb2 _main 1 /dev/sdb2)
 assert_contains "wizard, that partition kept: still a resume" "PROGRESS resume root=/dev/sdb2" "${out}"
+out=$(INFER_FAILS=1 _main 1 /dev/sdb2 "NON_INTERACTIVE=1;")
+assert_contains "wizard with nobody to fill it in: stop, with a reason" "nobody to ask. Nothing was changed" "${out}"
+assert_eq "…without opening it" "0" "$(grep -c 'WIZARD\|PROGRESS' <<< "${out}" || true)"
 out=$(INFER_FAILS=1 _main 1 /dev/sdb2)
 assert_eq "wizard, another disk: a new installation without the old checkpoints" "PROGRESS full root= esp= disk=/dev/sdc" \
     "$(_progress "${out}" | sed 's/esp=[^ ]*/esp=/; s/  *config=.*//')"

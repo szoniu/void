@@ -384,6 +384,8 @@ _with_mounted() {
 }
 assert_eq "it is not taken for the new root" "STOPPED" "$(_with_mounted '/dev/old2[/@]' mount_filesystems)"
 assert_eq "our own is fine" "" "$(_with_mounted '/dev/new2[/@]' mount_filesystems)"
+assert_eq "…and kept out of other namespaces, with what is below it" "--make-rprivate /nonexistent-target" \
+    "$(mount() { echo "$*" >&3; }; { _with_mounted '/dev/new2[/@]' mount_filesystems; } 3>&1 | head -1)"
 assert_eq "before partitioning it is unmounted" "RAN: unmount" "$(_with_mounted /dev/old2 release_mountpoint)"
 assert_eq "…or the installation stops" "RAN: unmount STOPPED" "$(STAYS=/dev/old2 _with_mounted /dev/old2 release_mountpoint | paste -sd' ' -)"
 assert_eq "nothing mounted: nothing to do" "" "$(_with_mounted '' release_mountpoint)"

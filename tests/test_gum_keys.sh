@@ -172,6 +172,20 @@ assert_eq "…n is no" "1" "$(_read plainn code)"
 assert_eq "…no terminal is no consent" "128" "$( for _m in constants logging utils dialog; do source "${LIB_DIR}/${_m}.sh"; done; DIALOG_CMD=gum
     gum() { :; }; _gum_ask() { return "${_GUM_NO_ANSWER}"; }; _gum_drain_tty() { :; }; _gum_read_key() { return 1; }; stty() { :; }; printf() { :; }
     rc=0; dialog_yesno "Reboot" "Now?" >/dev/null 2>&1 || rc=$?; echo "${rc}" )"
+# The connection is lost while a numbered list waits for an answer: it was asked for ever.
+# setsid takes the terminal away, reading /dev/tty then fails at once.
+# shellcheck disable=SC2016
+_no_tty() {
+    timeout 10 setsid bash -c 'for m in constants logging utils dialog; do source "${LIB_DIR}/${m}.sh"; done; DIALOG_CMD=gum
+        gum() { :; }; _gum_ask() { return "${_GUM_NO_ANSWER}"; }; _gum_drain_tty() { :; }; _gum_backtitle() { :; }; stty() { :; }
+        eval "$(declare -f dialog_menu dialog_radiolist dialog_checklist dialog_inputbox dialog_passwordbox | sed "s|>/dev/tty|>/dev/null|")"
+        rc=0; "$@" >/dev/null 2>&1 || rc=$?; echo "${rc}"' _ "$@" < /dev/null
+}
+assert_eq "no terminal: a menu gives up" "1" "$(_no_tty dialog_menu T a A b B)"
+assert_eq "…a list to choose from too" "1" "$(_no_tty dialog_radiolist T a A on b B off)"
+assert_eq "…a checklist does not agree to the defaults" "1" "$(_no_tty dialog_checklist T a A on b B off)"
+assert_eq "…a text field does not agree to its default" "1" "$(_no_tty dialog_inputbox T text default)"
+assert_eq "…a password is not taken for an empty one" "1" "$(_no_tty dialog_passwordbox T text)"
 assert_eq "whiptail: the countdown is seen" "yes" "$([[ "$(_read countdown screen)" == *"will begin in"*"Ctrl+C to abort"* ]] && echo yes || echo no)"
 assert_eq "…and Ctrl+C stops it" "130 " "$(_read countdown code) $(_read countdown answer)"
 assert_eq "a failure of gum is passed on" "2" "$(_read error code)"

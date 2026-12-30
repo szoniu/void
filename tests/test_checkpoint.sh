@@ -36,6 +36,20 @@ assert_eq() {
     fi
 }
 
+echo "=== Test: an EFI partition that cannot be written ==="
+# _esp_sync <what sync says about the ESP, nothing = fine> — is it said, and noted for the end?
+_esp_sync() {
+    (
+        w=$(mktemp -d); MOUNTPOINT="${w}/mnt" CHECKPOINT_DIR="${w}/cp" SKIPPED_LOG="${w}/skipped"; mkdir -p "${MOUNTPOINT}/boot/efi"
+        said="$1"; sync() { if [[ "${*: -1}" == "${MOUNTPOINT}/boot/efi" && -n "${said}" ]]; then echo "${said}" >&2; return 1; fi; }
+        out=$(checkpoint_set bootloader 2>&1)
+        echo "$(grep -c 'could not be written' <<< "${out}" || true) $(grep -c 'phase bootloader' "${SKIPPED_LOG}" 2>/dev/null || true) $(command ls "${CHECKPOINT_DIR}")"; rm -rf "${w}"
+    )
+}
+assert_eq "an error of the device: said at once and at the end" "1 1 bootloader" "$(_esp_sync "sync: error syncing '/boot/efi': Input/output error")"
+assert_eq "a sync that knows no -f is no error" "0  bootloader" "$(_esp_sync "sync: unrecognized option: f")"
+assert_eq "nothing wrong: nothing said" "0  bootloader" "$(_esp_sync "")"
+
 echo "=== Test: checkpoint_set / checkpoint_reached ==="
 
 checkpoint_set "test_phase"
@@ -140,12 +154,12 @@ echo ""
 echo "=== Test: data goes to the disk before the checkpoint ==="
 # A checkpoint that survives a power cut without its data makes --resume skip a
 # phase whose files are empty
-out=$(
+out=$( {
     CHECKPOINT_DIR="$(mktemp -d)"; mkdir -p "${MOUNTPOINT}/boot/efi"
-    sync() { echo "sync $* $([[ -e "${CHECKPOINT_DIR}/rootfs_extract" ]] && echo after || echo before)"; }
+    sync() { echo "sync $* $([[ -e "${CHECKPOINT_DIR}/rootfs_extract" ]] && echo after || echo before)" >&3; }
     checkpoint_set rootfs_extract 2>/dev/null
     rm -rf "${CHECKPOINT_DIR}"
-)
+} 3>&1 )
 assert_eq "every sync comes before the checkpoint" "" "$(grep -v ' before$' <<< "${out}" || true)"
 assert_eq "…the first one of the filesystem it is on, not of the whole machine" "sync -f 0" "$(sed -n 1p <<< "${out}" | cut -d' ' -f1,2) $(sed -n 1p <<< "${out}" | grep -c 'boot/efi' || true)"
 assert_eq "…and the ESP is flushed as well" "1" "$(grep -c "${MOUNTPOINT}/boot/efi before" <<< "${out}" || true)"
