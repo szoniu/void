@@ -32,10 +32,10 @@ preset_export() {
     dir="$(dirname "${file}")"
     mkdir -p "${dir}" || return 1
 
-    # The preset carries password hashes. chmod as well as umask: the file may
-    # exist already, and then umask does not apply.
-    ( umask 077; : >> "${file}" ) || return 1
-    chmod 600 "${file}" 2>/dev/null || true
+    # It carries password hashes: a new file (mktemp makes it 0600) in place of the old
+    # one, which may belong to somebody else and stay readable for them.
+    local new
+    new=$(mktemp "${file}.XXXXXX") || return 1
 
     {
         echo "#!/usr/bin/env bash"
@@ -70,7 +70,7 @@ preset_export() {
                 echo "${var}=${!var@Q}"
             fi
         done
-    } > "${file}" || return 1
+    } > "${new}" && mv -f "${new}" "${file}" || { rm -f "${new}"; return 1; }
 
     einfo "Preset exported to ${file}"
 }

@@ -169,6 +169,17 @@ assert_eq "only what differs is listed" "DIFF: HOSTNAME: preset='box' current='m
 rm -f "${RAN}"
 
 echo ""
+echo "=== Test: an exported preset is a file of its own ==="
+T=$(mktemp -d)
+echo old > "${T}/exported.conf"; chmod 644 "${T}/exported.conf"; exec 3< "${T}/exported.conf"
+( ROOT_PASSWORD_HASH='$6$a$b' KEYMAP=pl; preset_export "${T}/exported.conf" ) >/dev/null 2>&1 || true
+assert_eq "whoever had the old file open does not get the hashes" "old" "$(cat <&3)"; exec 3<&-
+assert_eq "…the new one is for its owner only" "-rw-------" "$(command ls -l "${T}/exported.conf" | cut -c1-10)"
+assert_eq "…and loads" "pl" "$( ( unset KEYMAP; config_load "${T}/exported.conf" >/dev/null 2>&1; echo "${KEYMAP:-}" ) )"
+assert_eq "…with nothing left beside it" "1" "$(find "${T}" -maxdepth 1 -name 'exported.conf*' | wc -l | tr -d ' ')"
+rm -rf "${T}"
+
+echo ""
 echo "=== Test: what the wizard saves can be loaded ==="
 # whiptail puts the chosen items in quotes. The config with them stopped the chroot phase
 # of the same installation, after the disk had been erased.
