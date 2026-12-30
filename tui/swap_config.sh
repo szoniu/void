@@ -7,7 +7,10 @@ screen_swap_config() {
     local current="${SWAP_TYPE:-zram}"
     [[ -n "${SWAP_PARTITION:-}" && -z "${SWAP_TYPE:-}" ]] && current="partition"
     # Not next to an encrypted root: see validate_config
-    if [[ "${LUKS_ENABLED:-no}" == "yes" && "${current}" == "partition" ]] && ! resuming_in_wizard; then current="zram"; fi
+    if [[ "${LUKS_ENABLED:-no}" == "yes" && "${current}" == "partition" ]]; then
+        # The one an interrupted installation has made already stays
+        if [[ -z "${SWAP_PARTITION:-}" ]] || ! resuming_in_wizard; then current="zram"; fi
+    fi
 
     local -a items=()
     _swap_item() { items+=("$1" "$2" "$([[ "${current}" == "$1" ]] && echo on || echo off)"); }

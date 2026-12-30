@@ -229,6 +229,8 @@ assert_eq "zaszyfrowany root: bez jawnej partycji wymiany" "zram: z: zram file n
 assert_eq "…także gdy chciał jej preset" "zram: z: zram file none " "$(_swap LUKS_ENABLED=yes SWAP_TYPE=partition SWAP_SIZE_MIB=2048)"
 assert_eq "…wznowiona instalacja, która już ją ma: zostaje" "partition: z: zram partition file none " \
     "$(_swap LUKS_ENABLED=yes SWAP_TYPE=partition SWAP_PARTITION=/dev/x2 RESUME_FOUND_PARTITION=/dev/mapper/c ROOT_PARTITION=/dev/mapper/c)"
+assert_eq "…wznowiona bez takiej partycji, preset jej chce: nie" "zram: z: zram file none " \
+    "$(_swap LUKS_ENABLED=yes SWAP_TYPE=partition RESUME_FOUND_PARTITION=/dev/mapper/c ROOT_PARTITION=/dev/mapper/c)"
 assert_eq "rozmiar pliku z presetu zostaje" "file:2048" "$(_swap SWAP_TYPE=file SWAP_SIZE_MIB=2048 | cut -d' ' -f1)"
 assert_eq "rozmiar partycji z presetu zostaje" "partition:8192" "$(_swap SWAP_TYPE=partition SWAP_SIZE_MIB=8192 | cut -d' ' -f1)"
 

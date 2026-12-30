@@ -437,7 +437,7 @@ validate_config() {
     # installation begun earlier has made already does not stop --resume.
     if [[ "${LUKS_ENABLED:-no}" == "yes" && "${SWAP_TYPE:-}" == "partition" ]] && \
        _validate_phase_pending "${mode}" "disks" && \
-       ! { declare -F resuming_in_wizard >/dev/null && resuming_in_wizard; }; then
+       ! { [[ -n "${SWAP_PARTITION:-}" ]] && declare -F resuming_in_wizard >/dev/null && resuming_in_wizard; }; then
         errors+=("SWAP_TYPE=partition — not encrypted, next to an encrypted root. Use zram or file")
     fi
 
