@@ -203,11 +203,20 @@ source "${TUI_DIR}/summary.sh"
 
 echo "=== Bundled gum: a fresh private directory ==="
 ( command() { [[ "$*" == "-v gum" ]] && return 1; builtin command "$@"; }
-  _try_gum_backend && { echo "${GUM_CMD}"; command ls -ld "${_GUM_DIR}" | cut -c1-10; }
-  remove_bundled_gum; [[ ! -e "${GUM_CMD}" ]] && echo removed ) > "${T}/gum" 2>/dev/null || true
+  before="${PATH}"
+  _try_gum_backend && { dir="${GUM_CMD%/*}"; echo "${GUM_CMD}"; command ls -ld "${_GUM_DIR}" | cut -c1-10; }
+  [[ "${PATH}" == "${before}" ]] && echo "same PATH" || echo "another PATH"
+  gum --version | cut -c1-12
+  remove_bundled_gum; [[ ! -e "${dir}" ]] && echo removed
+  # Its name is free now, here and in the chroot, and anybody could read it in /tmp
+  mkdir "${dir}"; printf '#!/bin/sh\necho planted\n' > "${dir}/mountpoint"; chmod +x "${dir}/mountpoint"; cp "${dir}/mountpoint" "${dir}/gum"
+  mountpoint -q / || true; gum --version || true ) > "${T}/gum" 2>/dev/null || true
 assert_contains "unpacked under a random name" "${T}/void-installer-gum." "$(sed -n 1p "${T}/gum")"
 assert_eq "only its owner gets in" "drwx------" "$(sed -n 2p "${T}/gum")"
-assert_eq "gone at the end" "removed" "$(sed -n 3p "${T}/gum")"
+assert_eq "PATH stays as it was" "same PATH" "$(sed -n 3p "${T}/gum")"
+assert_eq "…and gum can be called" "gum version " "$(sed -n 4p "${T}/gum")"
+assert_eq "gone at the end" "removed" "$(sed -n 5p "${T}/gum")"
+assert_eq "a directory made under the freed name is not used" "0" "$(sed '1,5d' "${T}/gum" | grep -c planted || true)"
 
 echo "=== Somebody else's text does not drive the terminal ==="
 _ctrl() { printf '%s' "$1" | LC_ALL=C grep -c "$(printf '[\001-\010\013-\037\177]')" || true; }
