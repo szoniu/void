@@ -52,6 +52,7 @@ _config_plain_lines() {
     value="([[:alnum:]_@%+=:,./^-]|\\\\${q}|${q}[^${q}]*${q}|[\$]${q}([^${q}\\\\]|\\\\.)*${q}|\"[^\"\$\`\\\\]*\")*"
     assignment="^[ "$'\t'"]*(export[ "$'\t'"]+)?([A-Z_][A-Z0-9_]*)=(${value})([ "$'\t'"]+#.*)?[ "$'\t'"]*\$"
 
+    [[ -r "${file}" ]] || return 1
     while IFS= read -r line || [[ -n "${line}" ]]; do
         (( line_num++ )) || true
         line="${line%$'\r'}"     # a file saved on Windows
@@ -88,8 +89,8 @@ _config_values_fit() (
         value="${!name}"
         # A word starting with "-" is an option to the package manager, another
         # repository for instance
-        if [[ "${name}" =~ ^(EXTRA_PACKAGES|DESKTOP_EXTRAS)$ && " ${value}" == *[[:space:]]-* ]]; then
-            eerror "${name} must not contain options, only names"
+        if [[ "${name}" =~ ^(EXTRA_PACKAGES|DESKTOP_EXTRAS)$ && ( " ${value}" == *[[:space:]]-* || "${value}" == *[*?[]* ) ]]; then
+            eerror "${name} must not contain options or patterns, only names"
             bad=1; continue
         fi
         case "${name}" in

@@ -135,7 +135,7 @@ for _line in "SWAP_SIZE_MIB='a[\$(touch ${RAN})]'" "SHRINK_NEW_SIZE_MIB='1+1'" "
              "UMPC_PANEL_ORIENTATION='right_side_up init=/bin/sh'" "KEYMAP=\$'\\x24(touch ${RAN})'" \
              "UMPC_VIDEO_CONNECTOR='x\";touch ${RAN};\"'" "LOCALE=\$'C\\ntouch ${RAN}'" \
              "KEYMAP='x/;1e touch ${RAN} #'" "LOCALE='x\\)/;1e touch ${RAN} #'" "LOCALE='pl_PL.UTF-8;id'" \
-             "SHRINK_PARTITION='/dev/sda1 -o bind /etc'" "ROOT_PARTITION='-t'" "EXTRA_PACKAGES='vim -R http://x/'" "DESKTOP_EXTRAS='-C /tmp/x'"; do
+             "SHRINK_PARTITION='/dev/sda1 -o bind /etc'" "ROOT_PARTITION='-t'" "EXTRA_PACKAGES='vim -R http://x/'" "DESKTOP_EXTRAS='-C /tmp/x'" "DESKTOP_EXTRAS='/tmp/*'"; do
     assert_eq "refused, though it is only text: $(printf '%q' "${_line//${RAN}/F}")" "1 quiet before de" "$(_loads "${_line}")"
 done
 assert_eq "a hash keeps its dollars" '$6$a$b' "$(printf '%s\n' "ROOT_PASSWORD_HASH='\$6\$a\$b'" > "${TMPFILE3}"; config_load "${TMPFILE3}" >/dev/null 2>&1; echo "${ROOT_PASSWORD_HASH}")"
@@ -178,6 +178,8 @@ echo old > "${T}/exported.conf"; chmod 644 "${T}/exported.conf"; exec 3< "${T}/e
 assert_eq "whoever had the old file open does not get the hashes" "old" "$(cat <&3)"; exec 3<&-
 assert_eq "…the new one is for its owner only" "-rw-------" "$(command ls -l "${T}/exported.conf" | cut -c1-10)"
 assert_eq "…and loads" "pl" "$( ( unset KEYMAP; config_load "${T}/exported.conf" >/dev/null 2>&1; echo "${KEYMAP:-}" ) )"
+assert_eq "a directory is refused, nothing gets into it" "1 0 1" "$(mkdir -p "${T}/dir"; rc=0; preset_export "${T}/dir" >/dev/null 2>&1 || rc=$?; echo "${rc} $(find "${T}/dir" -mindepth 1 | wc -l) $(find "${T}" -maxdepth 1 -name 'dir*' | wc -l)")"
+assert_eq "a file that is not there is not taken for a good one" "1 1" "$(rc=0; config_is_safe "${T}/none" 2>/dev/null || rc=$?; rc2=0; preset_compare "${T}/none" >/dev/null 2>&1 || rc2=$?; echo "${rc} ${rc2}")"
 assert_eq "…with nothing left beside it" "1" "$(find "${T}" -maxdepth 1 -name 'exported.conf*' | wc -l | tr -d ' ')"
 rm -rf "${T}"
 
