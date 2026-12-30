@@ -339,9 +339,25 @@ _finish_home_entry() {
     try "Giving ${to} to $4" chown -h "$4" "${to}"
 }
 
+# _drop_account_leftovers — What a power cut leaves behind useradd and chpasswd
+#
+# They write a new /etc/shadow next to the old one (shadow+, in newer ones shadow.cioXXXXXX) and rename it. Cut in
+# between, the finished system would keep a copy with password hashes for good. Nobody else
+# changes accounts in there, so a lock is a leftover, too, and with the number of a living
+# process in it useradd would refuse to work.
+_drop_account_leftovers() {
+    local file left
+    for file in passwd shadow group gshadow subuid subgid; do
+        for left in "${SYS_ROOT:-}/etc/${file}".cio?????? "${SYS_ROOT:-}/etc/${file}+" "${SYS_ROOT:-}/etc/${file}".[0-9]* "${SYS_ROOT:-}/etc/${file}.lock"; do
+            if [[ -e "${left}" || -L "${left}" ]]; then try "Removing ${left}" rm -f "${left}"; fi
+        done
+    done
+}
+
 # system_create_users — Create root password and user account
 system_create_users() {
     einfo "Creating users..."
+    _drop_account_leftovers
 
     # Set root password
     if [[ -n "${ROOT_PASSWORD_HASH:-}" ]]; then

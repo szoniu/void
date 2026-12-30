@@ -734,6 +734,9 @@ _half "jan:x:${MINE}:"$'\n' 'mkdir -p "${SYS_ROOT}/home/jan"; chmod 0 "${SYS_ROO
 assert_eq "useradd stopped before it set the mode: not left locked" "755" "$(_mode)"
 _half "jan:x:${MINE}:"$'\n' 'mkdir -p "${SYS_ROOT}/home/jan"; chmod 755 "${SYS_ROOT}/home/jan"; echo "HOME_MODE 0700" > "${SYS_ROOT}/etc/login.defs"; stat() { echo "0 755"; }' >/dev/null
 assert_eq "…or before it gave the directory away: the mode is not his yet" "700" "$(_mode)"
+_half '' 'touch "${SYS_ROOT}"/etc/{shadow.ciomTZntL,passwd.cioABCDEF,shadow+,gshadow.lock,passwd.812,passwd,passwd-,shadow.new,shadow.cio}' >/dev/null
+assert_eq "copies of the hashes and locks of an interrupted useradd or chpasswd go, nothing else does (void#57)" "passwd passwd- shadow.cio shadow.new skel" \
+    "$(find "${AT}/root/etc" -mindepth 1 -maxdepth 1 -printf '%f\n' | LC_ALL=C sort | paste -sd' ' -)"
 for _id in 22 65534; do _died=$(IDS=${_id} _half ''); assert_eq "an account of the system (${_id}) is not taken over" "yes" "$([[ "${_died}" == "DIED 'jan' is a system account"* ]] && echo yes || echo no)"; done
 rm -rf "${AT}"
 
