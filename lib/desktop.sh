@@ -149,8 +149,7 @@ _install_kde_plasma() {
     # Enable services
     _enable_service "dbus"
     _enable_service "sddm"
-    _enable_service "elogind"
-    _runit_run_user_tmpfs
+    _elogind_through_dbus
 
     # Disable conflicting services (sddm manages its own tty)
     rm -f /var/service/agetty-tty7 2>/dev/null || true
@@ -1306,29 +1305,47 @@ _user_config_dir() {
     done
 }
 
-# _runit_run_user_tmpfs — mount /run/user as tmpfs from /etc/rc.local, before
-# any service starts. /etc/sv/sddm/run starts elogind through D-Bus, and the
-# elogind.wrapper of the runit service can then mount an EMPTY tmpfs over
-# /run/user, hiding the logged-in user's /run/user/<uid>: no desktop comes up
-# (void-oneau 30.11.2026, dotfiles docs/void-elogind-run-user.md). runit runs
-# rc.local in stage 2 before the services, so the wrapper finds the mount point
-# ready whichever path starts elogind. Not in fstab (a failed mount there ends in
-# an emergency shell) and not in /etc/sv/sddm/run (owned by the package).
+# _elogind_through_dbus — One way of starting elogind next to SDDM: D-Bus
+#
+# /etc/sv/sddm/run of the package starts elogind through D-Bus, always before the runit
+# service of elogind gets to it. With both, two things went wrong: the wrapper of the
+# service could mount an EMPTY tmpfs over /run/user of somebody already logged in (no
+# desktop comes up), and runsv started a second copy every second, "elogind is already
+# running" each time (void#52; void-oneau 30.11. and 28.12.2026, dotfiles
+# docs/void-elogind-run-user.md). So the service stays off, and what its wrapper
+# (/usr/libexec/elogind/elogind.wrapper) mounts is mounted in /etc/rc.local, which runit
+# runs in stage 2 before the services. Not in fstab (a failed mount there ends in an
+# emergency shell) and not in /etc/sv/sddm/run (owned by the package).
+# GDM and greetd do not start elogind in their run files: there the service stays on.
 # SERVICE_ROOT as in _enable_service.
-_runit_run_user_tmpfs() {
-    local rc="${SERVICE_ROOT:-}/etc/rc.local"
-    local line='mountpoint -q /run/user || mount -t tmpfs -o nosuid,nodev,noexec,mode=0755 none /run/user'
+_elogind_through_dbus() {
+    local root="${SERVICE_ROOT:-}" line
+    local rc="${root}/etc/rc.local"
+    local tmpfs='-t tmpfs -o nosuid,nodev,noexec,mode=0755 none'
+    local -a lines=(
+        "mountpoint -q /run/user || mount ${tmpfs} /run/user"
+        "mkdir -p /run/systemd"
+        "mountpoint -q /run/systemd || mount ${tmpfs} /run/systemd"
+        "mkdir -p /sys/fs/cgroup/elogind"
+        "mountpoint -q /sys/fs/cgroup/elogind || mount -t cgroup -o none,name=elogind cgroup /sys/fs/cgroup/elogind"
+    )
+
+    # Enabled by an earlier version of the installer, or by somebody's hook
+    rm -f "${root}/var/service/elogind" "${root}/etc/runit/runsvdir/default/elogind" 2>/dev/null || true
 
     if [[ ! -f "${rc}" ]]; then
         mkdir -p "${rc%/*}"
         printf '#!/bin/sh\n' > "${rc}"
     fi
-    if ! grep -qxF "${line}" "${rc}"; then
-        printf '\n# /run/user jako tmpfs przed usługami: wyścig elogind z SDDM (void-installer)\n%s\n' "${line}" >> "${rc}"
+    if ! grep -qF 'elogind (void-installer)' "${rc}"; then
+        printf '\n# Montowania dla elogind (void-installer): przy SDDM startuje go D-Bus, bez usługi runit\n' >> "${rc}"
     fi
+    for line in "${lines[@]}"; do
+        if ! grep -qxF "${line}" "${rc}"; then printf '%s\n' "${line}" >> "${rc}"; fi
+    done
     # runit's stage 2 runs it only when executable: [ -x /etc/rc.local ]
     chmod 755 "${rc}"
-    einfo "  /run/user tmpfs set up in /etc/rc.local"
+    einfo "  elogind: started through D-Bus by SDDM, its mounts are in /etc/rc.local"
 }
 
 # _niri_write_portal_config — niri is smithay-based, not wlroots, and the

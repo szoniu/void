@@ -101,6 +101,8 @@ start() {   # live|disk <disk>...
         -netdev "user,id=n0,hostfwd=tcp:${LISTEN}:${SSH_PORT}-:22" -device virtio-net-pci,netdev=n0
         -chardev "socket,id=s0,path=${VM_DIR}/serial.sock,server=on,wait=off,logfile=${VM_DIR}/serial.log"
         -serial chardev:s0
+        # The keyboard and the screen of the machine (screen.py)
+        -qmp "unix:${VM_DIR}/qmp.sock,server=on,wait=off"
     )
     if [[ "${mode}" == live ]]; then
         q+=(-cdrom "${VM_DIR}/${LIVE_ISO}" -kernel "${VM_DIR}/vmlinuz" -initrd "${VM_DIR}/initrd" -append "${LIVE_CMDLINE}")
@@ -115,7 +117,7 @@ start() {   # live|disk <disk>...
         n=$(( n + 1 ))
     done
 
-    rm -f serial.sock serial.log
+    rm -f serial.sock serial.log qmp.sock
     if [[ ${DOCKER} -eq 1 ]]; then
         docker rm "${NAME}" >/dev/null 2>&1 || true
         # The guest pings to see whether there is a network; QEMU passes that on only

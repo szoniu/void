@@ -324,30 +324,55 @@ assert_false "bez gołego 'mkdir -p' w katalogu domowym" \
     grep -qE 'mkdir -p "\$\{user_home\}' "${SCRIPT_DIR}/lib/desktop.sh"
 rm -rf "${uhome}" "${chown_log}"
 
-echo "=== /run/user jako tmpfs w rc.local (wyścig elogind z SDDM) ==="
-rline='mountpoint -q /run/user || mount -t tmpfs -o nosuid,nodev,noexec,mode=0755 none /run/user'
+echo "=== SDDM: elogind startuje tylko przez D-Bus, montowania w rc.local (void#52) ==="
+# To samo, co montuje /usr/libexec/elogind/elogind.wrapper usługi runit
+rlines=('mountpoint -q /run/user || mount -t tmpfs -o nosuid,nodev,noexec,mode=0755 none /run/user'
+        'mountpoint -q /run/systemd || mount -t tmpfs -o nosuid,nodev,noexec,mode=0755 none /run/systemd'
+        'mountpoint -q /sys/fs/cgroup/elogind || mount -t cgroup -o none,name=elogind cgroup /sys/fs/cgroup/elogind')
+# _rc_check <opis> <korzeń> — każde montowanie raz, plik wykonywalny i poprawny
+_rc_check() {
+    local l n=""
+    for l in "${rlines[@]}"; do n+="$(grep -cxF "${l}" "$2/etc/rc.local" || true) "; done
+    assert_eq "$1: każde montowanie dokładnie raz" "1 1 1 " "${n}"
+    assert_true "$1: rc.local wykonywalny" test -x "$2/etc/rc.local"
+    assert_true "$1: rc.local bez błędu składni" sh -n "$2/etc/rc.local"
+}
 rroot=$(mktemp -d)
-mkdir -p "${rroot}/etc"
+mkdir -p "${rroot}/etc/sv/elogind" "${rroot}/var/service"
 printf '#!/bin/sh\n# Default rc.local for void; add your custom commands here.\n' > "${rroot}/etc/rc.local"
-chmod 755 "${rroot}/etc/rc.local"
-SERVICE_ROOT="${rroot}" _runit_run_user_tmpfs > /dev/null 2>&1
-SERVICE_ROOT="${rroot}" _runit_run_user_tmpfs > /dev/null 2>&1
-assert_eq "linia /run/user w rc.local dokładnie raz" "1" \
-    "$(grep -cxF "${rline}" "${rroot}/etc/rc.local")"
+chmod 644 "${rroot}/etc/rc.local"
+SERVICE_ROOT="${rroot}" _elogind_through_dbus > /dev/null 2>&1
+SERVICE_ROOT="${rroot}" _elogind_through_dbus > /dev/null 2>&1
+_rc_check "faza uruchomiona dwa razy" "${rroot}"
 assert_true "domyślna treść rc.local zostaje" \
     grep -q 'Default rc.local for void' "${rroot}/etc/rc.local"
-assert_true "rc.local wykonywalny" test -x "${rroot}/etc/rc.local"
-rm -rf "${rroot}"
+# Katalog, w którym nic nie jest zamontowane, musi istnieć przed montowaniem
+assert_eq "katalogi, których może nie być, powstają przed montowaniem" "yes yes" \
+    "$(for d in /run/systemd /sys/fs/cgroup/elogind; do
+        a=$(grep -nxF "mkdir -p ${d}" "${rroot}/etc/rc.local" | cut -d: -f1); b=$(grep -n "^mountpoint -q ${d} " "${rroot}/etc/rc.local" | cut -d: -f1)
+        [[ -n "${a}" && "${a}" -lt "${b:-0}" ]] && echo yes || echo no; done | tr '\n' ' ' | sed 's/ $//')"
 
-rroot=$(mktemp -d)
-SERVICE_ROOT="${rroot}" _runit_run_user_tmpfs > /dev/null 2>&1
+# Wznowienie instalacji zaczętej starszą wersją: usługa już włączona, jedna linia w rc.local
+rm -f "${rroot}/etc/rc.local"
+printf '#!/bin/sh\n\n# /run/user jako tmpfs przed usługami: wyścig elogind z SDDM (void-installer)\n%s\n' "${rlines[0]}" > "${rroot}/etc/rc.local"
+ln -s /etc/sv/elogind "${rroot}/var/service/elogind"
+SERVICE_ROOT="${rroot}" _elogind_through_dbus > /dev/null 2>&1
+_rc_check "po starszej wersji instalatora" "${rroot}"
+assert_false "…a jej usługa elogind jest wyłączona" test -L "${rroot}/var/service/elogind"
+rm -rf "${rroot}"
+# W chroocie /var/service bywa wiszącym dowiązaniem, usługi są wtedy w runsvdir/default
+rroot=$(mktemp -d); mkdir -p "${rroot}/etc/runit/runsvdir/default"; ln -s /etc/sv/elogind "${rroot}/etc/runit/runsvdir/default/elogind"
+SERVICE_ROOT="${rroot}" _elogind_through_dbus > /dev/null 2>&1
 assert_eq "brak rc.local: nowy plik z shebangiem" "#!/bin/sh" "$(head -1 "${rroot}/etc/rc.local")"
-assert_true "brak rc.local: linia /run/user" grep -qxF "${rline}" "${rroot}/etc/rc.local"
-assert_true "brak rc.local: plik wykonywalny" test -x "${rroot}/etc/rc.local"
+_rc_check "brak rc.local" "${rroot}"
+assert_false "usługa włączona w runsvdir/default też znika" test -L "${rroot}/etc/runit/runsvdir/default/elogind"
 rm -rf "${rroot}"
 
-assert_true "KDE (SDDM) zakłada /run/user w rc.local" \
-    grep -q '_runit_run_user_tmpfs' <<< "$(declare -f _install_kde_plasma)"
+# Samej funkcji nie uruchamiamy: pisze do /etc maszyny, na której biegnie test
+assert_true "KDE (SDDM): elogind przez D-Bus" \
+    grep -q '_elogind_through_dbus' <<< "$(declare -f _install_kde_plasma)"
+assert_false "KDE (SDDM): bez usługi runit, obok D-Busa startowałaby co sekundę" \
+    grep -q '_enable_service "elogind"' <<< "$(declare -f _install_kde_plasma)"
 
 echo "=== Ekran pakietów: mango ==="
 source "${SCRIPT_DIR}/tui/extra_packages.sh"

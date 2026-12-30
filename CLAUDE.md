@@ -206,7 +206,7 @@ Essential services enabled by the installer:
 - `udevd` — device manager
 - `dbus` — message bus (required by KDE)
 - `sddm` — display manager
-- `elogind` — session manager (required by KDE on runit)
+- `elogind` — session manager (only with GDM and greetd; next to SDDM it is started through D-Bus, see below)
 - `NetworkManager` — network management
 - `zramen` — zram swap (if SWAP_TYPE=zram)
 
@@ -229,7 +229,7 @@ NVIDIA proprietary drivers require the nonfree repository. The installer:
 
 #### elogind requirement for KDE
 
-KDE Plasma on Void (runit) requires `elogind` for session management. Without it, KDE cannot manage permissions, power actions, or seat allocation. The installer installs and enables elogind alongside KDE.
+KDE Plasma on Void (runit) requires `elogind` for session management. Without it, KDE cannot manage permissions, power actions, or seat allocation. The installer installs elogind alongside KDE; SDDM starts it.
 
 #### Hyprland ecosystem (opcjonalny)
 
@@ -489,12 +489,13 @@ pokazuje samo WPA2 (`_wifi_is_wpa2_only`): taka sieć może wymagać chronionych
   `~/.config` z właścicielem root (Firefox odmawia profilu, wizard dotfiles nie zapisuje). Katalogi w domu
   użytkownika zakłada `_user_config_dir`, który oddaje użytkownikowi każdy nowo założony poziom; test pilnuje,
   że w `lib/desktop.sh` nie ma już gołego `mkdir -p "${user_home}…`.
-- **`/run/user` jako tmpfs w `/etc/rc.local` (`_runit_run_user_tmpfs`, ścieżka KDE/SDDM):** `/etc/sv/sddm/run`
-  uruchamia elogind przez D-Bus, a `elogind.wrapper` z usługi runit potrafi potem zamontować pusty tmpfs na
-  `/run/user` i przykryć katalog zalogowanego użytkownika — żaden pulpit nie wstaje (void-oneau 30.11.2026,
-  dotfiles `docs/void-elogind-run-user.md`). rc.local biegnie w etapie 2 przed usługami; nie fstab (błąd
-  montowania = emergency shell) i nie `sv/sddm/run` (plik pakietu). rc.local musi być wykonywalny
-  (`[ -x /etc/rc.local ]` w `/etc/runit/2`).
+- **Przy SDDM elogind startuje tylko przez D-Bus** (void#52): robi to `/etc/sv/sddm/run` z pakietu, zawsze przed
+  usługą runit. Z obiema naraz `runsv` co sekundę uruchamiał drugą kopię („already running”, logi rotowały po 2 h),
+  a wrapper usługi potrafił zamontować pusty tmpfs na `/run/user` zalogowanego (żaden pulpit nie wstawał).
+  `_elogind_through_dbus` usługi nie włącza, a trzy montowania z `elogind.wrapper` robi `/etc/rc.local`: biegnie
+  w etapie 2 przed usługami i musi być wykonywalny (`[ -x /etc/rc.local ]` w `/etc/runit/2`). Nie fstab (błąd
+  montowania = emergency shell) i nie `sv/sddm/run` (plik pakietu). GDM i greetd nie budzą elogind w swoich `run`,
+  tam zostaje usługa. Szczegóły: dotfiles `docs/void-elogind-run-user.md`.
 
 #### Microsoft Surface support
 
@@ -961,7 +962,7 @@ Nothing to install, no membership in the `kvm` group. `VM_DIR`, `VM_NAME` and `S
 - **Passwords/hashes NEVER in command arguments**: `openssl passwd -6 "${password}"` and `usermod -p "${hash}"` are visible in `ps aux`. Use: `openssl passwd -6 -stdin <<< "${password}"` and `_set_password_hash` (`lib/system.sh`), which passes the hash through the environment. A positional argument is not enough: `ps` shows it, and `try()` writes the whole command to `/var/log/void-installer.log` (real leak, 30.10.2026). The log and exported presets are 0600.
 - **`eval echo "~${user}"` leads to injection**: Use `getent passwd "${user}" | cut -d: -f6` instead.
 - **`xbps-reconfigure -fa` at finalize**: This reconfigures ALL installed packages, triggering post-install hooks (initramfs generation, locale generation, etc.). This is the Void equivalent of Gentoo's `dispatch-conf` + `env-update`. Must run at the very end.
-- **elogind vs ConsoleKit**: KDE on Void requires elogind (or systemd-logind). ConsoleKit is deprecated and does not work with modern KDE. Always install `elogind` with KDE and enable the runit service.
+- **elogind vs ConsoleKit**: KDE on Void requires elogind (or systemd-logind). ConsoleKit is deprecated and does not work with modern KDE. Always install `elogind` with KDE; next to SDDM its runit service stays off (void#52).
 - **SDDM tty conflict**: SDDM manages its own TTY. The installer removes `/var/service/agetty-tty7` to prevent conflicts. If agetty grabs tty7 before SDDM, the display manager fails to start.
 - **PipeWire autostart**: PipeWire on Void (runit) does not have a system-wide runit service. It starts per-user via XDG autostart or KDE session management. The installer copies the default config from `/usr/share/pipewire/pipewire.conf` to `/etc/pipewire/`.
 - **btrfs swap file**: btrfs requires `btrfs filesystem mkswapfile` instead of `dd` + `mkswap`. Regular swap files on btrfs cause filesystem corruption. The installer checks `FILESYSTEM` before creating swap files.
