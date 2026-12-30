@@ -255,6 +255,22 @@ infer_config_from_partition "/dev/sda2" "ext4" || rc=$?
 
 assert_eq "HOSTNAME from /etc/hostname" "hostname-only" "${HOSTNAME:-}"
 
+# bash sets HOSTNAME by itself, to the name of the live medium. A process of its own,
+# because this one has unset it long ago (void#29).
+# _fresh <commands> — run in a new shell with the modules of the installer
+_fresh() {
+    # shellcheck disable=SC2016
+    env HOSTNAME=live bash -c '
+        for m in constants logging utils config; do source "${LIB_DIR}/${m}.sh"; done
+        eval "$1"' _ "$1" 2>/dev/null
+}
+assert_eq "…also where bash has set the name of the live medium" "hostname-only" \
+    "$(_fresh "_infer_from_hostname '${local_root}'; echo \"\${HOSTNAME:-}\"")"
+assert_eq "…a name already read from the config stays" "from-config" \
+    "$(_fresh "HOSTNAME=from-config; _infer_from_hostname '${local_root}'; echo \"\${HOSTNAME:-}\"")"
+assert_eq "a config without a name does not pass with that of the live medium" "1" \
+    "$(_fresh "DRY_RUN=1 validate_config || true" | grep -c '^- HOSTNAME is required' || true)"
+
 rm -rf "${ROOTS}"
 
 # ================================================================

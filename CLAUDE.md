@@ -945,6 +945,8 @@ Nothing to install, no membership in the `kvm` group. `VM_DIR`, `VM_NAME` and `S
 - **A partition node proves nothing after `sfdisk`**: `/dev/sda2` may be the OLD second partition when something keeps the disk busy. `_reread_partition_table` compares the kernel's start and size (sysfs) with the table on the disk and dies on a mismatch. A mounted ESP makes `partprobe` and `blockdev --rereadpt` fail; `partx --update` is what works then.
 - **The ERASE question goes by `_systems_on_disk`**: LUKS and LVM partitions count as "possibly a whole system" (nothing can look inside), and an open container belongs to the disk under it, not to the one its name starts with.
 - **`config_save` replaces the file** (mktemp, sync, mv): the copy on the target is the only one, and a crash while writing left half of it.
+- **bash sets `HOSTNAME` by itself** (the name of the live medium), so `lib/constants.sh` unsets it: without that "is it empty?"
+  was never true, and `--resume` never read the name on the installed disk (void#29).
 - **Hostname validation**: Hostname goes to `/etc/hostname` and `/etc/hosts`. Validate with RFC 1123 regex: `^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$`.
 - **`eval` on external data**: Do not use `eval "${line}"` on `blkid` output or config files. A malicious partition label can contain code. Parse via `case`/`read` or `declare`.
 - **`try_resume_from_disk()` returns 0/1/2/3, not boolean** (see "Checkpoints"). Do not use `if try_resume_from_disk` — always `rc=0; try_resume_from_disk || rc=$?; case ${rc}`.

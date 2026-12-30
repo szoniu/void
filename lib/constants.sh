@@ -22,6 +22,11 @@ readonly INSTALLER_NAME="Void Linux TUI Installer"
 # `--config my.conf` it was saved as my.conf and --resume never found it.
 : "${CONFIG_ON_TARGET:=/tmp/void-installer.conf}"
 
+# bash sets HOSTNAME by itself, to the name of the live medium, so "is it empty?" was
+# never true: --resume did not read the name on the installed disk, and a config without
+# one passed validation (void#29). From here on it is an ordinary setting.
+unset HOSTNAME
+
 # Void ROOTFS URLs
 readonly VOID_REPO_BASE="https://repo-default.voidlinux.org"
 readonly ROOTFS_BASE_URL="${VOID_REPO_BASE}/live/current"
