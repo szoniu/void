@@ -81,16 +81,16 @@ and go back to this screen."
 
     if [[ -z "${passphrase}" ]]; then
         open_network=1
+    elif ! _wifi_passphrase_ok "${passphrase}"; then
+        dialog_msgbox "Invalid Passphrase" "WPA passphrases must be 8-63 characters."
+        return "${TUI_BACK}"
     else
-        # wpa_passphrase reads the passphrase from stdin, so it never shows up
-        # in `ps`. Output is the derived 64-hex PSK.
-        psk_hex=$(printf '%s\n' "${passphrase}" | wpa_passphrase "${ssid}" 2>/dev/null \
-            | sed -n 's/^[[:space:]]*psk=\([0-9a-fA-F]\{64\}\)$/\1/p' | head -1) || true
-
+        psk_hex=$(_wifi_psk "${ssid}" "${passphrase}")
         if [[ -z "${psk_hex}" ]]; then
-            dialog_msgbox "Invalid Passphrase" \
-                "Could not derive a key for \"${ssid}\".\n\n\
-WPA passphrases must be 8-63 characters."
+            dialog_msgbox "No Wi-Fi Key" \
+                "wpa_passphrase on this live medium did not compute a key for\n\"${ssid}\". This is not a wrong passphrase.\n\n\
+Connect with a cable or a phone (USB tethering), or bring\n\
+Wi-Fi up by hand before starting the installer."
             return "${TUI_BACK}"
         fi
     fi
@@ -115,6 +115,35 @@ boot comes up online via NetworkManager."
 
     return "${TUI_NEXT}"
 }
+
+# _wifi_passphrase_ok — 8 to 63 bytes, and no control characters: a terminal between
+# us and wpa_passphrase would take those for its own
+_wifi_passphrase_ok() {
+    local LC_ALL=C
+    [[ ${#1} -ge 8 && ${#1} -le 63 && "$1" != *[[:cntrl:]]* ]]
+}
+
+# _wifi_psk <ssid> <passphrase> — the 64-hex PSK, or nothing
+#
+# wpa_passphrase gets the passphrase on stdin, so it never shows up in `ps`. The one
+# of the Void live ISO of 02.2025 (wpa_supplicant 2.11) takes it only from a terminal
+# ("tcgetattr: Inappropriate ioctl") and every passphrase looked wrong. script(1)
+# gives it one. The name of the network goes through the environment: it belongs to
+# whoever runs the access point, and script hands its command to a shell.
+_wifi_psk() {
+    local psk
+    psk=$(printf '%s\n' "$2" | wpa_passphrase "$1" 2>/dev/null | _wifi_psk_line) || true
+    if [[ -z "${psk}" ]]; then
+        if ! command -v script >/dev/null 2>&1; then ewarn "No Wi-Fi key: wpa_passphrase wants a terminal and script (util-linux) is missing"; fi
+        # shellcheck disable=SC2016  # the inner shell expands it
+        psk=$(printf '%s\n' "$2" | WIFI_NETWORK="$1" SHELL=/bin/sh \
+            script -qec 'wpa_passphrase "$WIFI_NETWORK"' /dev/null 2>/dev/null | tr -d '\r' | _wifi_psk_line) || true
+    fi
+    printf '%s' "${psk}"
+}
+
+# The other line, #psk="...", is the passphrase itself: it goes no further
+_wifi_psk_line() { sed -n 's/^[[:space:]]*psk=\([0-9a-fA-F]\{64\}\)$/\1/p' | head -1; }
 
 # _wifi_list_interfaces — Print wireless interface names, one per line.
 _wifi_list_interfaces() {
@@ -220,11 +249,7 @@ _wifi_connect() {
 
     umask "${old_umask}"
 
-    # A wpa_supplicant left over from the live medium's own autoconfig would
-    # hold the interface; stop it first.
-    pkill -f "wpa_supplicant.*${iface}" 2>/dev/null || true
-    sleep 1
-
+    _wifi_stop_supplicants
     if ! wpa_supplicant -B -i "${iface}" -c "${conf}" >>"${LOG_FILE:-/dev/null}" 2>&1; then
         return 1
     fi
@@ -255,6 +280,23 @@ _wifi_connect() {
     done
 
     return 1
+}
+
+# _wifi_stop_supplicants — whichever holds the card, or ours cannot start
+#
+# The one of the Void live ISO takes every card by itself and has no card in its
+# arguments; a second one ends with "ctrl_iface exists". runit would bring it back,
+# so its service goes down first. NetworkManager is not running here, and a working
+# network would have skipped the screen, so nobody else needs it.
+_wifi_stop_supplicants() {
+    local _
+    if command -v sv >/dev/null 2>&1; then sv down wpa_supplicant >/dev/null 2>&1 || true; fi
+    pkill -x wpa_supplicant 2>/dev/null || true
+    for _ in {1..25}; do
+        if ! pgrep -x wpa_supplicant >/dev/null 2>&1; then return 0; fi
+        sleep 0.2
+    done
+    ewarn "wpa_supplicant of the live medium does not stop - the connection may fail"
 }
 
 # _wifi_stage_nm_profile — Write a NetworkManager keyfile for the installed
@@ -329,6 +371,9 @@ _wifi_write_nm_keyfile() {
             echo ""
             echo "[wifi-security]"
             echo "key-mgmt=wpa-psk"
+            # Off. In a network with both WPA2 and WPA3 NetworkManager would try WPA3,
+            # which needs the passphrase itself, and all we have is the key made from it.
+            echo "pmf=1"
             echo "psk=${psk_hex}"
         fi
         echo ""
