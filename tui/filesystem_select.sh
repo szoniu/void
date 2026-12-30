@@ -90,7 +90,10 @@ Select No to skip subvolume creation." "${without}" || make=$?
             question="The following btrfs subvolumes will be created:\n\n$(_btrfs_layout_text "${BTRFS_SUBVOLUMES}")\nUse them?"
         fi
 
-        dialog_yesno "Btrfs Subvolumes" "${question}" || {
+        local layout_ok=0
+        dialog_yesno "Btrfs Subvolumes" "${question}" || layout_ok=$?
+        if [[ ${layout_ok} -gt 1 ]]; then return "${TUI_BACK}"; fi    # Esc goes back
+        if [[ ${layout_ok} -eq 1 ]]; then
             local custom
             custom=$(dialog_inputbox "Custom Subvolumes" \
                 "Enter subvolumes (format: name:mountpoint pairs, colon-separated):\n\
@@ -98,7 +101,7 @@ Example: @:/:@home:/home:@var-log:/var/log\n\n\
 Leave empty to install without subvolumes (no snapshots)." \
                 "${BTRFS_SUBVOLUMES:-${BTRFS_DEFAULT_SUBVOLUMES}}") || return "${TUI_BACK}"
             BTRFS_SUBVOLUMES="${custom}"
-        }
+        fi
 
         export BTRFS_SUBVOLUMES
     else
@@ -211,7 +214,7 @@ There is NO recovery if the passphrase is lost.${warn}" \
             return 1
         fi
 
-        _screen_luks_discards_prompt
+        _screen_luks_discards_prompt || return 1
     else
         LUKS_ENABLED="no"
         export LUKS_ENABLED
@@ -253,7 +256,8 @@ _screen_luks_discards_prompt() {
         return 0
     fi
 
-    if dialog_yesno "TRIM on the Encrypted Disk" \
+    local answer=0
+    dialog_yesno "TRIM on the Encrypted Disk" \
         "Allow TRIM (discard) on the encrypted root?\n\n\
 Without it the weekly TRIM job cannot reach anything on\n\
 the encrypted disk — on an SSD that means write speed\n\
@@ -264,7 +268,9 @@ often tell the filesystem type — without the passphrase.\n\
 The data itself stays encrypted either way.\n\n\
 Say yes on a laptop SSD you care about keeping fast.\n\
 Say no if the disk may end up in someone else's hands\n\
-and even the used-block map matters." "defaultno"; then
+and even the used-block map matters." "defaultno" || answer=$?
+    if [[ ${answer} -gt 1 ]]; then return 1; fi    # Esc goes back
+    if [[ ${answer} -eq 0 ]]; then
         LUKS_ALLOW_DISCARDS="yes"
         ewarn "TRIM enabled on the encrypted root — the used-block map is visible"
     else

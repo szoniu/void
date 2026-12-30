@@ -192,6 +192,7 @@ assert_eq "tryb ręczny na gotowym ext4: układ btrfs z presetu nie zostaje" "ex
     FILESYSTEM=btrfs PARTITION_SCHEME=manual ROOT_PARTITION=/dev/x2 BTRFS_SUBVOLUMES="${_own}"; blkid() { echo ext4; }
     screen_filesystem_select >/dev/null 2>&1; echo "${FILESYSTEM} ${BTRFS_SUBVOLUMES-unset}")"
 assert_eq "tryb ręczny: Esc cofa i niczego nie zmienia, nie znaczy 'bez subwolumenów'" "btrfs [${_own}]" "$(SCHEME=manual _fs "${_own}" 255)"
+assert_eq "na nowym dysku Esc też cofa, zamiast otwierać pole do wpisania" "btrfs [${_own}]" "$(_fs "${_own}" 255 "@:/")"
 assert_eq "można wpisać inny" "btrfs [@:/]" "$(_fs "${_own}" 1 "@:/")"
 assert_eq "tryb ręczny na gotowym btrfs: tak samo" "btrfs [${_own}]" "$(SCHEME=manual _fs "${_own}" 0)"
 assert_eq "tryb ręczny, bez subwolumenów" "btrfs []" "$(SCHEME=manual _fs "${_own}" 1)"
