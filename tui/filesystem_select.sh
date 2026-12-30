@@ -162,10 +162,13 @@ away from being undone. Costs disk space — retention is\n\
 # Only offered for schemes where the installer creates the root filesystem:
 # in manual mode the partition already exists (and may already be a container
 # the user set up themselves), so the installer does not touch it.
+#
+# "no" is written down only when somebody has said it. Everywhere else the variable is
+# unset, which means the same to the rest of the installer: the cursor of the question
+# stands on the answer given before, and Enter must not leave a disk unencrypted because
+# the window with the passphrase was cancelled.
 _screen_luks_prompt() {
     if [[ "${PARTITION_SCHEME:-}" == "manual" ]]; then
-        LUKS_ENABLED="${LUKS_ENABLED:-no}"
-        export LUKS_ENABLED
         _luks_discards_off
         return 0
     fi
@@ -173,8 +176,7 @@ _screen_luks_prompt() {
     # Void's live ISO ships cryptsetup in every flavour, but the installer
     # also runs from other live media.
     if [[ "${DRY_RUN:-0}" != "1" ]] && ! command -v cryptsetup >/dev/null 2>&1; then
-        LUKS_ENABLED="no"
-        export LUKS_ENABLED
+        unset LUKS_ENABLED
         _luks_discards_off
         einfo "cryptsetup not available on this live medium — encryption not offered"
         return 0
@@ -204,8 +206,7 @@ There is NO recovery if the passphrase is lost.${warn}" \
         export LUKS_ENABLED
 
         if ! luks_prompt_passphrase; then
-            LUKS_ENABLED="no"
-            export LUKS_ENABLED
+            unset LUKS_ENABLED
             _luks_discards_off
             return 1
         fi

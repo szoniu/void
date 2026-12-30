@@ -349,6 +349,13 @@ rm -rf "${rroot}"
 assert_true "KDE (SDDM) zakłada /run/user w rc.local" \
     grep -q '_runit_run_user_tmpfs' <<< "$(declare -f _install_kde_plasma)"
 
+echo "=== Klawiatura w kompozytorach: nazwa z xkb, nie z konsoli (void#47) ==="
+for _case in "pl pl" "us us" "br-abnt2 br" "br br" "uk gb" "jp106 jp" "de-latin1 de" "ru ru"; do
+    assert_eq "${_case% *}" "${_case#* }" "$(KEYMAP="${_case% *}"; _xkb_layout)"
+done
+assert_eq "bez wyboru: us" "us" "$(unset KEYMAP; _xkb_layout)"
+assert_eq "żaden kompozytor nie bierze nazwy konsoli" "0" "$(grep -c 'kb_layout="${KEYMAP' "${SCRIPT_DIR}/lib/desktop.sh" || true)"
+
 echo "=== Ekran pakietów: mango ==="
 source "${SCRIPT_DIR}/tui/extra_packages.sh"
 # The checklist stub "returns" the given selection and records its arguments,

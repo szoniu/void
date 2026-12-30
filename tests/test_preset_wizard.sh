@@ -272,6 +272,22 @@ for _case in "ENABLE_SNAPPER _real_snapshots btrfs" "LUKS_ENABLED _real_luks" "E
 done
 assert_eq "migawki: no ustawione przy ext4 nie jest odpowiedzią" "yes" "$(_yn ENABLE_SNAPPER=no _real_snapshots ext4)"
 
+# _luks <pierwsze przejście> — drugie to sam Enter: co z szyfrowaniem?
+_luks() {
+    (
+        _enter; unset LUKS_ENABLED; DRY_RUN=1 PARTITION_SCHEME=auto; _screen_luks_discards_prompt() { :; }; luks_prompt_passphrase() { [[ -z "${CANCEL:-}" ]]; }
+        case "$1" in
+            anulowane) CANCEL=1; _real_luks || true; CANCEL="" ;;
+            ręczny)    PARTITION_SCHEME=manual; _real_luks; PARTITION_SCHEME=auto ;;
+            nie)       dialog_yesno() { return 1; }; _real_luks; _enter ;;
+        esac >/dev/null 2>&1
+        _real_luks >/dev/null 2>&1; echo "${LUKS_ENABLED:-brak}"
+    )
+}
+assert_eq "anulowane hasło to nie rezygnacja z szyfrowania" "yes" "$(_luks anulowane)"
+assert_eq "…przejście przez tryb ręczny też nie" "yes" "$(_luks ręczny)"
+assert_eq "…a odpowiedź No zostaje" "no" "$(_luks nie)"
+
 # Pakiet kbd ma tylko br-abnt i br-abnt2
 assert_eq "klawiatura brazylijska: nazwa, która istnieje" "br-abnt2" "$(_enter; KEYMAP=br; screen_locale_config >/dev/null 2>&1; echo "${KEYMAP}")"
 assert_eq "…także na liście" "0" "$(grep -cE '^ *"br" ' "${TUI_DIR}/locale_config.sh" || true)"
