@@ -20,7 +20,7 @@ _run() {
     ( export SYSFS="${T}/sys"; ESP_PARTITION=/dev/vdz1 ENTRIES="$2"
       blkid() { [[ -n "${NO_UUID:-}" ]] || echo "${UUID:-new-uuid}"; }
       whole_disk_of() { echo /dev/vdz; }
-      efibootmgr() { if [[ "$*" == "-v" ]]; then printf '%s\n' "${ENTRIES}"; else echo "efibootmgr $*" >&3; fi; }
+      efibootmgr() { if [[ "$*" == "-v" || $# -eq 0 ]]; then printf '%s\n' "${ENTRIES}"; else echo "efibootmgr $*" >&3; fi; }
       try() { shift; "$@"; }
       ewarn() { echo "WARN $*" >&3; }; einfo() { [[ "$*" != *present* ]] || echo "INFO $*" >&3; }; elog() { :; }
       "$1" ) 3>&1 >/dev/null 2>&1
@@ -61,6 +61,11 @@ SB_OTHER='Boot0004* Void (Secure Boot)	HD(1,GPT,old-uuid,0x800,0x100000)/\EFI\Vo
 SB_OURS='Boot0005* Void (Secure Boot)	HD(1,GPT,new-uuid,0x800,0x100000)/\EFI\Void\shimx64.efi'
 assert_eq "a Void on another disk keeps its entry, ours is added" "${SB_ADD}" "$(_shim "${NEW}"$'\n'"${SB_OTHER}")"
 assert_eq "ours is there: nothing to do" "" "$(_shim "${SB_OTHER}"$'\n'"${SB_OURS}")"
+assert_eq "…but behind GRUB, which the firmware refuses: moved to the front, the rest as it was" "efibootmgr -q -o 0005,0002,0003,0004" \
+    "$(_shim $'BootOrder: 0002,0003,0005,0004\n'"${NEW}"$'\n'"${SB_OTHER}"$'\n'"${SB_OURS}")"
+assert_eq "…at the end of the order too" "efibootmgr -q -o 0005,0002" "$(_shim $'BootOrder: 0002,0005\n'"${NEW}"$'\n'"${SB_OURS}")"
+assert_eq "…first already: left alone" "" "$(_shim $'BootOrder: 0005,0002\n'"${NEW}"$'\n'"${SB_OURS}")"
+assert_eq "it cannot be checked: added all the same, without it nothing starts" "${SB_ADD}" "$(NO_UUID=1 _shim "${SB_OURS}")"
 assert_eq "the entry of GRUB alone is not enough" "${SB_ADD}" "$(_shim "${NEW}")"
 assert_eq "no entry is ever deleted" "0" "$(grep -cE -- 'efibootmgr.*(--delete-bootnum| -B)' "${LIB_DIR}/secureboot.sh" "${LIB_DIR}/bootloader.sh" | awk -F: '{ n += $2 } END { print n }')"
 

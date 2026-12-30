@@ -319,8 +319,9 @@ _setup_shim() {
 
     # The entry of the firmware for shim, which starts the signed GRUB. Looked for by the
     # partition: deleting every "Void (Secure Boot)" took away the one of a Void on
-    # another disk, which then did not start any more (void#47).
-    _ensure_efi_entry "Void (Secure Boot)" '\EFI\Void\shimx64.efi'
+    # another disk, which then did not start any more (void#47). First, because the
+    # firmware refuses GRUB itself: only shim knows its key.
+    _ensure_efi_entry "Void (Secure Boot)" '\EFI\Void\shimx64.efi' --first
 
     rm -rf "${shim_tmp}"
     einfo "Shim installed on ESP"

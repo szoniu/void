@@ -25,22 +25,34 @@ _efi_entries_here() {
     done <<< "${entries}"
 }
 
-# _ensure_efi_entry — Add the entry that grub-install did not
+# _ensure_efi_entry [label] [loader] [--first] — Add the entry that grub-install did not
 #
 # GRUB 2.16 looks at the path of the loader only. An entry left by an earlier
 # installation on this computer, for a partition that is gone, is enough for "already
 # registered", and the firmware finds nothing to start. Other entries are left alone.
+# --first: tried before anything else, as an entry just added is. When the entries
+# cannot be checked one is added all the same: a second one does no harm.
 _ensure_efi_entry() {
     if [[ "${DRY_RUN:-0}" == "1" ]]; then return 0; fi
-    local label="${1:-Void}" loader="${2:-\\EFI\\Void\\grubx64.efi}" number entries
+    local label="${1:-Void}" loader="${2:-\\EFI\\Void\\grubx64.efi}" first="${3:-}" number entries here order
     number=$(cat "${SYSFS:-/sys}/class/block/$(basename "$(readlink -f "${ESP_PARTITION:-}")")/partition" 2>/dev/null) || number=""
-    if [[ -z "${number}" ]] || ! entries=$(_efi_entries_here); then
+    entries=$(_efi_entries_here) || { entries=""; if [[ -z "${first}" ]]; then number=""; fi; }
+    if [[ -z "${number}" ]]; then
         ewarn "Cannot check the UEFI boot entry. If the system does not start, add ${loader} in the firmware setup."
         return 0
     fi
-    if grep -iF "${loader}" <<< "${entries}" >/dev/null; then return 0; fi
-    try "Adding the UEFI boot entry" \
-        efibootmgr -q -c -d "$(whole_disk_of "${ESP_PARTITION}")" -p "${number}" -L "${label}" -l "${loader}"
+    here=$(grep -iF "${loader}" <<< "${entries}" | sed -n '1s/^Boot\([0-9A-Fa-f]\{4\}\).*/\1/p') || here=""
+    if [[ -z "${here}" ]]; then
+        try "Adding the UEFI boot entry" \
+            efibootmgr -q -c -d "$(whole_disk_of "${ESP_PARTITION}")" -p "${number}" -L "${label}" -l "${loader}"
+        return 0
+    fi
+    if [[ -z "${first}" ]]; then return 0; fi
+    order=$(efibootmgr 2>/dev/null | sed -n 's/^BootOrder: *//p') || order=""
+    if [[ -n "${order}" && "${order%%,*}" != "${here}" ]]; then
+        order=",${order},"; order="${order/,${here},/,}"; order="${order%,}"
+        try "Putting ${label} first in the boot order" efibootmgr -q -o "${here}${order}"
+    fi
 }
 
 # bootloader_install — Install and configure GRUB
