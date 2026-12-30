@@ -782,7 +782,7 @@ bash tests/test_preset_wizard.sh  # Preset skip, way back, package list, GECOS, 
 bash tests/shellcheck.sh         # Static analysis / lint (needs shellcheck)
 ```
 
-All tests are standalone — they do not require root or hardware. They use `DRY_RUN=1` and `NON_INTERACTIVE=1`. The full suite is 26 functional files (1645 assertions) + `shellcheck.sh` (lints all 80 `.sh` files; needs `shellcheck` installed).
+All tests are standalone — they do not require root or hardware. They use `DRY_RUN=1` and `NON_INTERACTIVE=1`. The full suite is 28 functional files (1675 assertions) + `shellcheck.sh` (lints all 84 `.sh` files; needs `shellcheck` installed).
 
 Real disks only in a virtual machine: `tests/e2e/vm.sh` (QEMU, live ISO, any number of disks; their order decides who is `/dev/vda`).
 
@@ -793,6 +793,7 @@ tests/e2e/vm.sh ssh bash /root/void/tests/e2e/guest.sh other     # somebody else
 tests/e2e/vm.sh ssh bash /root/void/tests/e2e/guest.sh look      # void#56: checksums of ext4, xfs, btrfs, ntfs after a look
 tests/e2e/vm.sh ssh bash /root/void/tests/e2e/guest.sh steps     # void#44-#48, #55 step by step
 tests/e2e/two-disks.sh ext4      # whole installer, power cut, disks swapped, --resume (also: luks)
+tests/e2e/wifi.sh                # Wi-Fi screen against a simulated access point (HWSIM=<module>)
 tests/e2e/luks-boot.sh           # encrypted install up to GRUB, then cold starts from the disk (void#53)
 ```
 
