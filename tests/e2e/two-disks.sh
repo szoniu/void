@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/e2e/two-disks.sh ext4|luks [old installer] — the whole installer, a power
+# tests/e2e/two-disks.sh ext4|xfs|luks [old installer] — the whole installer, a power
 # cut and disks in a different order (void#44, void#51)
 #
 # Host side; the machine is vm.sh. The installation is started with install.sh and
@@ -9,7 +9,7 @@
 # installer) the same --resume is first run with that one, on copies of the disks.
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-KIND="${1:?ext4 or luks}" OLD="${2:-}"
+KIND="${1:?ext4, xfs or luks}" OLD="${2:-}"
 export VM_DIR="${VM_DIR:-${HOME}/vm/void}"   # as in vm.sh
 vm() { "${HERE}/vm.sh" "$@"; }
 guest() { vm ssh bash /root/void/tests/e2e/guest.sh "$@"; }
@@ -21,7 +21,7 @@ BAD=0
 PASSPHRASE="correct horse"
 IN_CHROOT='Phase: XBPS update'
 
-LUKS=no FS=ext4
+LUKS=no FS="${KIND}"
 if [[ "${KIND}" == luks ]]; then LUKS=yes FS=btrfs; fi
 CONFIG="TARGET_DISK='/dev/vdb'
 PARTITION_SCHEME='auto'
@@ -73,8 +73,8 @@ fi
 
 say "Second start: the target is vda now, the other disk is vdb"
 vm live target other; vm upload
-# What the cut has done. Read-only, so --resume still finds it as it was.
-[[ "${KIND}" == luks ]] || vm ssh 'mkdir -p /tmp/look && mount -o ro /dev/vda2 /tmp/look && echo "  empty files in /usr and /etc: $(find /tmp/look/usr /tmp/look/etc -type f -empty | wc -l), xbps-install: $(stat -c %s /tmp/look/usr/bin/xbps-install) bytes"; umount /tmp/look'
+# What the cut has done. Without the journal, so --resume still finds it as it was.
+[[ "${KIND}" == luks ]] || vm ssh 'mkdir -p /tmp/look && mount -o ro,'"$([[ "${KIND}" == xfs ]] && echo norecovery || echo noload)"' /dev/vda2 /tmp/look && echo "  empty files in /usr and /etc: $(find /tmp/look/usr /tmp/look/etc -type f -empty | wc -l), xbps-install: $(stat -c %s /tmp/look/usr/bin/xbps-install) bytes"; umount /tmp/look'
 target=$(guest sums target)
 check "the other disk before --resume" "${other}" "$(guest sums other)"
 
@@ -91,7 +91,7 @@ fi
 
 say "--resume"
 # The other disk has a closed container, so without encryption there is a question first
-K=(-k "vda2 is encrypted=${PASSPHRASE}"'\r' -k 'Which Installation Should Be Resumed=\r' -k 'Press any key=\r' -k 'Resume Installation=\r')
+K=(-k "vda2 is encrypted=${PASSPHRASE}"'\r' -k 'Which Installation Should Be Resumed=\r' -k 'Not Shut Down Properly=\e[A\r' -k 'Press any key=\r' -k 'Resume Installation=\r')
 keys 1500 'Phase: Users' bash /root/void/install.sh --resume > "${VM_DIR}/resume.txt" && rc=0 || rc=$?
 grep -a -E 'Found|Disk:|EFI:|is /dev|is now|now \(' "${VM_DIR}/resume.txt" | sort -u | head -12 || true
 check "goes on, past the update that was cut off" 0 "${rc}"

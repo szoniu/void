@@ -792,7 +792,7 @@ tests/e2e/vm.sh live target other shared && tests/e2e/vm.sh upload
 tests/e2e/vm.sh ssh bash /root/void/tests/e2e/guest.sh other     # somebody else's system on "other"
 tests/e2e/vm.sh ssh bash /root/void/tests/e2e/guest.sh look      # void#56: checksums of ext4, xfs, btrfs, ntfs after a look
 tests/e2e/vm.sh ssh bash /root/void/tests/e2e/guest.sh steps     # void#44-#48, #55 step by step
-tests/e2e/two-disks.sh ext4      # whole installer, power cut, disks swapped, --resume (also: luks)
+tests/e2e/two-disks.sh ext4      # whole installer, power cut, disks swapped, --resume (also: xfs, luks)
 tests/e2e/wifi.sh                # Wi-Fi screen against a simulated access point (HWSIM=<module>)
 tests/e2e/luks-boot.sh           # encrypted install up to GRUB, then cold starts from the disk (void#53)
 ```
