@@ -458,6 +458,8 @@ touch "${local_root}/var/swapfile"
 rc=0
 infer_config_from_partition "/dev/sda2" "ext4" || rc=$?
 assert_eq "SWAP_TYPE file (swapfile)" "file" "${SWAP_TYPE:-}"
+rm "${local_root}/var/swapfile"; mkdir "${local_root}/var/swap"; touch "${local_root}/var/swap/swapfile"
+assert_eq "SWAP_TYPE file (own btrfs subvolume)" "file" "$(unset SWAP_TYPE; _infer_swap_type "${local_root}"; echo "${SWAP_TYPE:-}")"
 
 rm -rf "${ROOTS}"
 

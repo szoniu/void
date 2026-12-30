@@ -425,6 +425,10 @@ out=$(
 )
 assert_eq "the swap file goes off first, then the container that was mounted is closed" \
     "swapoff /nonexistent-target/var/swapfile|close other" "${out}"
+assert_eq "…also the one in its own btrfs subvolume" "swapoff /nonexistent-target/var/swap/swapfile" "$(
+    DRY_RUN=0 SWAP_TYPE=file LUKS_ENABLED=no MOUNTPOINT=/nonexistent-target
+    swap_is_active() { [[ "$1" == /nonexistent-target/var/swap/swapfile ]]; }; findmnt() { :; }
+    swapoff() { echo "swapoff $1"; }; unmount_filesystems 2>/dev/null | grep swapoff)"
 # _closed <what our name is on> — a plain root was mounted, the config says LUKS on /dev/sdz2
 _closed() {
     (

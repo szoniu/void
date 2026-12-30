@@ -385,12 +385,8 @@ _keep_resumed_disk() {
     # this disk was divided by the auto scheme: a swap partition on it was asked for.
     if [[ -n "${_RESUME_REMEMBERED[SWAP_TYPE]:-}" ]]; then
         resume_recall SWAP_TYPE SWAP_SIZE_MIB
-    elif [[ -z "${SWAP_TYPE:-}${SWAP_PARTITION:-}" ]] && _disk_is_ours; then
-        local swap
-        if swap=$(_swap_next_to_root); then
-            SWAP_TYPE="partition" SWAP_PARTITION="${swap}"
-            export SWAP_TYPE SWAP_PARTITION
-        fi
+    else
+        resume_adopt_swap
     fi
 
     dialog_msgbox "Resuming" \

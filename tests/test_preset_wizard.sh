@@ -211,6 +211,28 @@ for _c in niri sway Hyprland; do assert_eq "kompozytor ${_c} z presetu zostaje" 
 assert_eq "bez wyboru: Hyprland, jak dotąd" "Hyprland" "$(_noctalia "")"
 
 # ---------------------------------------------------------------------------
+echo "=== Wymiana: ekran (void#47) ==="
+source "${TUI_DIR}/swap_config.sh"; source "${LIB_DIR}/resume.sh"
+# _swap <NAZWA=wartość...> — wybór po samym Enter i pozycje na liście
+_swap() {
+    (
+        unset SWAP_TYPE SWAP_SIZE_MIB SWAP_PARTITION LUKS_ENABLED RESUME_FOUND_PARTITION ROOT_PARTITION
+        for v in "$@"; do printf -v "${v%%=*}" '%s' "${v#*=}"; done
+        dialog_radiolist() { shift; while [[ $# -gt 0 ]]; do printf '%s ' "$1" >> "${TEST_TMPDIR}/pozycje"; [[ "$3" != on ]] || echo "$1"; shift 3; done; }
+        dialog_inputbox() { echo "$3"; }
+        : > "${TEST_TMPDIR}/pozycje"; screen_swap_config >/dev/null 2>&1 || echo "kod $?"
+        echo "${SWAP_TYPE}:${SWAP_SIZE_MIB:-} z: $(cat "${TEST_TMPDIR}/pozycje")"
+    )
+}
+assert_eq "bez szyfrowania: cztery pozycje" "zram: z: zram partition file none " "$(_swap)"
+assert_eq "zaszyfrowany root: bez jawnej partycji wymiany" "zram: z: zram file none " "$(_swap LUKS_ENABLED=yes)"
+assert_eq "…także gdy chciał jej preset" "zram: z: zram file none " "$(_swap LUKS_ENABLED=yes SWAP_TYPE=partition SWAP_SIZE_MIB=2048)"
+assert_eq "…wznowiona instalacja, która już ją ma: zostaje" "partition: z: zram partition file none " \
+    "$(_swap LUKS_ENABLED=yes SWAP_TYPE=partition SWAP_PARTITION=/dev/x2 RESUME_FOUND_PARTITION=/dev/mapper/c ROOT_PARTITION=/dev/mapper/c)"
+assert_eq "rozmiar pliku z presetu zostaje" "file:2048" "$(_swap SWAP_TYPE=file SWAP_SIZE_MIB=2048 | cut -d' ' -f1)"
+assert_eq "rozmiar partycji z presetu zostaje" "partition:8192" "$(_swap SWAP_TYPE=partition SWAP_SIZE_MIB=8192 | cut -d' ' -f1)"
+
+# ---------------------------------------------------------------------------
 echo "=== Pakiety: samo przejście przez ekran niczego nie gubi ==="
 
 # Użytkownik wciska tylko Enter: checklista oddaje to, co było zaznaczone,

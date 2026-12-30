@@ -88,28 +88,45 @@ _setup_swap_partition() {
 }
 
 # _setup_swap_file — Create and enable swap file
+#
+# On btrfs it gets a subvolume of its own: with an active swap file in it a subvolume
+# cannot be snapshotted ("Text file busy"), so with the file in @ every snapshot of
+# snapper failed (void#47, checked on a machine 30.12.2026). A nested subvolume is not
+# part of the snapshot. SWAP_ROOT: like SERVICE_ROOT, empty in a real installation.
 _setup_swap_file() {
     local size_mib="${SWAP_SIZE_MIB:-${SWAP_DEFAULT_SIZE_MIB}}"
-    local swap_file="/var/swapfile"
+    local root="${SWAP_ROOT:-}" swap_file="/var/swapfile" dir="/var/swap"
+    if [[ "${FILESYSTEM:-ext4}" == "btrfs" ]]; then swap_file="${dir}/swapfile"; fi
 
     einfo "Creating ${size_mib} MiB swap file..."
 
     if [[ "${DRY_RUN:-0}" != "1" ]]; then
+        # The phase was cut off after it had made one: the size may be another now
+        if [[ -e "${root}${swap_file}" ]]; then
+            swapoff "${root}${swap_file}" 2>/dev/null || true
+            rm -f "${root}${swap_file}"
+        fi
         if [[ "${FILESYSTEM:-ext4}" == "btrfs" ]]; then
+            if [[ ! -d "${root}${dir}" ]]; then
+                try "Creating a subvolume for the swap file" btrfs subvolume create "${root}${dir}"
+                chmod 700 "${root}${dir}"
+            fi
             # btrfs requires special handling for swap files
             try "Creating btrfs swap file" \
-                btrfs filesystem mkswapfile --size "${size_mib}m" "${swap_file}"
+                btrfs filesystem mkswapfile --size "${size_mib}m" "${root}${swap_file}"
         else
-            install -m 0600 /dev/null "${swap_file}"
+            install -m 0600 /dev/null "${root}${swap_file}"
             try "Allocating swap file" \
-                dd if=/dev/zero of="${swap_file}" bs=1M count="${size_mib}" status=progress
-            try "Formatting swap file" mkswap "${swap_file}"
+                dd if=/dev/zero of="${root}${swap_file}" bs=1M count="${size_mib}" status=progress
+            try "Formatting swap file" mkswap "${root}${swap_file}"
         fi
 
-        try "Activating swap file" swapon "${swap_file}"
+        try "Activating swap file" swapon "${root}${swap_file}"
 
-        # Add to fstab
-        echo "${swap_file}    none    swap    sw    0 0" >> /etc/fstab
+        # Add to fstab, once
+        if ! grep -q "^${swap_file}[[:space:]]" "${root}/etc/fstab" 2>/dev/null; then
+            echo "${swap_file}    none    swap    sw    0 0" >> "${root}/etc/fstab"
+        fi
     fi
 
     einfo "Swap file created: ${swap_file} (${size_mib} MiB)"

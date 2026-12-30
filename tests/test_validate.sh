@@ -224,6 +224,26 @@ assert_eq "http mirror is accepted (auto-upgraded at runtime)" "0" "${rc}"
 
 # ============================
 echo ""
+echo "=== Test: Cross-field — swap (void#47) ==="
+# _swap_errors <mode> <phase that is done> VAR=value... — how many errors are about swap
+_swap_errors() {
+    (
+        set_valid_config; mode="$1" done_phase="$2"; shift 2
+        for v in "$@"; do export "${v?}"; done
+        checkpoint_reached() { [[ "$1" == "${done_phase}" ]]; }
+        DRY_RUN=1 validate_config "${mode}" 2>/dev/null | grep -c SWAP || true
+    )
+}
+assert_eq "a plain swap partition next to an encrypted root" "1" "$(_swap_errors full "" LUKS_ENABLED=yes SWAP_TYPE=partition SWAP_SIZE_MIB=2048)"
+assert_eq "…zram there is fine" "0" "$(_swap_errors full "" LUKS_ENABLED=yes SWAP_TYPE=zram)"
+assert_eq "…a partition without encryption too" "0" "$(_swap_errors full "" LUKS_ENABLED=no SWAP_TYPE=partition SWAP_SIZE_MIB=2048)"
+assert_eq "…one that is on the disk already does not stop --resume" "0" "$(_swap_errors resume disks LUKS_ENABLED=yes SWAP_TYPE=partition SWAP_PARTITION=/dev/x2)"
+assert_eq "a swap file that is there needs no size" "0" "$(_swap_errors resume swap_setup SWAP_TYPE=file SWAP_SIZE_MIB=)"
+assert_eq "…one still to be made does" "1" "$(_swap_errors resume desktop SWAP_TYPE=file SWAP_SIZE_MIB=)"
+assert_eq "--resume without a config looks for its swap partition before it falls back to zram" "resume_adopt_swap SWAP_TYPE=" \
+    "$(sed -n '/_adopt_found_installation$/,/inferred_summary=""/p' "${SCRIPT_DIR}/install.sh" | grep -oE 'resume_adopt_swap|SWAP_TYPE=' | paste -sd' ' -)"
+
+echo ""
 echo "=== Test: Cross-field — SWAP_TYPE=file ==="
 clear_config
 set_valid_config

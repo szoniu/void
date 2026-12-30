@@ -1347,9 +1347,12 @@ unmount_filesystems() {
 
     # A swap file is switched on inside the chroot. While it is active the root
     # stays busy behind a lazy unmount and the LUKS container cannot be closed.
-    if swap_is_active "${MOUNTPOINT}/var/swapfile"; then
-        swapoff "${MOUNTPOINT}/var/swapfile" 2>/dev/null || ewarn "Could not turn off the swap file"
-    fi
+    local swap_file
+    for swap_file in /var/swapfile /var/swap/swapfile; do
+        if swap_is_active "${MOUNTPOINT}${swap_file}"; then
+            swapoff "${MOUNTPOINT}${swap_file}" 2>/dev/null || ewarn "Could not turn off the swap file"
+        fi
+    done
 
     # The container actually mounted there, whatever the config says now
     local mapping

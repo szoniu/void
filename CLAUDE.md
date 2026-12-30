@@ -964,7 +964,11 @@ Nothing to install, no membership in the `kvm` group. `VM_DIR`, `VM_NAME` and `S
 - **elogind vs ConsoleKit**: KDE on Void requires elogind (or systemd-logind). ConsoleKit is deprecated and does not work with modern KDE. Always install `elogind` with KDE and enable the runit service.
 - **SDDM tty conflict**: SDDM manages its own TTY. The installer removes `/var/service/agetty-tty7` to prevent conflicts. If agetty grabs tty7 before SDDM, the display manager fails to start.
 - **PipeWire autostart**: PipeWire on Void (runit) does not have a system-wide runit service. It starts per-user via XDG autostart or KDE session management. The installer copies the default config from `/usr/share/pipewire/pipewire.conf` to `/etc/pipewire/`.
-- **btrfs swap file**: btrfs requires `btrfs filesystem mkswapfile` instead of `dd` + `mkswap`. Regular swap files on btrfs cause filesystem corruption. The installer checks `FILESYSTEM` before creating swap files.
+- **btrfs swap file**: `btrfs filesystem mkswapfile`, not `dd` + `mkswap`, and in a subvolume of its own (`/var/swap`): a
+  subvolume with an active swap file in it cannot be snapshotted ("Text file busy", checked on a machine), so in `@` it
+  stopped every snapshot of snapper (void#47).
+- **No swap partition next to an encrypted root**: memory goes there in the clear, keys included. The screen does not offer it
+  and `validate_config` refuses it; one an interrupted installation has made already does not stop `--resume`.
 - **Killing `tee` can cascade-kill the current command**: When `try()` uses `| tee`, killing the `tee` process causes a broken pipe leading to SIGPIPE to the command. Effect: the command dies mid-work. Do NOT kill tee during ongoing operations — wait until it hangs (no activity in `top`).
 - **Exit code `0` on actual error in `try()`**: After `if cmd; then ...; fi` without `else`, bash sets `$?` to 0 regardless of the command's exit code ("if no condition tested true" implies exit 0). Effect: `try()` displays "Failed (exit 0)" despite an actual error. Cosmetic bug — error detection works correctly.
 - **`_infer_kernel_type` checks `/var/db/xbps/`**: XBPS package database lives in `/var/db/xbps/`. Installed package plist files follow the pattern `.linux-lts-6.1.XXX_1.x86_64.plist`. The inference function uses `ls` patterns to detect kernel type.

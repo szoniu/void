@@ -659,6 +659,19 @@ _swap_next_to_root() {
     echo "${found}"
 }
 
+# resume_adopt_swap — The swap partition this installation has made, when nothing says so
+#
+# Before the fstab phase nothing on the disk names it, and without a config it was
+# replaced by zram, with the partition left unused.
+resume_adopt_swap() {
+    local swap
+    if [[ -n "${SWAP_TYPE:-}${SWAP_PARTITION:-}" ]] || ! _disk_is_ours; then return 0; fi
+    if swap=$(_swap_next_to_root); then
+        SWAP_TYPE="partition" SWAP_PARTITION="${swap}"
+        export SWAP_TYPE SWAP_PARTITION
+    fi
+}
+
 # _is_btrfs_subvolume — the root of every subvolume has inode 256
 _is_btrfs_subvolume() {
     [[ "$(command ls -di "$1" 2>/dev/null | awk '{ print $1 }')" == "256" ]]

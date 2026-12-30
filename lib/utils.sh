@@ -936,7 +936,7 @@ _infer_swap_type() {
     fi
 
     # swap file
-    if [[ -f "${mp}/var/swapfile" ]] || [[ -f "${mp}/swapfile" ]]; then
+    if [[ -f "${mp}/var/swapfile" || -f "${mp}/var/swap/swapfile" || -f "${mp}/swapfile" ]]; then
         SWAP_TYPE="file"
         export SWAP_TYPE
         return 0
