@@ -535,18 +535,29 @@ detect_wwan() {
 
 # --- Disk Detection ---
 
+# _lsblk_field <KEY> <line> — One value from a line of lsblk -P
+_lsblk_field() {
+    if [[ "$2" =~ (^|[[:space:]])"$1"=\"([^\"]*)\" ]]; then printf '%s' "${BASH_REMATCH[2]}"; fi
+}
+
 # detect_disks — List available block devices
 # Populates AVAILABLE_DISKS array: "device|size|model|transport"
+# With -P every field has its name: the model has spaces in it, and may be missing
+# (void#39: "Samsung SSD 990 PRO" was the model Samsung connected through "SSD 990 PRO nvme").
 detect_disks() {
     declare -ga AVAILABLE_DISKS=()
 
+    local line name size model tran
     while IFS= read -r line; do
-        [[ -z "${line}" ]] && continue
-        local name size model tran
-        read -r name size model tran <<< "${line}"
+        name=$(_lsblk_field NAME "${line}")
+        case "${name}" in ""|loop*|sr*|rom*|ram*|zram*) continue ;; esac
+        size=$(_lsblk_field SIZE "${line}")
+        model=$(_lsblk_field MODEL "${line}")
+        tran=$(_lsblk_field TRAN "${line}")
+        model="${model//|/ }"     # it separates the fields below
         AVAILABLE_DISKS+=("${name}|${size}|${model:-unknown}|${tran:-unknown}")
         einfo "Disk: /dev/${name} -- ${size} -- ${model:-unknown} (${tran:-unknown})"
-    done < <(lsblk -dno NAME,SIZE,MODEL,TRAN 2>/dev/null | grep -v '^loop\|^sr\|^rom\|^ram\|^zram')
+    done < <(lsblk -dPno NAME,SIZE,MODEL,TRAN 2>/dev/null || true)
 
     export AVAILABLE_DISKS
 
