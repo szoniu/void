@@ -643,6 +643,7 @@ _swapfile() {
         FILESYSTEM="$1" SWAP_TYPE=file SWAP_SIZE_MIB=512 DRY_RUN=0
         said() { echo "${*//${SWAP_ROOT}/}" >&3; }
         _is_btrfs_subvolume() { [[ -e "${TMP_ROOT}/created" ]]; }; rm -f "${TMP_ROOT}/created"     # powstał przez btrfs
+        if [[ -n "${OLD_FILE:-}" ]]; then touch "${SWAP_ROOT}/var/swapfile"; echo "/var/swapfile none swap sw 0 0" >> "${SWAP_ROOT}/etc/fstab"; fi
         if [[ -n "${PLAIN_DIR:-}" ]]; then mkdir "${SWAP_ROOT}/var/swap"; fi
         btrfs() { said "btrfs $*"; case "$1 $2" in "subvolume create") mkdir "$3" && touch "${TMP_ROOT}/created" ;; "filesystem mkswapfile") [[ ! -e "$5" ]] && : > "$5" ;; esac; }
         dd() { said "dd ${*: -2:1}"; }; mkswap() { said "mkswap $*"; }; swapon() { said "swapon $*"; }; swapoff() { :; }
@@ -655,6 +656,7 @@ _swapfile() {
 assert_eq "btrfs: własny subwolumen, plik w nim" \
     "btrfs subvolume create /var/swap|btrfs filesystem mkswapfile --size 512m /var/swap/swapfile|swapon /var/swap/swapfile|fstab: 1 /var/swap/swapfile" "$(_swapfile btrfs)"
 assert_eq "…także gdy po powrocie do migawki został tam zwykły katalog" "btrfs subvolume create /var/swap" "$(PLAIN_DIR=1 _swapfile btrfs | cut -d'|' -f1)"
+assert_eq "…plik zostawiony w @ przez starszą wersję znika, także z fstab" "fstab: 1 /var/swap/swapfile no" "$(OLD_FILE=1 _swapfile btrfs | tr '|' '\n' | tail -1) $([[ -e "${TMP_ROOT}/swapfile/var/swapfile" ]] && echo yes || echo no)"
 assert_eq "ext4: jak dotąd" "dd count=512|mkswap /var/swapfile|swapon /var/swapfile|fstab: 1 /var/swapfile" "$(_swapfile ext4)"
 assert_eq "bez pliku (system z migawki) start idzie dalej: nofail" "sw,nofail" "$(_swapfile btrfs >/dev/null; awk '$3 == "swap" { print $4 }' "${TMP_ROOT}/swapfile/etc/fstab")"
 assert_eq "faza przerwana i powtórzona: jeden subwolumen, jeden wpis w fstab" "1 fstab: 1 /var/swap/swapfile" \

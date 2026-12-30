@@ -107,6 +107,12 @@ _setup_swap_file() {
             rm -f "${root}${swap_file}"
         fi
         if [[ "${FILESYSTEM:-ext4}" == "btrfs" ]]; then
+            # Made in @ by an earlier version of the installer, before it was cut off
+            if [[ -e "${root}/var/swapfile" ]]; then
+                swapoff "${root}/var/swapfile" 2>/dev/null || true
+                rm -f "${root}/var/swapfile"
+                sed -i '\|^/var/swapfile[[:space:]]|d' "${root}/etc/fstab"
+            fi
             # A plain directory there is what a snapshot leaves in place of the subvolume;
             # the file in it would be in @ again
             if [[ -d "${root}${dir}" ]] && ! _is_btrfs_subvolume "${root}${dir}"; then rmdir "${root}${dir}" 2>/dev/null || true; fi
