@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# tests/test_efi_entry.sh — the firmware has to be told about THIS partition
+set -euo pipefail
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+T="$(mktemp -d)"; trap 'rm -rf "${T}"' EXIT
+export _VOID_INSTALLER=1 LIB_DIR="${SCRIPT_DIR}/lib" DATA_DIR="${SCRIPT_DIR}/data" LOG_FILE="${T}/log" SKIPPED_LOG="${T}/skipped" DRY_RUN=0
+: > "${LOG_FILE}"
+source "${LIB_DIR}/constants.sh"; source "${LIB_DIR}/logging.sh"; source "${LIB_DIR}/utils.sh"; source "${LIB_DIR}/bootloader.sh"
+
+PASS=0
+FAIL=0
+assert_eq() {
+    if [[ "$2" == "$3" ]]; then echo "  PASS: $1"; (( PASS++ )) || true
+    else echo "  FAIL: $1 — expected '$2', got '$3'"; (( FAIL++ )) || true; fi
+}
+
+mkdir -p "${T}/sys/class/block/vdz1"; echo 1 > "${T}/sys/class/block/vdz1/partition"
+# _run <function> <what efibootmgr lists> — prints the efibootmgr call that changes anything, or what is said
+_run() {
+    ( export SYSFS="${T}/sys"; ESP_PARTITION=/dev/vdz1 ENTRIES="$2"
+      blkid() { [[ -n "${NO_UUID:-}" ]] || echo "new-uuid"; }
+      whole_disk_of() { echo /dev/vdz; }
+      efibootmgr() { if [[ "$*" == "-v" ]]; then printf '%s\n' "${ENTRIES}"; else echo "efibootmgr $*" >&3; fi; }
+      try() { shift; "$@"; }
+      ewarn() { echo "WARN $*" >&3; }; einfo() { [[ "$*" != *present* ]] || echo "INFO $*" >&3; }; elog() { :; }
+      "$1" ) 3>&1 >/dev/null 2>&1
+}
+OLD='Boot0002* Void	HD(1,GPT,old-uuid,0x800,0x100000)/\EFI\Void\grubx64.efi'
+NEW='Boot0002* Void	HD(1,GPT,NEW-UUID,0x800,0x100000)/\EFI\Void\grubx64.efi'
+OTHER='Boot0003* debian	HD(1,GPT,new-uuid,0x800,0x100000)/\EFI\debian\shimx64.efi'
+ADD='efibootmgr -q -c -d /dev/vdz -p 1 -L Void -l \EFI\Void\grubx64.efi'
+
+echo "=== The entry of the firmware ==="
+# GRUB 2.16 looks at the path of the loader only. After an earlier installation on the same
+# computer it said "already registered", and the finished system did not start.
+assert_eq "left by an earlier installation: one more is added, none deleted" "${ADD}" "$(_run _ensure_efi_entry "${OLD}")"
+assert_eq "it is there: nothing to do" "" "$(_run _ensure_efi_entry "${OLD}"$'\n'"${NEW}")"
+assert_eq "another system on the same ESP is not ours" "${ADD}" "$(_run _ensure_efi_entry "${OTHER}")"
+assert_eq "it cannot be checked: a warning, no guessing" "WARN Cannot check" "$(NO_UUID=1 _run _ensure_efi_entry "${OLD}" | cut -c1-17)"
+
+echo "=== The check at the end ==="
+assert_eq "an entry of another partition is no entry" "WARN No Void EFI boot entry" "$(_run _verify_efi_entries "${OLD}" | cut -c1-27)"
+assert_eq "the right one is" "INFO Void EFI boot entry present" "$(_run _verify_efi_entries "${NEW}")"
+assert_eq "it cannot be told: no false alarm" "WARN Cannot check" "$(NO_UUID=1 _run _verify_efi_entries "${NEW}" | cut -c1-17)"
+assert_eq "…also when it is the loader of Secure Boot" "INFO Void EFI boot entry present" "$(_run _verify_efi_entries "${NEW/grubx64/shimx64}")"
+
+echo ""
+echo "=== Results ==="
+echo "Passed: ${PASS}"
+echo "Failed: ${FAIL}"
+[[ ${FAIL} -eq 0 ]]
