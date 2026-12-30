@@ -800,6 +800,7 @@ tests/e2e/wifi.sh                # Wi-Fi screen against a simulated access point
 tests/e2e/luks-boot.sh           # encrypted install up to GRUB, then cold starts from the disk (void#53)
 ```
 
+`tests/e2e/screen.py` types on the keyboard of the machine and takes pictures of its screen (boot loader, login screen).
 On a host without systemd QEMU runs in a Docker container: `tests/e2e/vm.sh image` once.
 Nothing to install, no membership in the `kvm` group. `VM_DIR`, `VM_NAME` and `SSH_PORT` keep machines of several sessions apart.
 

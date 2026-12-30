@@ -373,6 +373,9 @@ assert_true "KDE (SDDM): elogind przez D-Bus" \
     grep -q '_elogind_through_dbus' <<< "$(declare -f _install_kde_plasma)"
 assert_false "KDE (SDDM): bez usługi runit, obok D-Busa startowałaby co sekundę" \
     grep -q '_enable_service "elogind"' <<< "$(declare -f _install_kde_plasma)"
+# GDM i greetd nie budzą elogind w swoich plikach run
+assert_true "GNOME (GDM, greetd): usługa runit elogind zostaje" \
+    grep -q '_enable_service "elogind"' <<< "$(declare -f _install_gnome_desktop)"
 
 echo "=== Ekran pakietów: mango ==="
 source "${SCRIPT_DIR}/tui/extra_packages.sh"
