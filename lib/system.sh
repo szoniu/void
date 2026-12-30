@@ -204,7 +204,7 @@ generate_fstab() {
                     local mpoint="${parts[$((idx + 1))]}"
                     local pass=2
                     [[ "${mpoint}" == "/" ]] && pass=1
-                    echo "UUID=${root_uuid}   ${mpoint}          btrfs   subvol=${subvol},compress=zstd,noatime,defaults  0 ${pass}"
+                    echo "UUID=${root_uuid}   ${mpoint}          btrfs   subvol=${subvol// /\\040},compress=zstd,noatime,defaults  0 ${pass}"
                 done
             else
                 local root_opts="noatime,defaults"
@@ -349,7 +349,10 @@ _drop_account_leftovers() {
     local file left
     for file in passwd shadow group gshadow subuid subgid; do
         for left in "${SYS_ROOT:-}/etc/${file}".cio?????? "${SYS_ROOT:-}/etc/${file}+" "${SYS_ROOT:-}/etc/${file}".[0-9]* "${SYS_ROOT:-}/etc/${file}.lock"; do
-            if [[ -e "${left}" || -L "${left}" ]]; then try "Removing ${left}" rm -f "${left}"; fi
+            # A lock has the number of a process: passwd.4711. passwd.20261230 or shadow.1.bak
+            # is a copy somebody has made.
+            if [[ "${left##*/}" =~ \.[0-9] && ! "${left##*/}" =~ \.[0-9]{1,7}$ ]]; then continue; fi
+            if [[ -f "${left}" || -L "${left}" ]]; then try "Removing ${left}" rm -f "${left}"; fi
         done
     done
 }

@@ -137,8 +137,12 @@ _detect_and_handle_resume() {
     [[ "${MODE:-}" == "resume" ]] && no_means="Choose 'No' to stop. Nothing will be changed."
 
     # Non-interactive: default to resume
-    if [[ "${NON_INTERACTIVE:-0}" == "1" ]] || dialog_yesno "Resume Installation" \
-        "Previous installation progress detected:\n\n${completed_list}\nResume from where it left off?\n\n${no_means}"; then
+    local reply=0
+    [[ "${NON_INTERACTIVE:-0}" == "1" ]] || dialog_yesno "Resume Installation" \
+        "Previous installation progress detected:\n\n${completed_list}\nResume from where it left off?\n\n${no_means}" || reply=$?
+    # Esc is not "start fresh", that would format the disk
+    if [[ ${reply} -gt 1 ]]; then die "Nothing was changed. To go on with it, run ./install.sh --resume"; fi
+    if [[ ${reply} -eq 0 ]]; then
         if [[ "${MODE:-}" != "resume" ]]; then
             # The config of this run knows the partitions only when they were given
             # by hand; --resume reads them from the disk.

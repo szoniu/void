@@ -232,7 +232,7 @@ Please use manual partitioning instead."
   ${os_name}\n\n\
 Shrinking this partition will resize the filesystem.\n\
 Data should be preserved, but there is always a risk.\n\n\
-Are you sure you want to shrink this partition?" \
+Are you sure you want to shrink this partition?" "defaultno" \
             || return "${TUI_BACK}"
     fi
 
@@ -323,7 +323,7 @@ Enter size in MiB:" \
   Current size: ${total_mib} MiB\n\
   New size:     ${new_part_size} MiB\n\
   Freed space:  ${void_size_mib} MiB (for Void)\n\n\
-Proceed with shrink?" \
+Proceed with shrink?" "defaultno" \
         || return "${TUI_BACK}"
 
     # Export results
@@ -385,7 +385,7 @@ _keep_resumed_disk() {
     # this disk was divided by the auto scheme: a swap partition on it was asked for.
     if [[ -n "${_RESUME_REMEMBERED[SWAP_TYPE]:-}" ]]; then
         resume_recall SWAP_TYPE SWAP_SIZE_MIB
-    elif [[ -z "${SWAP_TYPE:-}${SWAP_PARTITION:-}" && "${PARTITION_SCHEME}" == "auto" ]]; then
+    elif [[ -z "${SWAP_TYPE:-}${SWAP_PARTITION:-}" ]] && _disk_is_ours; then
         local swap
         if swap=$(_swap_next_to_root); then
             SWAP_TYPE="partition" SWAP_PARTITION="${swap}"
@@ -597,7 +597,7 @@ Type ERASE in the next dialog to confirm."
                 fi
             else
                 dialog_yesno "WARNING: Data Destruction" \
-                    "Auto-partitioning will DESTROY ALL DATA on:\n\n  ${TARGET_DISK}\n\nAre you sure?" \
+                    "Auto-partitioning will DESTROY ALL DATA on:\n\n  ${TARGET_DISK}\n\nAre you sure?" "defaultno" \
                     || return "${TUI_BACK}"
             fi
             ;;

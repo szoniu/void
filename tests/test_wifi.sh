@@ -75,6 +75,18 @@ echo "=== The profile of NetworkManager ==="
 # NetworkManager tries WPA3, which needs the passphrase itself, and never connects.
 _wifi_write_nm_keyfile "${T}/profile" Home "$(_key a b)" 0
 assert_eq "no WPA3" "pmf=1" "$(sed -n '/^\[wifi-security\]/,/^$/p' "${T}/profile" | grep '^pmf=' || true)"
+# Some networks with WPA2 want protected frames. With pmf=1 they refuse, and nothing says why.
+_seen() { ( _wifi_nm_active() { return "${NM:-1}"; }; iw() { printf '%b' "$1"; }; nmcli() { printf '%b' "$1"; }; list="$1"; iw() { printf '%b' "${list}"; }; nmcli() { printf '%s\n' "${list}"; }; if _wifi_is_wpa2_only wlan0 "$2"; then echo yes; else echo no; fi ); }
+_ap() { printf 'BSS 02:00:00:00:00:01(on wlan0)\\n\\tSSID: %s\\n\\tRSN:\\t * Version: 1\\n\\t\\t * Authentication suites: %s\\n' "$1" "$2"; }
+assert_eq "WPA2 only" yes "$(_seen "$(_ap Home PSK)$(_ap Cafe 'PSK SAE')" Home)"
+assert_eq "both WPA2 and WPA3" no "$(_seen "$(_ap Home 'PSK SAE')$(_ap Cafe PSK)" Home)"
+assert_eq "one of its access points offers WPA3" no "$(_seen "$(_ap Home PSK)$(_ap Home 'PSK SAE')" Home)"
+assert_eq "not seen: not known to be" no "$(_seen "$(_ap Cafe PSK)" Home)"
+assert_eq "NetworkManager says it another way" "yes no no" "$(export NM=0; l=$'WPA2:Home\nWPA2 WPA3:Cafe\n:Open'; echo "$(_seen "${l}" Home) $(_seen "${l}" Cafe) $(_seen "${l}" Other)")"
+_WIFI_WPA2_ONLY=1 _wifi_write_nm_keyfile "${T}/wpa2" Home "$(_key a b)" 0
+assert_eq "…and there the protection is not switched off" "0" "$(grep -c '^pmf=' "${T}/wpa2" || true)"
+touch "${T}/old"; chmod 644 "${T}/old"; _wifi_write_nm_keyfile "${T}/old" Home "$(_key a b)" 0
+assert_eq "a file that is there does not give the key its mode" "600" "$(stat -c %a "${T}/old")"
 assert_eq "…only for root" "600" "$(stat -c %a "${T}/profile")"
 _wifi_write_nm_keyfile "${T}/open" Cafe "" 1
 assert_eq "an open network has no security section" "0" "$(grep -c 'security\|pmf\|psk' "${T}/open" || true)"

@@ -301,6 +301,8 @@ _account() {
         xbps-install() { :; }
         _configure_sudo_wheel() { :; }
         USER_GROUPS="wheel"
+        # Not the accounts of the computer the test runs on
+        SYS_ROOT="${CALLS}.root"
         system_create_users >/dev/null 2>&1
         cat "${CALLS}"
     )
@@ -429,6 +431,9 @@ assert_eq "fstab bez subwolumenów: root bez subvol=" \
 assert_eq "fstab z układem: każdy subwolumin" \
     "/ subvol=@,compress=zstd,noatime,defaults|/home subvol=@home,compress=zstd,noatime,defaults" \
     "$(BTRFS_SUBVOLUMES="@:/:@home:/home"; _fstab)"
+assert_eq "fstab: spacja w nazwie subwoluminu nie rozcina wiersza" \
+    "/ subvol=@,compress=zstd,noatime,defaults|/srv subvol=my\\040data,compress=zstd,noatime,defaults" \
+    "$(BTRFS_SUBVOLUMES="@:/:my data:/srv"; _fstab)"
 
 _snap() { ENABLE_SNAPPER=yes validate_config | grep -c '@snapshots' || true; }
 assert_eq "snapper bez @snapshots: błąd walidacji"  "1" "$(BTRFS_SUBVOLUMES="" _snap)"

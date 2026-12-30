@@ -452,8 +452,9 @@ zapisywany jest tylko 64-hex PSK. Profil NetworkManagera ląduje w
 `/tmp/void-installer-wifi.nmconnection`, `copy_installer_to_chroot()` przenosi go do
 chroota, a `install_network_manager()` instaluje do `/etc/NetworkManager/system-connections`
 — pierwszy boot wstaje online. Konieczne na sprzęcie bez portu Ethernet (MacBook 12").
-Usługa `wpa_supplicant -M` nośnika trzyma kartę i runit ją przywraca, dlatego najpierw `sv down`. Profil ma `pmf=1`:
-w sieci WPA2/WPA3 NetworkManager próbowałby WPA3, do którego sam klucz nie wystarcza. Próba na udawanym routerze:
+Usługa `wpa_supplicant -M` nośnika trzyma kartę i runit ją przywraca, dlatego najpierw `sv down`. Profil ma `pmf=1`,
+bo w sieci WPA2/WPA3 NetworkManager próbowałby WPA3, do którego sam klucz nie wystarcza. Nie ma go tam, gdzie skan
+pokazuje samo WPA2 (`_wifi_is_wpa2_only`): taka sieć może wymagać chronionych ramek. Próba na udawanym routerze:
 `tests/e2e/wifi.sh` (potrzebuje modułu `mac80211_hwsim`).
 
 #### Pakiety Wayland w Void — pułapki nazw i repo
@@ -983,6 +984,8 @@ Nothing to install, no membership in the `kvm` group. `VM_DIR`, `VM_NAME` and `S
 - **Swap in the manual scheme** is formatted only when the partition is blank; one with a filesystem is refused.
 - **Answers from an earlier pass through `screen_disk_select`** are unset once a scheme is chosen: a partition the user refused to `ERASE` stayed in `ROOT_PARTITION` and was formatted after choosing "new".
 - **Swap partition**: the disk plan formats it and `mount_filesystems` switches it on, so the `swap` phase must leave an active or already formatted one alone (`swap_is_active`, void#42).
+- **A swap partition is taken without asking only on a disk with nothing but our root, ESP and swap** (`_disk_is_ours`): an encrypted neighbour has no name, but its swap is still its own.
+- **An entry of the firmware counts only when it is active (`*`) and in `BootOrder`**; on a disk with an MBR blkid and efibootmgr write the partition differently (`_efi_entries_here`).
 - **UEFI entries go by the partition, not by the name** (void#57): `grub-install` 2.16 adds none when any entry has the same path of the loader, also one left by an earlier installation for a partition that is gone. `_ensure_efi_entry` adds it by PARTUUID; old ones are never deleted.
 - **xfs without its journal can be unreadable** (void#57): the directory with the checkpoints ends with an error in the middle of a change, which is not "there is none". `checkpoint_set` calls `checkpoint_settle` every time, in the chroot for `/`; when it cannot be opened all the same (`_is_half_written`), `--resume` asks whose partition it is and replays the journal only after a "yes".
 - **`chpasswd` cut off leaves `/etc/shadow+` with the hashes** (shadow 4.8.1 of Void; newer ones `shadow.cioXXXXXX`) and a lock that makes `useradd` refuse to work. `_drop_account_leftovers` removes both. With the real tools: `tests/e2e/accounts.sh` (Docker).

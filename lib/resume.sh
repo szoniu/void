@@ -41,6 +41,8 @@ _mount_installed_root() {
         release_untouched "${mp}" || true
         return 1
     fi
+    # A dry run writes nothing, not even the journal of our own installation
+    if [[ "${DRY_RUN:-0}" == "1" ]]; then return 0; fi
     release_untouched "${mp}" || return 1
     mount -o "ro${subvol}" "${part}" "${mp}" 2>/dev/null
 }
@@ -62,14 +64,15 @@ _is_half_written() {
     return 1
 }
 
-# _replay_journal <partition> <fstype> — Ask whose it is, and if it is ours, let the kernel
+# _replay_journal <partition> <fstype> [its name for the user] — Ask whose it is, and if it is ours, let the kernel
 # put it in order. That writes to it, so never without a "yes".
 _replay_journal() {
     [[ "${NON_INTERACTIVE:-0}" != "1" && "${DRY_RUN:-0}" != "1" ]] || return 1
     dialog_yesno "Not Shut Down Properly" \
-        "$1 ($2) was not shut down properly, and as it is it cannot be read.\n\nIs the interrupted installation on it? Then its journal has to be\nreplayed, and that writes to the partition.\n\nNo = another system is on it, perhaps a hibernated one. It is left alone." "defaultno" || return 1
+        "${3:-$1} ($2) was not shut down properly, and as it is it cannot be read.\n\nIs the interrupted installation on it? Then its journal has to be\nreplayed, and that writes to the partition.\n\nNo = another system is on it, perhaps a hibernated one. It is left alone." "defaultno" || return 1
     local mp rc=0
     mp=$(mktemp -d "${TMPDIR:-/tmp}/void-resume.XXXXXX") || return 1
+    RESUME_CHANGED="Only the journal of ${3:-$1} was replayed, as you have allowed."
     mount -o ro "$1" "${mp}" 2>/dev/null || rc=1
     if [[ ${rc} -eq 0 ]]; then umount "${mp}" 2>/dev/null || umount -l "${mp}" 2>/dev/null || true; fi
     rmdir "${mp}" 2>/dev/null || true
@@ -200,7 +203,7 @@ _scan_filesystems() {
         rc=0
         _NEEDS_JOURNAL=""
         with_installed_root "${part}" "${fstype}" _is_resumable "$(get_uuid "${part}" || true)" || rc=$?
-        if [[ ${rc} -eq 32 && "${_NEEDS_JOURNAL}" == "${part}" ]] && _replay_journal "${part}" "${fstype}"; then
+        if [[ ${rc} -eq 32 && "${_NEEDS_JOURNAL}" == "${part}" ]] && _replay_journal "${part}" "${fstype}" "${1:-${part}}"; then
             rc=0
             with_installed_root "${part}" "${fstype}" _is_resumable "$(get_uuid "${part}" || true)" || rc=$?
         fi
@@ -353,6 +356,13 @@ try_resume_from_disk() {
     RESUME_FSTAB=""
     RESUME_PROBLEM=""
     RESUME_UNREADABLE=""
+    RESUME_CHANGED="Nothing was changed."
+
+    # It can be there and fail: no list is not "nothing on the disks"
+    if ! lsblk -lnpo PATH,TYPE >/dev/null 2>&1; then
+        RESUME_PROBLEM="The disks could not be listed (lsblk), so it is not known what is on them."
+        return 3
+    fi
 
     einfo "Scanning partitions for previous installation data..."
 
@@ -603,6 +613,22 @@ resume_recall() {
     done
 }
 
+# _disk_is_ours — Nothing on the disk being resumed but the root, its ESP and swap?
+#
+# That is what the auto scheme makes. Asked by the partitions, not by the systems found:
+# an encrypted one next to it has no name, and its swap is still its own.
+_disk_is_ours() {
+    [[ "${PARTITION_SCHEME:-auto}" == "auto" ]] || return 1
+    local part type fstype list
+    list=$(lsblk -lnpo PATH,TYPE,FSTYPE "$(resume_disk)" 2>/dev/null) && [[ -n "${list}" ]] || return 1
+    while read -r part type fstype; do
+        if [[ "${type}" != "part" || "${fstype}" == "swap" ]]; then continue; fi
+        if is_on_partition "${RESUME_FOUND_PARTITION:-}" "${part}" || same_device "${ESP_PARTITION:-}" "${part}"; then continue; fi
+        return 1
+    done <<< "${list}"
+    return 0
+}
+
 # _swap_next_to_root — The swap partition on the disk being resumed
 # Returns 1 when there is none, or more than one and nobody can tell which.
 _swap_next_to_root() {
@@ -664,17 +690,27 @@ _btrfs_parents_first() {
     done | LC_ALL=C sort -t: -k2,2 | paste -sd: -
 }
 
-# _ask_subvolume_mount — Where does subvolume $1 belong? $2 — the layout so far
-# Prints nothing when it is not part of this installation. Returns 1 on Cancel.
+# _ask_subvolume_mount <name> <layout so far> — Where the user wants a subvolume nobody knows
+# The answer is in _SUBVOLUME_MOUNT, empty means "leave it alone". Not on stdout: the
+# window that says what is wrong with an answer would be taken for a part of it.
 _ask_subvolume_mount() {
     local where
+    _SUBVOLUME_MOUNT=""
     while true; do
         where=$(dialog_inputbox "Subvolume $1" \
             "${RESUME_FOUND_PARTITION} has a subvolume '$1', and it is not known\nwhere it is mounted.\n\nEnter the mount point, for example /srv.\n\nEmpty = it is not part of this installation, leave it alone." "") || return 1
         if [[ -z "${where}" ]]; then return 0; fi
-        if [[ "${where}" =~ ^/[A-Za-z0-9._/-]+$ && ":$2:" != *":${where}:"* ]]; then echo "${where}"; return 0; fi
+        # One way to write it: /home/ is /home, and that can be taken
+        where=$(printf '%s' "${where}" | sed 's|//*|/|g; s|\(.\)/$|\1|')
+        # Not out of the new system with "..", and not where the boot loader or the
+        # kernel have their own
+        if [[ "${where}" =~ ^/[A-Za-z0-9._/-]+$ && ! "${where}/" =~ /\.\.?/ && \
+              ! "${where}/" =~ ^/(boot|efi|dev|proc|sys|run)/ && ":$2:" != *":${where}:"* ]]; then
+            _SUBVOLUME_MOUNT="${where}"
+            return 0
+        fi
         dialog_msgbox "Not a Mount Point" \
-            "'${where}' is not a path like /srv, or another subvolume\nis mounted there." || true
+            "'${where}' is not a path like /srv, it belongs to the system,\nor another subvolume is mounted there." || true
     done
 }
 
@@ -686,15 +722,21 @@ resume_keep_layout() {
     # partitioned any more, and without a name the system was left without swap. Next
     # to another system it can be theirs, so there it takes a "yes".
     if [[ "${SWAP_TYPE:-}" == "partition" && -z "${SWAP_PARTITION:-}" ]]; then
-        local swap
-        if swap=$(_swap_next_to_root) && { [[ "${PARTITION_SCHEME:-auto}" == "auto" ]] || \
+        local swap="" reply=0
+        if ! swap=$(_swap_next_to_root); then
+            dialog_msgbox "No Swap Partition" \
+                "No partition will be created now, and $(resume_disk) has none for swap,\nor more than one. The installation goes on without it;\nto have swap, go back and choose zram or a file." || true
+            reply=1
+        elif ! _disk_is_ours; then
             dialog_yesno "Swap Partition" \
-                "${swap} is the only swap partition on $(resume_disk).\nAnother system on this disk may be using it.\n\nUse it for Void as well?" "defaultno"; }; then
+                "${swap} is the only swap partition on $(resume_disk).\nAnother system on this disk may be using it.\n\nUse it for Void as well?" "defaultno" || reply=$?
+            # Esc is not an reply
+            if [[ ${reply} -gt 1 ]]; then return 1; fi
+        fi
+        if [[ ${reply} -eq 0 ]]; then
             SWAP_PARTITION="${swap}"
         else
             SWAP_PARTITION="" SWAP_TYPE="none" SWAP_SIZE_MIB=""
-            dialog_msgbox "No Swap Partition" \
-                "No partition will be created now, and there is none on\n$(resume_disk) to use for swap. The installation goes on without it;\nto have swap, go back and choose zram or a file." || true
         fi
         export SWAP_PARTITION SWAP_TYPE SWAP_SIZE_MIB
     fi
@@ -708,19 +750,32 @@ resume_keep_layout() {
     luks_from_mapping "${RESUME_FOUND_PARTITION}" || LUKS_ALLOW_DISCARDS="no"
 
     if [[ "${FILESYSTEM}" == "btrfs" ]]; then
-        local answer="${BTRFS_SUBVOLUMES:-}" layout name where
+        local answer="${BTRFS_SUBVOLUMES:-}" layout name
         local -a found
         resume_recall BTRFS_SUBVOLUMES
         if [[ -z "${BTRFS_SUBVOLUMES+x}" ]]; then
             layout=$(_btrfs_layout_on_disk "${RESUME_FOUND_PARTITION}" "${answer}") || \
                 die "Cannot read the subvolumes of ${RESUME_FOUND_PARTITION}. Nothing was changed."
             readarray -t found <<< "${layout}"
-            export BTRFS_SUBVOLUMES="${found[0]}"
+            layout="${found[0]}"
             for name in "${found[@]:1}"; do
-                where=$(_ask_subvolume_mount "${name}" "${BTRFS_SUBVOLUMES}") || return 1
-                if [[ -n "${where}" ]]; then BTRFS_SUBVOLUMES+=":${name}:${where}"; fi
+                # The layout is written name:path:name:path, and the name goes into the
+                # options of mount
+                if [[ "${name}" == *[:,\\[:cntrl:]]* ]]; then
+                    dialog_msgbox "Subvolume Left Alone" \
+                        "${RESUME_FOUND_PARTITION} has a subvolume '${name}'. With a name like this\nit cannot be put into the new system. Nothing happens to it." || true
+                    continue
+                fi
+                # Back out of here leaves everything as it was, or the next time the rest
+                # would not be asked about
+                if ! _ask_subvolume_mount "${name}" "${layout}"; then
+                    if [[ -n "${answer}" ]]; then export BTRFS_SUBVOLUMES="${answer}"; fi
+                    return 1
+                fi
+                if [[ -n "${_SUBVOLUME_MOUNT}" ]]; then layout+=":${name}:${_SUBVOLUME_MOUNT}"; fi
             done
-            BTRFS_SUBVOLUMES=$(_btrfs_parents_first "${BTRFS_SUBVOLUMES}")
+            BTRFS_SUBVOLUMES=$(_btrfs_parents_first "${layout}")
+            export BTRFS_SUBVOLUMES
         fi
     else
         unset BTRFS_SUBVOLUMES

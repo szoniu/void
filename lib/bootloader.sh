@@ -2,15 +2,27 @@
 # bootloader.sh — GRUB installation, os-prober, dual-boot, EFI verification
 source "${LIB_DIR}/protection.sh"
 
-# _efi_entries_here — Boot entries of the firmware that point to THIS ESP
+# _efi_entries_here — Boot entries of the firmware that point to THIS ESP and are used
 # Returns 1 when that cannot be found out.
 _efi_entries_here() {
-    local partuuid entries
+    local partuuid entries here order line number
     partuuid=$(blkid -s PARTUUID -o value "${ESP_PARTITION:-}" 2>/dev/null) || partuuid=""
     # Before version 18 the paths are shown only with -v
     entries=$(efibootmgr -v 2>/dev/null) || entries=""
     if [[ -z "${partuuid}" || -z "${entries}" ]]; then return 1; fi
-    grep -iF "${partuuid}" <<< "${entries}" || true
+    # On a disk with an MBR blkid says 1234abcd-01 and efibootmgr HD(1,MBR,0x1234abcd,...
+    here="${partuuid}"
+    if [[ "${partuuid}" =~ ^([0-9A-Fa-f]{8})-([0-9A-Fa-f]{2})$ ]]; then
+        here="HD($(( 16#${BASH_REMATCH[2]} )),MBR,0x${BASH_REMATCH[1]},"
+    fi
+    order=$(sed -n 's/^BootOrder: *//p' <<< "${entries}")
+    while IFS= read -r line; do
+        # Without the star it is switched off, and one that is not in the order is not tried
+        [[ "${line}" =~ ^Boot([0-9A-Fa-f]{4})\* ]] || continue
+        number="${BASH_REMATCH[1]}"
+        if [[ -n "${order}" && ",${order^^}," != *",${number^^},"* ]]; then continue; fi
+        if grep -iF "${here}" <<< "${line}" >/dev/null; then printf '%s\n' "${line}"; fi
+    done <<< "${entries}"
 }
 
 # _ensure_efi_entry — Add the entry that grub-install did not

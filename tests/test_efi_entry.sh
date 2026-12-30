@@ -18,7 +18,7 @@ mkdir -p "${T}/sys/class/block/vdz1"; echo 1 > "${T}/sys/class/block/vdz1/partit
 # _run <function> <what efibootmgr lists> — prints the efibootmgr call that changes anything, or what is said
 _run() {
     ( export SYSFS="${T}/sys"; ESP_PARTITION=/dev/vdz1 ENTRIES="$2"
-      blkid() { [[ -n "${NO_UUID:-}" ]] || echo "new-uuid"; }
+      blkid() { [[ -n "${NO_UUID:-}" ]] || echo "${UUID:-new-uuid}"; }
       whole_disk_of() { echo /dev/vdz; }
       efibootmgr() { if [[ "$*" == "-v" ]]; then printf '%s\n' "${ENTRIES}"; else echo "efibootmgr $*" >&3; fi; }
       try() { shift; "$@"; }
@@ -35,6 +35,13 @@ echo "=== The entry of the firmware ==="
 # computer it said "already registered", and the finished system did not start.
 assert_eq "left by an earlier installation: one more is added, none deleted" "${ADD}" "$(_run _ensure_efi_entry "${OLD}")"
 assert_eq "it is there: nothing to do" "" "$(_run _ensure_efi_entry "${OLD}"$'\n'"${NEW}")"
+assert_eq "…switched off: the firmware does not try it" "${ADD}" "$(_run _ensure_efi_entry "${NEW/\* / }")"
+assert_eq "…not in the order: the same" "${ADD}" "$(_run _ensure_efi_entry $'BootOrder: 0003,0000\n'"${NEW}")"
+assert_eq "…in the order" "" "$(_run _ensure_efi_entry $'BootOrder: 0003,0002\n'"${NEW}")"
+# An ESP on a disk with an MBR: blkid and efibootmgr write it each in its own way
+MBR='Boot0002* Void	HD(1,MBR,0x1a2b3c4d,0x800,0x100000)/\EFI\Void\grubx64.efi'
+assert_eq "on a disk with an MBR it is found as well, not added every time" "" "$(UUID=1a2b3c4d-01 _run _ensure_efi_entry "${MBR}")"
+assert_eq "…the one of another partition is not it" "${ADD}" "$(UUID=1a2b3c4d-02 _run _ensure_efi_entry "${MBR}")"
 assert_eq "another system on the same ESP is not ours" "${ADD}" "$(_run _ensure_efi_entry "${OTHER}")"
 assert_eq "it cannot be checked: a warning, no guessing" "WARN Cannot check" "$(NO_UUID=1 _run _ensure_efi_entry "${OLD}" | cut -c1-17)"
 

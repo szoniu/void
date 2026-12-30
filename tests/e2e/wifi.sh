@@ -40,7 +40,7 @@ router() {    # <settings of hostapd>
     ${R} hostapd -B /root/hostapd.conf >/dev/null
     ${R} dnsmasq --port=0 --leasefile-ro --interface=wlan1 --dhcp-range=192.168.77.50,192.168.77.60,1h
 }
-WPA2='wpa_key_mgmt=WPA-PSK\n' MIXED='wpa_key_mgmt=WPA-PSK SAE\nieee80211w=1\nsae_require_mfp=1\n' WPA3='wpa_key_mgmt=SAE\nieee80211w=2\n'
+WPA2='wpa_key_mgmt=WPA-PSK\n' MIXED='wpa_key_mgmt=WPA-PSK SAE\nieee80211w=1\nsae_require_mfp=1\n' WPA3='wpa_key_mgmt=SAE\nieee80211w=2\n' STRICT='wpa_key_mgmt=WPA-PSK-SHA256\nieee80211w=2\n'
 
 router "${WPA2}"; : > /tmp/said; rc=0
 screen_wifi_config >/dev/null 2>&1 || rc=$?
@@ -58,17 +58,22 @@ for _ in {1..30}; do if nmcli general status >/dev/null 2>&1; then break; fi; sl
 if [[ ! -s "${WIFI_PROFILE_STAGE}" ]]; then
     _wifi_stage_nm_profile "${NET}" "$(printf '%s\n' "${PASS_PHRASE}" | SHELL=/bin/sh script -qec "wpa_passphrase '${NET}'" /dev/null | tr -d '\r' | sed -n 's/^\tpsk=//p')" 0 >/dev/null
 fi
+KEY=$(sed -n 's/^psk=//p' "${WIFI_PROFILE_STAGE}")
 nm() {    # <settings of hostapd> [sed for the profile] — yes or no
     router "$1"; f=/etc/NetworkManager/system-connections/installer.nmconnection
-    nmcli connection down "${NET}" >/dev/null 2>&1 || true
-    sed "${2:-}" "${WIFI_PROFILE_STAGE}" > "${f}"; chmod 600 "${f}"; nmcli connection reload
-    nmcli device wifi rescan ifname wlan0 >/dev/null 2>&1 || true; sleep 4
+    nmcli connection down "${NET}" >/dev/null 2>&1 || true; rm -f "${f}"; nmcli connection reload
+    # The list has to forget the settings of the router before
+    for _ in 1 2 3; do nmcli device wifi rescan ifname wlan0 >/dev/null 2>&1 || true; sleep 12; done
+    _WIFI_WPA2_ONLY=0; if _wifi_is_wpa2_only wlan0 "${NET}"; then _WIFI_WPA2_ONLY=1; fi
+    _wifi_write_nm_keyfile "${f}" "${NET}" "${KEY}" 0; sed -i "${2:-}" "${f}"; chmod 600 "${f}"; nmcli connection reload
     nmcli -w 25 connection up "${NET}" ifname wlan0 >/dev/null 2>&1 || true
     if [[ "$(address)" != none ]]; then echo yes; else echo no; fi
 }
 ok "a network with WPA2" yes "$(nm "${WPA2}")"
 ok "one with both WPA2 and WPA3" yes "$(nm "${MIXED}")"
 ok "…without pmf=1 it does not connect, so this can tell" no "$(nm "${MIXED}" '/^pmf=/d')"
+ok "WPA2 that wants protected frames" yes "$(nm "${STRICT}")"
+ok "…with pmf=1 it does not connect, so this can tell" no "$(nm "${STRICT}" 's/^key-mgmt=.*/&\npmf=1/')"
 ok "WPA3 only: the key alone is not enough" no "$(nm "${WPA3}")"
 echo ""; echo "Passed: ${P}"; echo "Failed: ${F}"; [[ ${F} -eq 0 ]]
 GUEST

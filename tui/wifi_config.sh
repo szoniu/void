@@ -97,6 +97,9 @@ Wi-Fi up by hand before starting the installer."
 
     dialog_infobox "Connecting" "Associating with \"${ssid}\" on ${iface}..."
 
+    _WIFI_WPA2_ONLY=0
+    if [[ "${open_network}" != "1" ]] && _wifi_is_wpa2_only "${iface}" "${ssid}"; then _WIFI_WPA2_ONLY=1; fi
+
     if ! _wifi_connect "${iface}" "${ssid}" "${psk_hex}" "${open_network}"; then
         dialog_msgbox "Connection Failed" \
             "Could not connect to \"${ssid}\".\n\n\
@@ -218,6 +221,24 @@ _wifi_scan_ssids() {
         | grep -v '^[[:space:]]*$' \
         | sort -u \
         | head -40 || true
+}
+
+# _wifi_is_wpa2_only <interface> <ssid> — Seen, and nobody of that name offers WPA3?
+# A hidden network, or one the last scan has missed, is not known to be.
+_wifi_is_wpa2_only() {
+    # The name in the environment: awk would take a backslash in -v for its own
+    if _wifi_nm_active; then
+        nmcli -t -f SECURITY,SSID device wifi list 2>/dev/null | WIFI_NETWORK="$2" awk '
+            { i = index($0, ":") }
+            substr($0, i + 1) == ENVIRON["WIFI_NETWORK"] { seen = 1; if (substr($0, 1, i) ~ /WPA3|SAE/) sae = 1 }
+            END { exit !(seen && !sae) }'
+        return
+    fi
+    iw dev "$1" scan dump 2>/dev/null | WIFI_NETWORK="$2" awk '
+        /^BSS / { here = 0 }
+        /^[ \t]*SSID: / { name = $0; sub(/^[ \t]*SSID: /, "", name); here = (name == ENVIRON["WIFI_NETWORK"]); if (here) seen = 1 }
+        here && /Authentication suites:.*SAE/ { sae = 1 }
+        END { exit !(seen && !sae) }'
 }
 
 # _wifi_connect — Write a wpa_supplicant config, associate, then DHCP.
@@ -355,6 +376,8 @@ _wifi_connect_nm() {
 _wifi_write_nm_keyfile() {
     local path="$1" ssid="$2" psk_hex="$3" open_network="$4"
 
+    # One that is there keeps its mode, and could be readable by all
+    rm -f "${path}"
     local old_umask
     old_umask=$(umask)
     umask 077
@@ -373,7 +396,8 @@ _wifi_write_nm_keyfile() {
             echo "key-mgmt=wpa-psk"
             # Off. In a network with both WPA2 and WPA3 NetworkManager would try WPA3,
             # which needs the passphrase itself, and all we have is the key made from it.
-            echo "pmf=1"
+            # Not where only WPA2 is offered: it can be one that wants protected frames.
+            if [[ "${_WIFI_WPA2_ONLY:-0}" != "1" ]]; then echo "pmf=1"; fi
             echo "psk=${psk_hex}"
         fi
         echo ""

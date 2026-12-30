@@ -395,14 +395,15 @@ checkpoint_set() {
 checkpoint_settle() {
     [[ "${DRY_RUN:-0}" != "1" ]] || return 0
     sync -f "${CHECKPOINT_DIR}" 2>/dev/null || sync
-    # Only a mounted target: fsfreeze takes any directory and freezes what it lies on.
+    # Only the target with the checkpoints on it, not what an earlier run has left there:
+    # fsfreeze takes any directory and freezes what it lies on.
     # Ctrl+C must not come in between, everything would hang.
     # By the filesystem that is there: in the manual scheme the config can be wrong.
     local fstype target="${MOUNTPOINT}"
     # The inner process has the target as its /
     if [[ "${_IN_CHROOT:-0}" == "1" && "${CHECKPOINT_DIR}" == "${CHECKPOINT_DIR_SUFFIX}" ]]; then target="/"; fi
     fstype=$(findmnt -nro FSTYPE "${target}" 2>/dev/null | tail -1) || fstype=""
-    if mountpoint -q "${target}" 2>/dev/null && [[ "${fstype:-${FILESYSTEM:-}}" == "xfs" ]]; then
+    if [[ "${CHECKPOINT_DIR}" == "${target%/}"/* ]] && mountpoint -q "${target}" 2>/dev/null && [[ "${fstype:-${FILESYSTEM:-}}" == "xfs" ]]; then
         ( trap '' INT TERM HUP; if fsfreeze -f "${target}" 2>/dev/null; then fsfreeze -u "${target}"; fi ) || \
             die "Cannot thaw ${target}: fsfreeze -u ${target}"
     fi
@@ -637,7 +638,7 @@ _infer_from_fstab() {
                         export FILESYSTEM
                         # Collect btrfs subvolume mappings from fstab
                         if [[ "${opts}" =~ subvol=([^,]+) ]]; then
-                            local _subvol="${BASH_REMATCH[1]}"
+                            local _subvol="${BASH_REMATCH[1]//\\040/ }"
                             local _mpt="${mpoint}"
                             if [[ -z "${BTRFS_SUBVOLUMES:-}" ]]; then
                                 BTRFS_SUBVOLUMES="${_subvol}:${_mpt}"
@@ -666,7 +667,7 @@ _infer_from_fstab() {
 
         # Collect btrfs subvolume mappings for non-root mount points
         if [[ "${fstype}" == "btrfs" && "${mpoint}" != "/" && "${opts}" =~ subvol=([^,]+) ]]; then
-            local _subvol="${BASH_REMATCH[1]}"
+            local _subvol="${BASH_REMATCH[1]//\\040/ }"
             if [[ -n "${BTRFS_SUBVOLUMES:-}" ]]; then
                 BTRFS_SUBVOLUMES="${BTRFS_SUBVOLUMES}:${_subvol}:${mpoint}"
                 export BTRFS_SUBVOLUMES

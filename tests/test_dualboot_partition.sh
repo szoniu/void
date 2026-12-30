@@ -456,7 +456,8 @@ _kept_as() {
         for v in "$@"; do printf -v "${v%%=*}" '%s' "${v#*=}"; done
         RESUME_FOUND_PARTITION=/dev/dysk5 ESP_PARTITION=/dev/dysk1 TARGET_DISK=/dev/dysk
         dialog_msgbox() { :; }
-        lsblk() { case "$*" in "-nsrpo NAME,TYPE "*) echo "$(_partition_to_disk "${*: -1}") disk" ;; "-lnpo PATH,FSTYPE "*) for p in ${swaps}; do echo "${p} swap"; done ;; esac; }
+        lsblk() { case "$*" in "-nsrpo NAME,TYPE "*) echo "$(_partition_to_disk "${*: -1}") disk" ;; "-lnpo PATH,FSTYPE "*) for p in ${swaps}; do echo "${p} swap"; done ;;
+            "-lnpo PATH,TYPE,FSTYPE "*) printf '%s\n' "/dev/dysk disk" "/dev/dysk1 part vfat" "/dev/dysk5 part ext4" ${FOREIGN:+"/dev/dysk4 part ${FOREIGN}"}; for p in ${swaps}; do echo "${p} part swap"; done ;; esac; }
         resume_remember; if [[ -n "${PRESET_SWAP:-}" ]]; then SWAP_TYPE="${PRESET_SWAP}"; fi
         _keep_resumed_disk /dev/dysk >/dev/null 2>&1
         echo "${PARTITION_SCHEME} reuse=${ESP_REUSE:-} swap=${SWAP_TYPE:-}:${SWAP_PARTITION:-}"
@@ -468,6 +469,7 @@ assert_eq "... another system on another disk: this one was erased as a whole" "
 # Before the fstab phase nothing says what was chosen, but the auto scheme makes a
 # swap partition only when asked to. The screen that comes next offers what is set here.
 assert_eq "a swap partition the auto scheme has made is offered, not 'none'" "auto reuse= swap=partition:/dev/dysk2" "$(_kept_as "" /dev/dysk2)"
+assert_eq "... next to an encrypted partition too: nobody can say what is on it" "auto reuse= swap=:" "$(FOREIGN=crypto_LUKS _kept_as "" /dev/dysk2)"
 assert_eq "... next to another system it can be theirs" "dual-boot reuse=yes swap=:" "$(_kept_as "[/dev/dysk3]=Linux" /dev/dysk2)"
 assert_eq "what the installation says about swap wins over a preset" "auto reuse= swap=partition:/dev/dysk2" \
     "$(PRESET_SWAP=zram _kept_as "" "" SWAP_TYPE=partition SWAP_PARTITION=/dev/dysk2)"
