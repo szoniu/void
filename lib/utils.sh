@@ -424,19 +424,24 @@ checkpoint_set() {
     # among them, and --resume had no shell to go on with.
     # The ESP is a filesystem of its own, with the boot loader on it.
     sync -f "${CHECKPOINT_DIR}" 2>/dev/null || sync
-    local esp why
+    local esp why esp_failed=0
     for esp in "${MOUNTPOINT}/boot/efi" /boot/efi; do
         [[ -d "${esp}" ]] || continue
         if ! why=$(sync -f "${esp}" 2>&1); then
             sync
             # An error of the device, not a sync that knows no -f
+            # and ours, not that of the system the installer was started from
+            [[ "${esp}" == "${MOUNTPOINT}"/* || "${_IN_CHROOT:-0}" == "1" ]] || continue
             if [[ "${why}" == *"nput/output error"* || "${why}" == *"o space left"* || "${why}" == *"ead-only file system"* ]]; then
                 ewarn "The EFI partition could not be written (${why##*: }). The boot loader on it may be incomplete — check the disk before rebooting"
                 { printf '%s\t%s\tcmd: %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || echo '?')" \
                     "Writing the EFI partition (phase ${name})" "sync -f ${esp}" >> "${SKIPPED_LOG}"; } 2>/dev/null || true
+                esp_failed=1
             fi
         fi
     done
+    # The phases that write there are not done: --resume has to repeat them
+    if [[ ${esp_failed} -eq 1 && ( "${name}" == "bootloader" || "${name}" == "secureboot" ) ]]; then return 0; fi
     if [[ -n "${meta}" ]]; then
         printf '%s\n' "${meta}" > "${CHECKPOINT_DIR}/${name}"
     else

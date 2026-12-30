@@ -186,6 +186,26 @@ assert_eq "…a list to choose from too" "1" "$(_no_tty dialog_radiolist T a A o
 assert_eq "…a checklist does not agree to the defaults" "1" "$(_no_tty dialog_checklist T a A on b B off)"
 assert_eq "…a text field does not agree to its default" "1" "$(_no_tty dialog_inputbox T text default)"
 assert_eq "…a password is not taken for an empty one" "1" "$(_no_tty dialog_passwordbox T text)"
+# The wizard on a terminal of its own that goes away: exec 0<&- is not enough, /dev/tty stays
+# shellcheck disable=SC2016
+assert_eq "…the wizard ends as well, instead of going round between two screens" "yes" "$(
+    timeout 20 python3 - "${LIB_DIR}" <<'PY' && echo yes || echo no
+import os, pty, sys, time
+code = r"""
+for m in constants logging utils dialog; do source "$1/$m.sh"; done
+trap "" HUP; n=0
+a() { n=$((n+1)); if [ $n -gt 200 ]; then exit 9; fi; sleep 0.02; return 0; }
+b() { return 1; }
+register_wizard_screens a b; run_wizard; exit 0
+"""
+pid, fd = pty.fork()
+if pid == 0:
+    os.environ.update(_VOID_INSTALLER="1", LIB_DIR=sys.argv[1], LOG_FILE="/dev/null", NON_INTERACTIVE="0")
+    os.execvp("bash", ["bash", "-c", code, "_", sys.argv[1]])
+time.sleep(0.6); os.close(fd)
+sys.exit(0 if os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]) == 1 else 1)
+PY
+)"
 assert_eq "whiptail: the countdown is seen" "yes" "$([[ "$(_read countdown screen)" == *"will begin in"*"Ctrl+C to abort"* ]] && echo yes || echo no)"
 assert_eq "…and Ctrl+C stops it" "130 " "$(_read countdown code) $(_read countdown answer)"
 assert_eq "a failure of gum is passed on" "2" "$(_read error code)"

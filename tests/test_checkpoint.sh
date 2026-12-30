@@ -46,7 +46,7 @@ _esp_sync() {
         echo "$(grep -c 'could not be written' <<< "${out}" || true) $(grep -c 'phase bootloader' "${SKIPPED_LOG}" 2>/dev/null || true) $(command ls "${CHECKPOINT_DIR}")"; rm -rf "${w}"
     )
 }
-assert_eq "an error of the device: said at once and at the end" "1 1 bootloader" "$(_esp_sync "sync: error syncing '/boot/efi': Input/output error")"
+assert_eq "an error of the device: said at once and at the end, and --resume repeats the phase" "1 1 " "$(_esp_sync "sync: error syncing '/boot/efi': Input/output error")"
 assert_eq "a sync that knows no -f is no error" "0  bootloader" "$(_esp_sync "sync: unrecognized option: f")"
 assert_eq "nothing wrong: nothing said" "0  bootloader" "$(_esp_sync "")"
 
