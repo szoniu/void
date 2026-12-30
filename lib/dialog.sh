@@ -838,6 +838,10 @@ dialog_prgbox() {
     fi
 }
 
+# cursor_on — Third argument of dialog_yesno: "No" when that is the answer given before
+# (a preset, an earlier visit), so Enter keeps it. Never answered means "Yes".
+cursor_on() { [[ "${1:-}" != "no" ]] || echo "defaultno"; }
+
 # menu_current_first — Order menu items so that Enter keeps the current value
 # Usage: menu_current_first "<current value>" tag desc [tag desc...]
 # Sets MENU_ITEMS. A menu has no preselected row, Enter takes the first one: walking

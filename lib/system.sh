@@ -101,6 +101,7 @@ system_set_keymap() {
         ewarn "Keymap name '${keymap}' contains unexpected characters — using us"
         keymap="us"
     fi
+    KEYMAP="${keymap}"; export KEYMAP     # the compositors read it in the next phases
     einfo "Setting keymap: ${keymap}"
 
     # Void uses /etc/rc.conf for keymap

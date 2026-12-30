@@ -11,7 +11,7 @@ _ask_apps() {
     local -a items=()
     local chosen=" ${DESKTOP_EXTRAS:-} " unlisted state app extras
     chosen="${chosen//\"/}"     # a preset saved with whiptail
-    unlisted="${chosen}"
+    unlisted="${chosen// /  }"     # two spaces between names, each one is taken out with its own
     while (( $# >= 3 )); do
         state="$3"
         if [[ -n "${DESKTOP_EXTRAS+x}" ]]; then

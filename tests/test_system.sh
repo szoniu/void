@@ -641,6 +641,7 @@ _keymap() {
 assert_eq "it replaces the one that is there" 'TIMEZONE="UTC" KEYMAP="pl" KEYMAP=pl' "$(_keymap pl $'TIMEZONE="UTC"\nKEYMAP="es"')"
 assert_eq "…or is added" 'KEYMAP="pl" KEYMAP=pl' "$(_keymap pl)"
 assert_eq "an older preset with br" 'KEYMAP="br-abnt2" KEYMAP=br-abnt2' "$(_keymap br 'KEYMAP="es"')"
+assert_eq "…the compositors get the same name" "br-abnt2" "$(CONSOLE_ROOT="${TMP_ROOT}/keymap2"; mkdir -p "${CONSOLE_ROOT}/etc"; KEYMAP=br CONSOLE_FONT=""; system_set_keymap >/dev/null 2>&1; echo "${KEYMAP}")"
 assert_eq "a command for sed is not run" 'KEYMAP="us" KEYMAP=us' "$(_keymap "x/;1e touch ${TMP_ROOT}/ran #" 'KEYMAP="es"')"
 assert_eq "…nor one with another separator" 'KEYMAP="us" KEYMAP=us' "$(_keymap "x|;1e touch ${TMP_ROOT}/ran #" 'KEYMAP="es"')"
 assert_eq "…the locale is checked before it gets to sed as well" "1" \

@@ -107,7 +107,7 @@ Leave empty to install without subvolumes (no snapshots)." \
         unset BTRFS_SUBVOLUMES
     fi
 
-    _screen_snapshots_prompt || return "${TUI_BACK}"
+    _screen_snapshots_prompt "${fs_before}" || return "${TUI_BACK}"
     _screen_luks_prompt || return "${TUI_BACK}"
 
     einfo "Filesystem: ${FILESYSTEM}, LUKS: ${LUKS_ENABLED:-no}"
@@ -134,7 +134,9 @@ _screen_snapshots_prompt() {
         return 0
     fi
 
-    local answer=0
+    # With another filesystem before, "no" was not an answer but the only possibility
+    local answer=0 was=""
+    if [[ "${1:-}" == "btrfs" ]]; then was="${ENABLE_SNAPPER:-}"; fi
     dialog_yesno "Btrfs Snapshots" \
         "Set up automatic snapshots (snapper + grub-btrfs)?\n\n\
   - hourly timeline snapshot, daily cleanup (via cron)\n\
@@ -142,7 +144,8 @@ _screen_snapshots_prompt() {
   - 'xbps-snapshot -Su' wraps an update in two snapshots\n\n\
 Useful on a rolling release: a bad update is one reboot\n\
 away from being undone. Costs disk space — retention is\n\
-5 hourly / 7 daily / 2 weekly / 1 monthly by default." || answer=$?
+5 hourly / 7 daily / 2 weekly / 1 monthly by default." \
+        "$(cursor_on "${was}")" || answer=$?
     if [[ ${answer} -gt 1 ]]; then return 1; fi    # Esc goes back
     if [[ ${answer} -eq 0 ]]; then
         ENABLE_SNAPPER="yes"
@@ -192,7 +195,8 @@ _screen_luks_prompt() {
         "Encrypt the root partition with LUKS?\n\n\
 Everything except the EFI partition is encrypted. You type\n\
 a passphrase at every boot, before the system starts.\n\n\
-There is NO recovery if the passphrase is lost.${warn}" || answer=$?
+There is NO recovery if the passphrase is lost.${warn}" \
+        "$(cursor_on "${LUKS_ENABLED:-}")" || answer=$?
     if [[ ${answer} -gt 1 ]]; then return 1; fi
 
     if [[ ${answer} -eq 0 ]]; then

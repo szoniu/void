@@ -248,6 +248,30 @@ assert_eq "zmiana pulpitu: programy KDE nie przechodzą do GNOME" "gnome [gnome-
     screen_desktop_select >/dev/null 2>&1; screen_desktop_config >/dev/null 2>&1; echo "${DESKTOP_TYPE} [${DESKTOP_EXTRAS}]")"
 assert_eq "Esc na pytaniu o Wayland cofa, to nie jest odmowa" "${TUI_BACK} yes" "$(
     _enter; DESKTOP_TYPE=kde WAYLAND_ONLY=yes; dialog_yesno() { return 255; }; rc=0; screen_desktop_select >/dev/null 2>&1 || rc=$?; echo "${rc} ${WAYLAND_ONLY}")"
+assert_eq "…i niczego nie zmienia, choć wybrano już inny pulpit" "kde [konsole kcalc]" "$(
+    _enter; DESKTOP_TYPE=kde DESKTOP_EXTRAS="konsole kcalc"; dialog_radiolist() { echo gnome; }; dialog_yesno() { return 255; }
+    screen_desktop_select >/dev/null 2>&1 || true; echo "${DESKTOP_TYPE} [${DESKTOP_EXTRAS}]")"
+assert_eq "program podany dwa razy i odznaczony nie wraca" "[]" "$(
+    _enter; DESKTOP_TYPE=kde DESKTOP_EXTRAS="konsole konsole"; dialog_checklist() { echo ""; }; screen_desktop_config >/dev/null 2>&1; echo "[${DESKTOP_EXTRAS}]")"
+
+# Pytania tak/nie: kursor na odpowiedzi z presetu
+source "${TUI_DIR}/secureboot_config.sh"
+eval "$(sed -n '/^_screen_snapshots_prompt()/,/^}/p; /^_screen_luks_prompt()/,/^}/p' "${TUI_DIR}/filesystem_select.sh" | sed 's/^_screen_\([a-z]*\)_prompt()/_real_\1()/')"
+# _yn <NAZWA=wartość> <funkcja> [argument] — wartość po samym Enter
+_yn() {
+    (
+        _enter; unset ENABLE_SNAPPER LUKS_ENABLED ENABLE_SECUREBOOT; FILESYSTEM=btrfs BTRFS_SUBVOLUMES="${BTRFS_DEFAULT_SUBVOLUMES}" DRY_RUN=1
+        luks_prompt_passphrase() { return 0; }; _screen_luks_discards_prompt() { :; }; is_secureboot_active() { return 1; }
+        if [[ "$1" == *=* ]]; then printf -v "${1%%=*}" '%s' "${1#*=}"; fi
+        "${@:2}" >/dev/null 2>&1 || true; local n="${1%%=*}"; echo "${!n:-brak}"
+    )
+}
+for _case in "ENABLE_SNAPPER _real_snapshots btrfs" "LUKS_ENABLED _real_luks" "ENABLE_SECUREBOOT screen_secureboot_config"; do
+    read -r _n _f _a <<< "${_case}"
+    assert_eq "${_n}: no z presetu zostaje, yes też, bez presetu yes" "no yes yes" "$(_yn "${_n}=no" "${_f}" ${_a}) $(_yn "${_n}=yes" "${_f}" ${_a}) $(_yn "${_n}" "${_f}" ${_a})"
+done
+assert_eq "migawki: no ustawione przy ext4 nie jest odpowiedzią" "yes" "$(_yn ENABLE_SNAPPER=no _real_snapshots ext4)"
+
 # Pakiet kbd ma tylko br-abnt i br-abnt2
 assert_eq "klawiatura brazylijska: nazwa, która istnieje" "br-abnt2" "$(_enter; KEYMAP=br; screen_locale_config >/dev/null 2>&1; echo "${KEYMAP}")"
 assert_eq "…także na liście" "0" "$(grep -cE '^ *"br" ' "${TUI_DIR}/locale_config.sh" || true)"
