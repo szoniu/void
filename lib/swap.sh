@@ -126,9 +126,10 @@ _setup_swap_file() {
 
         try "Activating swap file" swapon "${root}${swap_file}"
 
-        # Add to fstab, once
+        # Add to fstab, once. nofail: the root of a snapshot has this line but not the
+        # file, and Void ends in an emergency shell when "swapon -a" fails.
         if ! grep -q "^${swap_file}[[:space:]]" "${root}/etc/fstab" 2>/dev/null; then
-            echo "${swap_file}    none    swap    sw    0 0" >> "${root}/etc/fstab"
+            echo "${swap_file}    none    swap    sw,nofail    0 0" >> "${root}/etc/fstab"
         fi
     fi
 
