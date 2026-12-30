@@ -72,6 +72,7 @@ USER_GROUPS="wheel"
     # Reszta funkcji pisze po /etc i woła menedżer pakietów.
     xbps-install() { :; }; _configure_sudo_wheel() { :; }
     DRY_RUN=0
+    export SYS_ROOT="${T:-${TEST_TMPDIR:-/nonexistent}}/empty"    # never the accounts of the machine this runs on
     system_create_users >/dev/null 2>&1
 ) || true
 assert_eq "chpasswd dostaje oba konta z hashami" \

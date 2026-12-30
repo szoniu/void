@@ -224,7 +224,7 @@ _fresh; MOUNT_FAILS=1; _mount_other_oses_for_osprober >/dev/null 2>&1
 assert_eq "by the filesystem they have" "protected -o ro,norecovery /dev/x1" "$(_mounts)"
 # With subvol= os-prober would write an entry that does not start, and it would count as found
 blkid() { echo btrfs; }; _fresh; MOUNT_FAILS=1; _mount_other_oses_for_osprober >/dev/null 2>&1
-assert_eq "a btrfs as it is mounted by default" "protected -o ro,rescue=nologreplay /dev/x1" "$(_mounts)"
+assert_eq "a btrfs as it is mounted by default, and once more under the name from before Linux 5.9" "protected -o ro,rescue=nologreplay /dev/x1|protected -o ro,nologreplay /dev/x1" "$(_mounts)"
 # "Try again" in _verify_grub_config: the second time it is mounted already
 mount() { echo 1 > "${T}/is-mounted"; }; umount() { rm -f "${T}/is-mounted"; }; findmnt() { [[ -e "${T}/is-mounted" ]]; }; _device_in_use() { return 1; }
 _fresh; _mount_other_oses_for_osprober >/dev/null 2>&1; _first=$(cat "${T}/locked"); _mount_other_oses_for_osprober >/dev/null 2>&1; _unmount_osprober_mounts
@@ -286,5 +286,16 @@ _fresh; _empty /dev/x1 btrfs >/dev/null
 assert_eq "btrfs from its top level, both times" "protected -o ro,rescue=nologreplay,subvolid=5 /dev/x1|replayed -o ro,subvolid=5 /dev/x1" "$(_mounts)"
 _fresh; MOUNT_FAILS=1
 assert_eq "what cannot be mounted is not empty" "not empty" "$(_empty /dev/x1 ext4)"
+
+echo "=== A small live system ==="
+# In a shell of its own: the tools are missing or answer differently there
+_small() { bash -c 'set -euo pipefail; export '"$(sed -n 's/^export \(_[A-Z]*_INSTALLER=1\).*/\1/p' "${BASH_SOURCE[0]}" | head -1)"' LIB_DIR="$1" LOG_FILE=/dev/null; source "$1/constants.sh"; source "$1/logging.sh"; source "$1/utils.sh"; eval "$2"' _ "${LIB_DIR}" "$1" 2>/dev/null; }
+ln -sf /dev/null "${T}/mounted"; printf '%s\n' "/dev/null /mnt/x ext4 rw 0 0" > "${T}/mounts"
+assert_eq "no findmnt: a mounted partition is still in use, and is not made read-only under its user" "used free" \
+    "$(_small "findmnt() { return 127; }; command() { [[ \"\$2\" != findmnt ]] && builtin command \"\$@\"; }; PROC_MOUNTS='${T}/mounts'; for d in '${T}/mounted' /dev/zero; do if _device_in_use \"\$d\"; then echo used; else echo free; fi; done" | paste -sd' ' -)"
+assert_eq "blkid of busybox prints a whole line: not the name of a filesystem" "ext4 xfs" \
+    "$(_small "blkid() { echo '/dev/x1: UUID=\"1\" TYPE=\"ext4\"'; }; fstype_on /dev/x1 ext4; blkid() { echo xfs; }; fstype_on /dev/x1 ext4" | paste -sd' ' -)"
+assert_eq "what the journal can hide: a dirty one yes, a clean one no, one in use no" "yes no no" \
+    "$(_small "_device_in_use() { [[ \"\$1\" == used ]]; }; journal_is_empty() { [[ \"\$1\" == clean ]]; }; for d in dirty clean used; do if journal_knows_more \"\$d\" ext4; then echo yes; else echo no; fi; done" | paste -sd' ' -)"
 
 echo ""; echo "Passed: ${PASS}"; echo "Failed: ${FAIL}"; [[ ${FAIL} -eq 0 ]]

@@ -110,6 +110,9 @@ _refuse_used_root() {
     if [[ ${rc} -eq 32 ]]; then
         die "${ROOT_PARTITION} (${fstype}) cannot be looked into, so it is not clear whether an installation is on it. Nothing was changed. Format the partition, or mount it once by hand."
     fi
+    if [[ ${rc} -ne 0 ]] && journal_knows_more "${ROOT_PARTITION}" "${fstype}"; then
+        die "${ROOT_PARTITION} (${fstype}) was not shut down properly, so it is not clear what is on it. Nothing was changed. Format the partition, or mount it once by hand."
+    fi
     [[ ${rc} -eq 0 ]] || return 0
     die "${ROOT_PARTITION} holds an installation made by this installer, finished or interrupted, and manual partitioning does not format it. Nothing was changed. To go on with an interrupted one, run ./install.sh --resume. To install over it, format the partition first."
 }
@@ -137,8 +140,12 @@ _detect_and_handle_resume() {
     [[ "${MODE:-}" == "resume" ]] && no_means="Choose 'No' to stop. Nothing will be changed."
 
     # Non-interactive: default to resume
-    if [[ "${NON_INTERACTIVE:-0}" == "1" ]] || dialog_yesno "Resume Installation" \
-        "Previous installation progress detected:\n\n${completed_list}\nResume from where it left off?\n\n${no_means}"; then
+    local reply=0
+    [[ "${NON_INTERACTIVE:-0}" == "1" ]] || dialog_yesno "Resume Installation" \
+        "Previous installation progress detected:\n\n${completed_list}\nResume from where it left off?\n\n${no_means}" || reply=$?
+    # Esc is not "start fresh", that would format the disk
+    if [[ ${reply} -gt 1 ]]; then die "Nothing was changed. To go on with it, run ./install.sh --resume"; fi
+    if [[ ${reply} -eq 0 ]]; then
         if [[ "${MODE:-}" != "resume" ]]; then
             # The config of this run knows the partitions only when they were given
             # by hand; --resume reads them from the disk.
@@ -439,5 +446,4 @@ _execute_phase() {
     maybe_exec "after_${phase_name}"
 
     checkpoint_set "${phase_name}"
-    if [[ "${phase_name}" == "disks" ]]; then checkpoint_settle; fi
 }

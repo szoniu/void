@@ -186,7 +186,7 @@ screen_summary() {
         fi
     else
         dialog_yesno "Confirm Installation" \
-            "Ready to begin installation. Continue?" \
+            "Ready to begin installation. Continue?" "defaultno" \
             || return "${TUI_BACK}"
     fi
 

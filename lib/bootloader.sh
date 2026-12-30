@@ -2,6 +2,47 @@
 # bootloader.sh — GRUB installation, os-prober, dual-boot, EFI verification
 source "${LIB_DIR}/protection.sh"
 
+# _efi_entries_here — Boot entries of the firmware that point to THIS ESP and are used
+# Returns 1 when that cannot be found out.
+_efi_entries_here() {
+    local partuuid entries here order line number
+    partuuid=$(blkid -s PARTUUID -o value "${ESP_PARTITION:-}" 2>/dev/null) || partuuid=""
+    # Before version 18 the paths are shown only with -v
+    entries=$(efibootmgr -v 2>/dev/null) || entries=""
+    if [[ -z "${partuuid}" || -z "${entries}" ]]; then return 1; fi
+    # On a disk with an MBR blkid says 1234abcd-01 and efibootmgr HD(1,MBR,0x1234abcd,...
+    here="${partuuid}"
+    if [[ "${partuuid}" =~ ^([0-9A-Fa-f]{8})-([0-9A-Fa-f]{2})$ ]]; then
+        here="HD($(( 16#${BASH_REMATCH[2]} )),MBR,0x${BASH_REMATCH[1]},"
+    fi
+    order=$(sed -n 's/^BootOrder: *//p' <<< "${entries}")
+    while IFS= read -r line; do
+        # Without the star it is switched off, and one that is not in the order is not tried
+        [[ "${line}" =~ ^Boot([0-9A-Fa-f]{4})\* ]] || continue
+        number="${BASH_REMATCH[1]}"
+        if [[ -n "${order}" && ",${order^^}," != *",${number^^},"* ]]; then continue; fi
+        if grep -iF "${here}" <<< "${line}" >/dev/null; then printf '%s\n' "${line}"; fi
+    done <<< "${entries}"
+}
+
+# _ensure_efi_entry — Add the entry that grub-install did not
+#
+# GRUB 2.16 looks at the path of the loader only. An entry left by an earlier
+# installation on this computer, for a partition that is gone, is enough for "already
+# registered", and the firmware finds nothing to start. Other entries are left alone.
+_ensure_efi_entry() {
+    if [[ "${DRY_RUN:-0}" == "1" ]]; then return 0; fi
+    local loader='\EFI\Void\grubx64.efi' number entries
+    number=$(cat "${SYSFS:-/sys}/class/block/$(basename "$(readlink -f "${ESP_PARTITION:-}")")/partition" 2>/dev/null) || number=""
+    if [[ -z "${number}" ]] || ! entries=$(_efi_entries_here); then
+        ewarn "Cannot check the UEFI boot entry. If the system does not start, add ${loader} in the firmware setup."
+        return 0
+    fi
+    if grep -iF "${loader}" <<< "${entries}" >/dev/null; then return 0; fi
+    try "Adding the UEFI boot entry" \
+        efibootmgr -q -c -d "$(whole_disk_of "${ESP_PARTITION}")" -p "${number}" -L Void -l "${loader}"
+}
+
 # bootloader_install — Install and configure GRUB
 bootloader_install() {
     einfo "Installing bootloader (GRUB)..."
@@ -47,6 +88,7 @@ bootloader_install() {
         try "Installing GRUB to ESP" \
             grub-install --target=x86_64-efi --efi-directory="${grub_target}" \
             --bootloader-id="${grub_id}" --recheck
+        _ensure_efi_entry
     fi
 
     # Mount other OS partitions so os-prober can find them
@@ -351,7 +393,7 @@ _verify_efi_entries() {
     einfo "Verifying EFI boot entries..."
 
     local efi_output
-    efi_output=$(efibootmgr 2>/dev/null) || true
+    efi_output=$(efibootmgr -v 2>/dev/null) || true
 
     if [[ -z "${efi_output}" ]]; then
         ewarn "Could not read EFI boot entries"
@@ -360,9 +402,11 @@ _verify_efi_entries() {
 
     elog "EFI boot entries:"$'\n'"${efi_output}"
 
-    # Check for Void entry
-    if ! echo "${efi_output}" | grep -qi 'void'; then
-        ewarn "No Void EFI boot entry found — boot may fail"
+    local here
+    if ! here=$(_efi_entries_here); then
+        ewarn "Cannot check whether the firmware has an entry for ${ESP_PARTITION:-this disk}"
+    elif ! grep -iF '\EFI\Void\' <<< "${here}" >/dev/null; then
+        ewarn "No Void EFI boot entry for ${ESP_PARTITION:-this disk} found — boot may fail"
     else
         einfo "Void EFI boot entry present"
     fi

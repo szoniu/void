@@ -62,7 +62,8 @@ lsblk() {
     case "$*" in
         "-lnpo PATH,FSTYPE")   _table | awk '{ print $1, ($3 == "-" ? "" : $3) }' ;;
         "-lnpo PATH,FSTYPE "*) _table | awk -v d="${dev}" '$1 == d || $5 == d { print $1, $3 }' ;;
-        "-lnpo PATH,TYPE")     _table | awk '{ print $1, $2 }' ;;
+        "-lnpo PATH,TYPE")     [[ -z "${NO_LIST:-}" ]] || return 1; _table | awk '{ print $1, $2 }' ;;
+        "-lnpo PATH,TYPE,FSTYPE "*) _table | awk -v d="${dev}" '$1 == d || $5 == d { print $1, $2, ($3 == "-" ? "" : $3) }' ;;
         "-nrpo TYPE "*)        _table | awk -v d="${dev}" '$1 == d || $5 == d { print $2 }' ;;
         "-nsrpo NAME,TYPE "*)
             while [[ -n "${dev}" && "${dev}" != "-" ]]; do
@@ -181,6 +182,52 @@ _reset; _disk sda sda1:ext4:R1 sda2:ext4:R2; _install sda2 "" 1
 assert_eq "…and known about when another one is taken" "0 /dev/sda2 /dev/sda1" "$(try_resume_from_disk >/dev/null 2>&1; echo "$? ${RESUME_FOUND_PARTITION} ${RESUME_UNREADABLE:-}")"
 _reset; _disk sda sda1:ext4:R1 sda2:ext4:R2; mkdir -p "${DEV}/sda1"; _install sda2 "" 1
 assert_eq "goes on when the first partition has nothing" "0 /dev/sda2" "$(_resume)"
+# Without its journal xfs can be in the middle of a change: the directory with the
+# checkpoints is there and cannot be opened. "Nothing found" would be a lie (void#57).
+# _half <answer> [NON_INTERACTIVE] — what is said, the result, and whether it was replayed
+_half() {
+    (
+        _reset; _disk sda sda1:xfs:R1; _install sda1 "" 1; rm -f "${T}/replayed"; : > "${T}/said"; NON_INTERACTIVE="${2:-0}" DRY_RUN=0 ANSWER="$1"
+        eval "$(declare -f mount | sed '1s/mount/_mount/')"; mount() { if [[ "$*" == "-o ro /dev/sda1 "* ]]; then touch "${T}/replayed"; fi; _mount "$@"; }
+        eval "$(declare -f _is_resumable | sed '1s/_is_resumable/_resumable/')"; _is_resumable() { [[ -e "${T}/replayed" ]] && _resumable "$@"; }
+        _is_half_written() { [[ ! -e "${T}/replayed" ]]; }
+        dialog_yesno() { echo "ask:$1:${3:-}" >> "${T}/said"; [[ "${ANSWER}" == yes ]]; }
+        rc=0; try_resume_from_disk >/dev/null 2>&1 || rc=$?
+        echo "$(paste -sd'|' "${T}/said") => ${rc} ${RESUME_FOUND_PARTITION:-none} $([[ -e "${T}/replayed" ]] && echo replayed || echo untouched)$(grep -o 'could not be mounted: /dev/sda1' <<< "${RESUME_PROBLEM}" | sed 's/.*/, named/')"
+    )
+}
+assert_eq "it cannot be read, and the user knows it is ours: replayed, then found" "ask:Not Shut Down Properly:defaultno => 0 /dev/sda1 replayed" "$(_half yes)"
+assert_eq "…or that it is another system: left alone, and named" "ask:Not Shut Down Properly:defaultno => 3 none untouched, named" "$(_half no)"
+assert_eq "…nobody there to ask: the same" " => 3 none untouched, named" "$(_half yes 1)"
+assert_eq "…asked about by the name the user knows, not by the one of the open container" "/dev/sda9 (xfs) was not shut down properly, so not everything on it can be seen." \
+    "$(DRY_RUN=0 NON_INTERACTIVE=0; dialog_yesno() { printf '%b\n' "$2" | head -1 >&2; return 1; }; _replay_journal /dev/mapper/x xfs /dev/sda9 2>&1 || true)"
+# Seen without its journal the partition is whole, and there is nothing of ours on it. Is that true?
+# _dirty <answer> [checkpoints seen as well] — the second partition of the disk is dirty
+_dirty() {
+    ( _reset; _disk sda sda1:ext4:R1 sda2:ext4:R2; _install sda1 "" 1; mv "${DEV}/sda1" "${T}/in-journal"; mkdir -p "${DEV}/sda1" "${DEV}/sda2"; [[ -z "${SEEN:-}" ]] || mkdir -p "${DEV}/sda1${CHECKPOINT_DIR_SUFFIX}"; [[ -z "${OTHER:-}" ]] || _install sda2 "" 1
+      : > "${T}/said"; NON_INTERACTIVE="${2:-0}" DRY_RUN=0 ANSWER="$1"
+      journal_knows_more() { [[ "$1" == /dev/sda1 && ! -d "${DEV}/sda1/done" ]]; }
+      _replay_journal() { [[ "${NON_INTERACTIVE}" != 1 ]] || return 1; echo "ask:$1" >> "${T}/said"; [[ "${ANSWER}" == yes ]] || return 1; rm -rf "${DEV}/sda1"; mv "${T}/in-journal" "${DEV}/sda1"; mkdir -p "${DEV}/sda1/done"; }
+      rc=0; try_resume_from_disk >/dev/null 2>&1 || rc=$?
+      echo "$(paste -sd'|' "${T}/said") => ${rc} ${RESUME_FOUND_PARTITION:-none}$(grep -o 'cannot be seen without changing them: /dev/sda1' <<< "${RESUME_PROBLEM}" | sed 's/.*/, named/')"; rm -rf "${T}/in-journal" )
+}
+assert_eq "nothing seen on a partition that was not shut down properly: asked before that is the answer" "ask:/dev/sda1 => 0 /dev/sda1" "$(_dirty yes)"
+assert_eq "…it is of another system: left alone, and named instead of \"nothing found\"" "ask:/dev/sda1 => 3 none, named" "$(_dirty no)"
+assert_eq "…nobody to ask: the same" " => 3 none, named" "$(_dirty yes 1)"
+assert_eq "…a finished installation of ours is there: no question" " => 2 none" "$(SEEN=1 _dirty yes)"
+assert_eq "…ours was found on another partition: no question" " => 0 /dev/sda2" "$(OTHER=1 _dirty yes)"
+# A dry run writes nothing at all, and a mount with the journal writes
+_dry() { ( _reset; _disk sda sda1:ext4:R1; _install sda1 "" 1; : > "${T}/mounts"; DRY_RUN="$1"
+           eval "$(declare -f mount | sed '1s/mount/_mount/')"; mount() { echo "$*" | cut -d' ' -f1-3 >> "${T}/mounts"; _mount "$@"; }
+           rc=0; try_resume_from_disk >/dev/null 2>&1 || rc=$?; echo "${rc} ${RESUME_FOUND_PARTITION:-none} $(grep '^-o ro /dev/sda1' "${T}/mounts" >/dev/null && echo replayed || echo untouched)" ); }
+assert_eq "our own interrupted installation is read with its journal" "0 /dev/sda1 replayed" "$(_dry 0)"
+assert_eq "…but not in a dry run" "0 /dev/sda1 untouched" "$(_dry 1)"
+assert_eq "the disks cannot be listed: that is not \"nothing found\"" "3 The disks could not be listed" "$(_reset; NO_LIST=1; rc=0; try_resume_from_disk >/dev/null 2>&1 || rc=$?; echo "${rc} ${RESUME_PROBLEM:0:29}")"
+_written() { rm -rf "${T}/w"; mkdir -p "${T}/w$1"; eval "${2:-}"; if _is_half_written "${T}/w"; then echo half; else echo whole; fi; chmod -R u+rwx "${T}/w"; }
+assert_eq "no such directory is an answer" "whole whole" "$(_written /etc) $(_written /tmp)"
+if [[ $(id -u) -ne 0 ]]; then
+    assert_eq "one that cannot be opened is none" "half half" "$(_written "${CHECKPOINT_DIR_SUFFIX}" 'chmod 0 "${T}/w${CHECKPOINT_DIR_SUFFIX}"') $(_written /tmp 'chmod 0 "${T}/w/tmp"')"
+fi
 
 # Mounting the top level of a btrfs always works, so it used to hide @ (void#36)
 _reset; _disk nvme0n1 nvme0n1p2:btrfs:R1; _install nvme0n1p2 /@ 1
@@ -468,7 +515,9 @@ _own() {
     (
         _reset; _moved; mkdir -p "${DEV}/sdb2/@" "${DEV}/sdb2/@home" "${DEV}/sdb2/${OWN:-@opt}" "${DEV}/sdb2/plain"; touch "${DEV}/sdb2/${OWN:-@opt}/.subvolume"
         RESUME_FOUND_PARTITION=/dev/sdb2 RESUME_FOUND_FSTYPE=btrfs; unset BTRFS_SUBVOLUMES; resume_remember; BTRFS_SUBVOLUMES="$1"; shift
-        : > "${T}/said"; printf '%s\n' "$@" > "${T}/answers"; dialog_msgbox() { :; }
+        : > "${T}/said"; printf '%s\n' "$@" > "${T}/answers"
+        # Like the real one it draws on stdout
+        dialog_msgbox() { if [[ -n "${WINDOW:-}" ]]; then echo "box:$1" >> "${T}/said"; echo "+--- $1 ---+"; fi; }
         dialog_inputbox() { echo "$1" >> "${T}/said"; local a; a=$(head -1 "${T}/answers"); sed -i 1d "${T}/answers"; [[ "${a}" != cancel ]] || return 1; echo "${a}"; }
         rc=0; resume_keep_layout >/dev/null 2>&1 || rc=$?; echo "${rc} ${BTRFS_SUBVOLUMES}"
     )
@@ -479,6 +528,11 @@ assert_eq "…also with a hidden name, or one with a space" "Subvolume .x Subvol
     "$(OWN=.x _own "" "" >/dev/null; cat "${T}/said" | paste -sd' ') $(OWN="my data" _own "" "" >/dev/null; cat "${T}/said")"
 assert_eq "it can belong to another system: no answer leaves it alone" "0 @:/:@home:/home" "$(_own "@:/:@home:/home" "")"
 assert_eq "not a path, or a place that is taken: asked again" "0 @:/:@home:/home:@opt:/srv 3" "$(_own "" "opt" "/home" "/srv") $(grep -c . "${T}/said")"
+assert_eq "written another way it is still the same place: asked again" "0 @:/:@home:/home:@opt:/srv 3" "$(_own "" "/home/" "//home" "/srv/") $(grep -c . "${T}/said")"
+assert_eq "out of the new system, or where the boot loader and the kernel have theirs: asked again" "0 @:/:@home:/home:@opt:/srv 7" "$(_own "" "/../srv" "/a/../../b" "/boot" "/boot/efi" "/efi/" "/dev" "/srv") $(grep -c . "${T}/said")"
+# The answer came back through stdout, and so did the window that refused the one before
+assert_eq "what the window says is not a part of the answer" "0 @:/:@home:/home:@opt:/srv" "$(WINDOW=1 _own "" "opt" "/srv")"
+assert_eq "a name the layout cannot hold is not asked about, and said" "0 @:/:@home:/home box:Subvolume Left Alone" "$(OWN="a:b" WINDOW=1 _own "" "/srv") $(grep box "${T}/said")"
 assert_eq "Cancel goes back, and what is known stays" "1 @:/:@home:/home" "$(_own "@:/:@home:/home" cancel)"
 assert_eq "named on the screen, it is mounted where the user wants it" "0 @:/:@home:/home:@opt:/opt" "$(_own "@:/:@opt:/opt")"
 assert_eq "a mount point typed in wins over the default one" "0 @:/:@home:/data:@opt:/opt" "$(_own "@:/:@home:/data:@opt:/opt")"
@@ -498,10 +552,13 @@ _swap() {
     )
 }
 assert_eq "swap partition: the one that is there" "partition:/dev/sda3 4096" "$(_swap sda2:ext4:R1 sda3:swap:S1)"
+assert_eq "another partition on the disk that is not ours: asked, whatever the scheme is called" "none:" "$(_swap sda1:crypto_LUKS:L1 sda2:ext4:R1 sda3:swap:S1)"
 assert_eq "none there: no swap, and not a promise of one" "none:" "$(_swap sda2:ext4:R1)"
 assert_eq "two: nobody can tell which" "none:" "$(_swap sda2:ext4:R1 sda3:swap:S1 sda4:swap:S2)"
 assert_eq "next to another system it can be theirs: not without asking" "none:" "$(SCHEME=dual-boot _swap sda2:ext4:R1 sda3:swap:S1)"
 assert_eq "…and used when the user says so" "partition:/dev/sda3 4096" "$(SCHEME=dual-boot SHARE=yes _swap sda2:ext4:R1 sda3:swap:S1)"
+assert_eq "Esc is no answer: back to the screen before, nothing decided" "1 partition: 4096" "$( _reset; _disk sda sda2:ext4:R1 sda3:swap:S1 sda4:ntfs:W1; RESUME_FOUND_PARTITION=/dev/sda2 RESUME_FOUND_FSTYPE=ext4 SWAP_TYPE=partition SWAP_PARTITION="" SWAP_SIZE_MIB=4096 PARTITION_SCHEME=auto
+    dialog_yesno() { return 128; }; rc=0; resume_keep_layout >/dev/null 2>&1 || rc=$?; echo "${rc} ${SWAP_TYPE}:${SWAP_PARTITION} ${SWAP_SIZE_MIB}" )"
 # The installer knows no ext3, and the driver of ext4 mounts it
 _reset; _disk sda sda2:ext3:R1; _install sda2 "" 0
 assert_eq "ext3 goes under a name validate_config accepts" "ext4" "$(try_resume_from_disk >/dev/null 2>&1 || true; echo "${RESUME_FOUND_FSTYPE}")"

@@ -204,7 +204,7 @@ generate_fstab() {
                     local mpoint="${parts[$((idx + 1))]}"
                     local pass=2
                     [[ "${mpoint}" == "/" ]] && pass=1
-                    echo "UUID=${root_uuid}   ${mpoint}          btrfs   subvol=${subvol},compress=zstd,noatime,defaults  0 ${pass}"
+                    echo "UUID=${root_uuid}   ${mpoint}          btrfs   subvol=${subvol// /\\040},compress=zstd,noatime,defaults  0 ${pass}"
                 done
             else
                 local root_opts="noatime,defaults"
@@ -339,9 +339,28 @@ _finish_home_entry() {
     try "Giving ${to} to $4" chown -h "$4" "${to}"
 }
 
+# _drop_account_leftovers — What a power cut leaves behind useradd and chpasswd
+#
+# They write a new /etc/shadow next to the old one (shadow+, in newer ones shadow.cioXXXXXX) and rename it. Cut in
+# between, the finished system would keep a copy with password hashes for good. Nobody else
+# changes accounts in there, so a lock is a leftover, too, and with the number of a living
+# process in it useradd would refuse to work.
+_drop_account_leftovers() {
+    local file left
+    for file in passwd shadow group gshadow subuid subgid; do
+        for left in "${SYS_ROOT:-}/etc/${file}".cio?????? "${SYS_ROOT:-}/etc/${file}+" "${SYS_ROOT:-}/etc/${file}".[0-9]* "${SYS_ROOT:-}/etc/${file}.lock"; do
+            # A lock has the number of a process: passwd.4711. passwd.20261230 or shadow.1.bak
+            # is a copy somebody has made.
+            if [[ "${left##*/}" =~ \.[0-9] && ! "${left##*/}" =~ \.[0-9]{1,7}$ ]]; then continue; fi
+            if [[ -f "${left}" || -L "${left}" ]]; then try "Removing ${left}" rm -f "${left}"; fi
+        done
+    done
+}
+
 # system_create_users — Create root password and user account
 system_create_users() {
     einfo "Creating users..."
+    _drop_account_leftovers
 
     # Set root password
     if [[ -n "${ROOT_PASSWORD_HASH:-}" ]]; then
