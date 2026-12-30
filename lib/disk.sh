@@ -602,14 +602,16 @@ disk_plan_dualboot() {
     fi
 
     # A size that does not fit is found out before anything is shrunk or created. What
-    # shrinking gives adds up with the free area only when it is next to it, so this is
-    # the most there can be; how much there is, is asked again right before sfdisk.
+    # shrinking gives is counted by itself, not added to the free area: that one can lie
+    # elsewhere, and then somebody else's partition would be smaller for nothing. A MiB
+    # less, for aligning the start.
     if [[ -z "${ROOT_PARTITION:-}" && -n "${ROOT_SIZE_MIB:-}" && "${DRY_RUN:-0}" != "1" ]]; then
         local area room_mib size_mib
         area=$(_largest_free_area "${disk}"); room_mib="${area##* }"
         if [[ -n "${SHRINK_PARTITION:-}" ]]; then
             size_mib=$(disk_get_partition_size_mib "${SHRINK_PARTITION}")
-            if (( size_mib > SHRINK_NEW_SIZE_MIB )); then room_mib=$(( room_mib + size_mib - SHRINK_NEW_SIZE_MIB )); fi
+            size_mib=$(( size_mib - SHRINK_NEW_SIZE_MIB - 1 ))
+            if (( size_mib > room_mib )); then room_mib=${size_mib}; fi
         fi
         _require_room_for_root "${room_mib}" "nothing has been changed"
     fi

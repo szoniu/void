@@ -255,6 +255,8 @@ assert_eq "... before anything is changed" "said why, partitions: 3" "$(_refused
 assert_eq "more than shrinking can give: abort" "ABORTED" "$(SIZE=50000 _run full)"
 assert_eq "... before anything is shrunk" "said why, partitions: 2" "$(_refused "nothing has been changed")"
 assert_eq "... the partition has its size" "60826" "$(_table | sed 's/.*3:[0-9]*+\([0-9]*\).*/\1/')"
+assert_eq "...and what it gives does not add up with a free area elsewhere" "ABORTED said why, partitions: 3" \
+    "$(SHRINK=2 SIZE=25000 _run hole) $(_refused "nothing has been changed")"
 assert_eq "what shrinking gives is enough" "mkfs.ext4 dysk2|ROOT=dysk2 LUKS=" "$(SIZE=20480 _run full)"
 assert_eq "... 20 GiB of it" "20480" "$(_table | sed 's/.*2:[0-9]*+\([0-9]*\).*/\1/')"
 
