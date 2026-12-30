@@ -236,6 +236,12 @@ Rolling back from the boot menu
 GRUB has a "Void Linux snapshots" submenu. Booting a snapshot mounts it
 read-only; to keep it, run `snapper rollback` once the system is up.
 
+A swap file is not part of a snapshot. After `snapper rollback` the new root has
+none, although /etc/fstab names it. To make it again (size as it was):
+
+  rmdir /var/swap; btrfs subvolume create /var/swap; chmod 700 /var/swap
+  btrfs filesystem mkswapfile --size 4096m /var/swap/swapfile; swapon -a
+
 Members of the wheel group can use snapper without sudo (ALLOW_GROUPS).
 EOF
 

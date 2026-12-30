@@ -107,10 +107,13 @@ _setup_swap_file() {
             rm -f "${root}${swap_file}"
         fi
         if [[ "${FILESYSTEM:-ext4}" == "btrfs" ]]; then
+            # A plain directory there is what a snapshot leaves in place of the subvolume;
+            # the file in it would be in @ again
+            if [[ -d "${root}${dir}" ]] && ! _is_btrfs_subvolume "${root}${dir}"; then rmdir "${root}${dir}" 2>/dev/null || true; fi
             if [[ ! -d "${root}${dir}" ]]; then
                 try "Creating a subvolume for the swap file" btrfs subvolume create "${root}${dir}"
-                chmod 700 "${root}${dir}"
             fi
+            chmod 700 "${root}${dir}"
             # btrfs requires special handling for swap files
             try "Creating btrfs swap file" \
                 btrfs filesystem mkswapfile --size "${size_mib}m" "${root}${swap_file}"
