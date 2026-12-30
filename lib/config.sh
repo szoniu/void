@@ -104,7 +104,7 @@ _config_values_fit() (
                 if [[ "${value}" =~ ^[A-Za-z0-9_.-]*$ ]]; then continue; fi
                 eerror "${name} has to be one plain word" ;;
             KEYMAP|LOCALE|CONSOLE_FONT)     # sed puts them in place, and "e" in sed runs a command
-                if [[ "${value}" =~ ^[A-Za-z0-9_.@-]*$ ]]; then continue; fi
+                if [[ "${value}" =~ ^[A-Za-z0-9_.-]*$ || ( "${name}" == "LOCALE" && "${value}" =~ ^[A-Za-z0-9_.@-]*$ ) ]]; then continue; fi
                 eerror "${name} has to be one plain word" ;;
             TARGET_DISK|*_PARTITION)
                 if [[ "${value}" =~ ^(/[A-Za-z0-9_./:@+=,-]+)?$ ]]; then continue; fi

@@ -134,7 +134,7 @@ for _line in "SWAP_SIZE_MIB='a[\$(touch ${RAN})]'" "SHRINK_NEW_SIZE_MIB='1+1'" "
              "USER_PASSWORD_HASH=\$'\$6\$a\$b\\nroot:\$6\$c\$d'" "ROOT_PASSWORD_HASH='a:b'" "SWAP_SIZE_MIB='08'" "SHRINK_NEW_SIZE_MIB='04000'" \
              "UMPC_PANEL_ORIENTATION='right_side_up init=/bin/sh'" "KEYMAP=\$'\\x24(touch ${RAN})'" \
              "UMPC_VIDEO_CONNECTOR='x\";touch ${RAN};\"'" "LOCALE=\$'C\\ntouch ${RAN}'" \
-             "KEYMAP='x/;1e touch ${RAN} #'" "LOCALE='x\\)/;1e touch ${RAN} #'" "LOCALE='pl_PL.UTF-8;id'" \
+             "KEYMAP='x/;1e touch ${RAN} #'" "LOCALE='x\\)/;1e touch ${RAN} #'" "LOCALE='pl_PL.UTF-8;id'" "KEYMAP='us@altgr'" \
              "SHRINK_PARTITION='/dev/sda1 -o bind /etc'" "ROOT_PARTITION='-t'" "EXTRA_PACKAGES='vim -R http://x/'" "DESKTOP_EXTRAS='-C /tmp/x'" "DESKTOP_EXTRAS='/tmp/*'"; do
     assert_eq "refused, though it is only text: $(printf '%q' "${_line//${RAN}/F}")" "1 quiet before de" "$(_loads "${_line}")"
 done
