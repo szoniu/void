@@ -673,6 +673,7 @@ When `dialog` is not available (e.g. inside fresh chroot), `try()` uses a simple
 Third TUI backend alongside `dialog` and `whiptail`. Static binary bundled in repo as `data/gum.tar.gz` (gum v0.17.0, ~4.5 MB). Zero network dependencies.
 
 - `_extract_bundled_gum()` extracts to a new `mktemp -d` directory of this run, verifies `gum --version`; `remove_bundled_gum` deletes it on exit. Never a fixed path under `/tmp`: root would run what another user put there
+- It is called by the shell function `gum()`, `PATH` stays as it was: anybody can read the name of the directory, and in the chroot or once it is deleted that name is free, so a directory made under it would come first for every command
 - Detection priority: gum > dialog > whiptail. Opt-out: `GUM_BACKEND=0`
 - Desc→tag mapping via parallel arrays (gum 0.17.0 `--label-delimiter` is broken)
 - Phantom ESC detection: `EPOCHREALTIME` with 150ms threshold, 3 retries then text fallback
