@@ -134,6 +134,7 @@ for _line in "SWAP_SIZE_MIB='a[\$(touch ${RAN})]'" "SHRINK_NEW_SIZE_MIB='1+1'" "
              "USER_PASSWORD_HASH=\$'\$6\$a\$b\\nroot:\$6\$c\$d'" "ROOT_PASSWORD_HASH='a:b'" "SWAP_SIZE_MIB='08'" "SHRINK_NEW_SIZE_MIB='04000'" \
              "UMPC_PANEL_ORIENTATION='right_side_up init=/bin/sh'" "KEYMAP=\$'\\x24(touch ${RAN})'" \
              "UMPC_VIDEO_CONNECTOR='x\";touch ${RAN};\"'" "LOCALE=\$'C\\ntouch ${RAN}'" \
+             "KEYMAP='x/;1e touch ${RAN} #'" "LOCALE='x\\)/;1e touch ${RAN} #'" "LOCALE='pl_PL.UTF-8;id'" \
              "SHRINK_PARTITION='/dev/sda1 -o bind /etc'" "ROOT_PARTITION='-t'" "EXTRA_PACKAGES='vim -R http://x/'" "DESKTOP_EXTRAS='-C /tmp/x'"; do
     assert_eq "refused, though it is only text: $(printf '%q' "${_line//${RAN}/F}")" "1 quiet before de" "$(_loads "${_line}")"
 done
@@ -146,6 +147,7 @@ assert_eq "a plain word" "0 quiet void-1 pl" "$(_loads 'HOSTNAME=void-1')"
 assert_eq "an empty value" "0 quiet  pl" "$(_loads 'HOSTNAME=')"
 assert_eq "export in front" "0 quiet nuc pl" "$(_loads $'export \t HOSTNAME=\'nuc\'')"
 assert_eq "the last line without its end" "0 last" "$(printf "KEYMAP='pl'\nHOSTNAME='last'" > "${TMPFILE3}"; HOSTNAME=x; config_load "${TMPFILE3}" >/dev/null 2>&1; echo "$? ${HOSTNAME}")"
+assert_eq "a locale with a variant, a keymap with a hyphen" "ca_ES.UTF-8@valencia br-abnt2" "$(printf '%s\n' "LOCALE='ca_ES.UTF-8@valencia'" "KEYMAP=br-abnt2" > "${TMPFILE3}"; config_load "${TMPFILE3}" >/dev/null 2>&1; echo "${LOCALE} ${KEYMAP}")"
 assert_eq "a device by its id, a name with a hyphen inside" "0 quiet nuc pl" "$(_loads $'HOSTNAME=nuc\nROOT_PARTITION=/dev/disk/by-id/nvme-X_1.2:3-part1\nLUKS_PARTITION=\nEXTRA_PACKAGES=\'libreoffice-kde gst-plugins-good1\'')"
 # Whatever config_save writes has to come back
 for _value in "it's" 'a"b' 'back\slash' $'two\nlines\ttab' $'\e[2J' 'żółć $HOME `x`' "'" "\\'" ' '; do
