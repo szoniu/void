@@ -346,7 +346,7 @@ _keep_resumed_disk() {
     # came with a preset
     resume_recall ESP_PARTITION ESP_REUSE SWAP_PARTITION LUKS_PARTITION PARTITION_SCHEME
     ROOT_PARTITION="${RESUME_FOUND_PARTITION}"
-    unset SHRINK_PARTITION SHRINK_PARTITION_FSTYPE SHRINK_NEW_SIZE_MIB
+    unset ROOT_SIZE_MIB SHRINK_PARTITION SHRINK_PARTITION_FSTYPE SHRINK_NEW_SIZE_MIB
 
     if [[ -z "${ESP_PARTITION:-}" ]]; then
         # fstab names an ESP that is not here: another one is no replacement, the
@@ -435,6 +435,7 @@ Enter size in MiB:" \
             break
         fi
     done
+    _ROOT_SIZE_DISK="${TARGET_DISK}"
     if (( answer < free_mib )); then
         ROOT_SIZE_MIB="${answer}"
         export ROOT_SIZE_MIB
@@ -526,7 +527,9 @@ Install on ${TARGET_DISK}?" \
     # would be formatted after choosing "new", and an old shrink would run on
     # whatever has that number on the disk selected now. unset, not "":
     # config_save writes empty values too.
-    local size_before="${ROOT_SIZE_MIB:-}"
+    # The size chosen for another disk says nothing about this one
+    local size_before=""
+    if [[ "${_ROOT_SIZE_DISK:-}" == "${TARGET_DISK}" ]]; then size_before="${ROOT_SIZE_MIB:-}"; fi
     unset ROOT_PARTITION ROOT_SIZE_MIB SHRINK_PARTITION SHRINK_PARTITION_FSTYPE SHRINK_NEW_SIZE_MIB \
         LUKS_PARTITION SWAP_PARTITION ESP_PARTITION CREATED_ROOT
 

@@ -103,6 +103,9 @@ blkid() { [[ -n "${STALE_SIGNATURE:-}" ]] && echo "${STALE_SIGNATURE}"; return 0
 # partitions are missing: the first list here lacks the last one.
 lsblk() {
     if [[ "$1" == -nsrpo ]]; then echo "${WHOLE_DISK:-${TARGET_DISK}} disk"; return 0; fi
+    if [[ "$1 $2" == "-bno SIZE" ]]; then
+        "${SFDISK}" --dump "${TARGET_DISK}" | sed -n "s|^$3 *: start= *[0-9]*, size= *\([0-9]*\).*|\1|p" | awk '{ print $1 * 512 }'; return 0
+    fi
     local table
     table="$("${SFDISK}" --dump "${TARGET_DISK}" \
         | awk -v i="${TARGET_DISK}" 'index($1, i) == 1 { print $1, "part" }')"
@@ -236,14 +239,24 @@ assert_eq "... 15 GiB of it" "${before% *} 3:20993+15360 " "$(_table | awk '{ pr
 assert_eq "12 GiB asked for" "mkfs.ext4 dysk3|ROOT=dysk3 LUKS=" "$(SIZE=12288 _run hole)"
 assert_eq "... 12 GiB taken, the other partitions as they were" "${before% *} 3:20993+12288 " "$(_table | awk '{ print $1, $2, $4, $3 " " }')"
 assert_eq "all of it asked for by its size" "mkfs.ext4 dysk3|ROOT=dysk3 LUKS=" "$(SIZE=15360 _run hole)"
+assert_eq "... gives all of it" "15360" "$(_table | sed 's/.*3:[0-9]*+\([0-9]*\).*/\1/')"
+_area=$(_disk mbr3 >/dev/null; _largest_free_area "${TARGET_DISK}")
+assert_eq "all of the room inside an extended partition" "mkfs.ext4 dysk6|ROOT=dysk6 LUKS=" "$(SIZE=${_area##* } _run mbr3)"
+assert_eq "a part of it" "mkfs.ext4 dysk6|ROOT=dysk6 LUKS=" "$(SIZE=12288 _run mbr3)"
+assert_eq "... of that size" "12288" "$(_table | sed 's/.*6:[0-9]*+\([0-9]*\).*/\1/')"
 assert_eq "the same on an MBR disk" "mkfs.ext4 dysk4|ROOT=dysk4 LUKS=" "$(SIZE=20480 _run mbr)"
 assert_eq "... the size and the type" "20480 83" \
     "$("${SFDISK}" --dump "${TEST_TMPDIR}/dysk" | sed -n 's|.*/dysk4 : start= *[0-9]*, size= *\([0-9]*\), type=\(.*\)|\1 \2|p' | awk '{ print $1/2048, $2 }')"
 assert_eq "with LUKS the container has that size" "luksFormat dysk3" "$(SIZE=12288 LUKS=1 _run hole | cut -d'|' -f1)"
+assert_eq "... really" "12288" "$(_table | sed 's/.*3:[0-9]*+\([0-9]*\).*/\1/')"
 assert_eq "more than there is: abort" "ABORTED" "$(SIZE=15361 _run hole)"
 assert_eq "... before anything is changed" "said why, partitions: 3" "$(_refused "nothing has been changed")"
-assert_eq "next to shrinking the size is checked right before sfdisk" "ABORTED" "$(SIZE=50000 _run full)"
-assert_eq "... with a reason" "said why, partitions: 2" "$(_refused "no partition has been created")"
+# Shrinking is somebody else's partition: what can never fit stops before that
+assert_eq "more than shrinking can give: abort" "ABORTED" "$(SIZE=50000 _run full)"
+assert_eq "... before anything is shrunk" "said why, partitions: 2" "$(_refused "nothing has been changed")"
+assert_eq "... the partition has its size" "60826" "$(_table | sed 's/.*3:[0-9]*+\([0-9]*\).*/\1/')"
+assert_eq "what shrinking gives is enough" "mkfs.ext4 dysk2|ROOT=dysk2 LUKS=" "$(SIZE=20480 _run full)"
+assert_eq "... 20 GiB of it" "20480" "$(_table | sed 's/.*2:[0-9]*+\([0-9]*\).*/\1/')"
 
 # ---------------------------------------------------------------------------
 echo "=== Dual-boot with LUKS: the container goes on the new partition ==="
@@ -451,6 +464,8 @@ assert_eq "the whole area: no size, sfdisk takes what there is" "rc=0" "$(_twice
 assert_eq "nonsense, too little, too much: asked again" "rc=0 ROOT_SIZE_MIB=20480" "$(_twice abc 0x10 10239 1000000 20480)"
 assert_eq "a size chosen before is offered again" "rc=0 ROOT_SIZE_MIB=30720" "$(_wizard /dev/dysk dual-boot new 20480 /dev/dysk dual-boot new 30720)"
 assert_eq "... that one" "999999 20480" "$(_offered)"
+assert_eq "... not for another disk" "rc=0 ROOT_SIZE_MIB=30720" "$(_wizard /dev/inny dual-boot new 20480 /dev/dysk dual-boot new 30720)"
+assert_eq "... there the whole area is offered" "999999 999999" "$(_offered)"
 assert_eq "... and does not survive another scheme" "rc=0" "$(_wizard /dev/dysk dual-boot new 20480 /dev/dysk auto ERASE)"
 assert_eq "hardly more than the minimum: no question" "rc=0" "$(FREE=11000 _wizard /dev/dysk dual-boot new /dev/dysk dual-boot new)"
 assert_eq "an existing partition: no question" "rc=0 ROOT_PARTITION=/dev/dysk2" "$(_twice_existing() { _wizard /dev/dysk dual-boot new 999999 /dev/dysk dual-boot existing /dev/dysk2 ERASE; }; _twice_existing)"

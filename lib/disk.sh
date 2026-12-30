@@ -552,7 +552,7 @@ _disk_plan_dualboot_root() {
 # all of it is what the size was given to prevent.
 _require_room_for_root() {
     if [[ -n "${ROOT_SIZE_MIB:-}" ]] && (( ROOT_SIZE_MIB > $1 )); then
-        die "The partition for Void is to have ${ROOT_SIZE_MIB} MiB, and the largest free area on ${TARGET_DISK} has $1 MiB — $2"
+        die "The partition for Void is to have ${ROOT_SIZE_MIB} MiB, and there is room for $1 MiB on ${TARGET_DISK} — $2"
     fi
 }
 
@@ -601,11 +601,17 @@ disk_plan_dualboot() {
         fi
     fi
 
-    # A size that does not fit is found out before anything is shrunk or created. After
-    # shrinking there is more room than now, so then it is checked right before sfdisk.
-    if [[ -z "${ROOT_PARTITION:-}" && -n "${ROOT_SIZE_MIB:-}" && -z "${SHRINK_PARTITION:-}" && "${DRY_RUN:-0}" != "1" ]]; then
-        local area; area=$(_largest_free_area "${disk}")
-        _require_room_for_root "${area##* }" "nothing has been changed"
+    # A size that does not fit is found out before anything is shrunk or created. What
+    # shrinking gives adds up with the free area only when it is next to it, so this is
+    # the most there can be; how much there is, is asked again right before sfdisk.
+    if [[ -z "${ROOT_PARTITION:-}" && -n "${ROOT_SIZE_MIB:-}" && "${DRY_RUN:-0}" != "1" ]]; then
+        local area room_mib size_mib
+        area=$(_largest_free_area "${disk}"); room_mib="${area##* }"
+        if [[ -n "${SHRINK_PARTITION:-}" ]]; then
+            size_mib=$(disk_get_partition_size_mib "${SHRINK_PARTITION}")
+            if (( size_mib > SHRINK_NEW_SIZE_MIB )); then room_mib=$(( room_mib + size_mib - SHRINK_NEW_SIZE_MIB )); fi
+        fi
+        _require_room_for_root "${room_mib}" "nothing has been changed"
     fi
 
     # Shrink existing partition first if requested
@@ -1132,11 +1138,17 @@ disk_execute_plan() {
                 die "The largest free area on ${TARGET_DISK} has ${free_mib} MiB, Void needs ${VOID_MIN_SIZE_MIB} MiB — no partition has been created"
             fi
             _require_room_for_root "${free_mib}" "no partition has been created"
+            # All of it is what sfdisk takes without a size. Inside an extended partition
+            # the last MiB can be missing, and then the exact number would be refused.
+            local size_field="${ROOT_SIZE_MIB:+size=${ROOT_SIZE_MIB}MiB, }"
+            if [[ -n "${size_field}" ]] && (( ROOT_SIZE_MIB == free_mib )); then
+                stdin_data="${stdin_data/"${size_field}"/}"; size_field=""
+            fi
             # On an MBR disk --append takes the first free area, however small, and
             # turns the GPT type into 0, which means "empty" (void#49)
             stdin_data="start=${start_mib}MiB, ${stdin_data}"
             if sfdisk --dump "${TARGET_DISK}" 2>/dev/null | grep '^label: dos' >/dev/null; then
-                stdin_data="start=${start_mib}MiB, ${ROOT_SIZE_MIB:+size=${ROOT_SIZE_MIB}MiB, }type=83"$'\n'
+                stdin_data="start=${start_mib}MiB, ${size_field}type=83"$'\n'
             fi
         fi
 
