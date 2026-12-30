@@ -110,6 +110,9 @@ _refuse_used_root() {
     if [[ ${rc} -eq 32 ]]; then
         die "${ROOT_PARTITION} (${fstype}) cannot be looked into, so it is not clear whether an installation is on it. Nothing was changed. Format the partition, or mount it once by hand."
     fi
+    if [[ ${rc} -ne 0 ]] && journal_knows_more "${ROOT_PARTITION}" "${fstype}"; then
+        die "${ROOT_PARTITION} (${fstype}) was not shut down properly, so it is not clear what is on it. Nothing was changed. Format the partition, or mount it once by hand."
+    fi
     [[ ${rc} -eq 0 ]] || return 0
     die "${ROOT_PARTITION} holds an installation made by this installer, finished or interrupted, and manual partitioning does not format it. Nothing was changed. To go on with an interrupted one, run ./install.sh --resume. To install over it, format the partition first."
 }

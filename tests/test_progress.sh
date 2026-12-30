@@ -83,6 +83,7 @@ _go() {
         }
         mountpoint() { [[ -n "$(_mounted_root_device)" ]]; }
         get_uuid() { echo "uuid-of-$1"; }
+        journal_knows_more() { [[ -n "${DIRTY:-}" ]]; }
         luks_prompt_passphrase() { _t ask; _LUKS_PASSPHRASE=x; }
         preflight_checks() { :; }
         rootfs_download() { _t rootfs; }; rootfs_verify() { :; }; rootfs_extract() { :; }
@@ -258,6 +259,8 @@ assert_eq "…an interrupted one: the same, --resume is for that" "STOP" "$(HAS=
 # From the first checkpoint on, --resume has to find it without replaying the journal
 assert_eq "the checkpoints are put in their place after every one: the directory has just changed" "preflight disks rootfs_download rootfs_verify rootfs_extract xbps_preconfig" \
     "$( checkpoint_settle() { command ls -t "${CHECKPOINT_DIR}" | head -1 >> "${T}/settled"; }; : > "${T}/settled"; _go install "" "${R}" root yes >/dev/null 2>&1; paste -sd' ' - < "${T}/settled" )"
+assert_eq "…nothing is seen, but it was not shut down properly: stop before mounting it writes to it" "STOP" "$(DIRTY=1 HAS="" _used)"
+assert_contains "…with a reason" "was not shut down properly" "$(cat "${T}/err")"
 assert_eq "…a clean one: goes on" "FORMAT mount rootfs chroot" "$(HAS="" _used)"
 assert_eq "the other schemes format it, so it does not matter" "FORMAT mount rootfs chroot" "$(HAS="disks finalize chroot" _used dual-boot)"
 # Another disk is chosen now. Nobody asks about the old one and nothing on it is
