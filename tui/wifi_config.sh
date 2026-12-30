@@ -29,7 +29,8 @@ screen_wifi_config() {
     # Already online (ethernet, tethering, or a previous pass) — nothing to do.
     if has_network; then
         einfo "Network is already up — skipping Wi-Fi configuration"
-        return "${TUI_NEXT}"
+        nothing_to_ask
+        return
     fi
 
     local -a ifaces=()
@@ -39,13 +40,11 @@ screen_wifi_config() {
     done < <(_wifi_list_interfaces)
 
     if [[ ${#ifaces[@]} -eq 0 ]]; then
-        dialog_msgbox "No Network" \
-            "No network connection and no Wi-Fi interface was found.\n\n\
+        _wifi_go_on_offline "No network connection and no Wi-Fi interface was found.\n\n\
 If this machine has a Broadcom card, the live medium may be\n\
 missing its firmware — check with:  dmesg | grep brcmfmac\n\n\
-Connect a USB ethernet adapter (or USB tethering from a phone)\n\
-and go back to this screen."
-        return "${TUI_BACK}"
+A USB ethernet adapter or USB tethering from a phone also works."
+        return
     fi
 
     local iface="${ifaces[0]}"
@@ -60,16 +59,18 @@ and go back to this screen."
     fi
 
     _wifi_bring_up "${iface}" || {
-        dialog_msgbox "Interface Error" \
-            "Could not bring up ${iface}.\n\nCheck 'rfkill list' and 'dmesg | tail'."
-        return "${TUI_BACK}"
+        _wifi_go_on_offline "Could not bring up ${iface}.\n\nCheck 'rfkill list' and 'dmesg | tail'."
+        return
     }
 
     # Scan and let the user pick an SSID (or type a hidden one).
     # _wifi_pick_ssid draws dialogs, so it returns via _WIFI_SSID rather than
     # stdout — capturing it in $() would swallow the UI along with the value.
-    _WIFI_SSID=""
-    _wifi_pick_ssid "${iface}" || return "${TUI_BACK}"
+    _WIFI_SSID="" _WIFI_HIDDEN=0
+    local pick=0
+    _wifi_pick_ssid "${iface}" || pick=$?
+    if [[ ${pick} -eq 2 ]]; then return "${TUI_NEXT}"; fi     # without a network
+    if [[ ${pick} -ne 0 ]]; then return "${TUI_BACK}"; fi
     local ssid="${_WIFI_SSID}"
     [[ -z "${ssid}" ]] && return "${TUI_BACK}"
 
@@ -117,6 +118,18 @@ The network was saved for the installed system, so the first\n\
 boot comes up online via NetworkManager."
 
     return "${TUI_NEXT}"
+}
+
+# _wifi_go_on_offline — Say what is wrong and offer to go on
+#
+# Preparing a config (--configure) or a dry run needs no network. A real installation
+# asks for one again in preflight, before it touches the disk.
+_wifi_go_on_offline() {
+    if dialog_yesno "No Network" \
+        "$1\n\nContinue without a network? The configuration can be finished,\nbut the installation itself will not start." "defaultno"; then
+        return "${TUI_NEXT}"
+    fi
+    return "${TUI_BACK}"
 }
 
 # _wifi_passphrase_ok — 8 to 63 bytes, and no control characters: a terminal between
@@ -186,22 +199,45 @@ _wifi_pick_ssid() {
         ssids+=("${line}")
     done < <(_wifi_scan_ssids "${iface}")
 
+    # Numbers as tags: a network can be called anything, "skip" included
     local -a menu_items=()
-    local s
-    for s in "${ssids[@]}"; do
-        menu_items+=("${s}" "Wi-Fi network")
+    local i
+    for (( i = 0; i < ${#ssids[@]}; i++ )); do
+        menu_items+=("$(( i + 1 ))" "${ssids[i]}")
     done
-    menu_items+=("__manual__" "Enter SSID manually (hidden network)")
+    menu_items+=("manual" "Enter SSID manually (hidden network)")
+    menu_items+=("skip" "Continue without a network")
 
     local choice
     choice=$(dialog_menu "Select Wi-Fi Network" "${menu_items[@]}") || return 1
 
-    if [[ "${choice}" == "__manual__" ]]; then
-        choice=$(dialog_inputbox "Wi-Fi Network" "Enter the SSID:" "") || return 1
-    fi
-
-    _WIFI_SSID="${choice}"
+    case "${choice}" in
+        skip)   return 2 ;;
+        # Such a network answers only when it is asked for by name
+        manual) _WIFI_SSID=$(dialog_inputbox "Wi-Fi Network" "Enter the SSID:" "") || return 1
+                _WIFI_HIDDEN=1 ;;
+        *)      _WIFI_SSID="${ssids[choice - 1]}" ;;
+    esac
     return 0
+}
+
+# _wifi_printable — Drop names with control characters
+# Whoever runs an access point in range picks its name, and the menu prints it to root's
+# terminal: an escape sequence in it would be obeyed. Compared as bytes; the second
+# pattern is the same thing written in UTF-8 (U+0080 to U+009F).
+_wifi_printable() {
+    LC_ALL=C grep -av -e "$(printf '[\001-\037\177]')" -e "$(printf '\302[\200-\237]')" || true
+}
+
+# _wifi_iw_names — The names in the output of iw as they are
+# It writes everything but plain ASCII as \xNN, the backslash included. A network with a
+# Polish letter in its name could be picked, but the name sent was another one.
+_wifi_iw_names() {
+    local line
+    while IFS= read -r line; do
+        if [[ "${line}" =~ ^([[:space:]]*SSID:\ )(.*)$ ]]; then printf '%s%b\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
+        else printf '%s\n' "${line}"; fi
+    done
 }
 
 # _wifi_scan_ssids — Print unique, non-empty SSIDs seen by `iw scan`.
@@ -211,13 +247,16 @@ _wifi_scan_ssids() {
     local iface="$1"
 
     if _wifi_nm_active; then
-        nmcli -t -f SSID device wifi list --rescan yes 2>/dev/null \
-            | grep -v '^$' | sort -u | head -40 || true
+        # Without --escape no it writes "a:b" as "a\:b"
+        nmcli -t --escape no -f SSID device wifi list --rescan yes 2>/dev/null \
+            | _wifi_printable | grep -v '^$' | sort -u | head -40 || true
         return 0
     fi
 
     iw dev "${iface}" scan 2>/dev/null \
+        | _wifi_iw_names \
         | sed -n 's/^[[:space:]]*SSID: \(.\+\)$/\1/p' \
+        | _wifi_printable \
         | grep -v '^[[:space:]]*$' \
         | sort -u \
         | head -40 || true
@@ -228,13 +267,13 @@ _wifi_scan_ssids() {
 _wifi_is_wpa2_only() {
     # The name in the environment: awk would take a backslash in -v for its own
     if _wifi_nm_active; then
-        nmcli -t -f SECURITY,SSID device wifi list 2>/dev/null | WIFI_NETWORK="$2" awk '
+        nmcli -t --escape no -f SECURITY,SSID device wifi list 2>/dev/null | WIFI_NETWORK="$2" awk '
             { i = index($0, ":") }
             substr($0, i + 1) == ENVIRON["WIFI_NETWORK"] { seen = 1; if (substr($0, 1, i) ~ /WPA3|SAE/) sae = 1 }
             END { exit !(seen && !sae) }'
         return
     fi
-    iw dev "$1" scan dump 2>/dev/null | WIFI_NETWORK="$2" awk '
+    iw dev "$1" scan dump 2>/dev/null | _wifi_iw_names | WIFI_NETWORK="$2" awk '
         /^BSS / { here = 0 }
         /^[ \t]*SSID: / { name = $0; sub(/^[ \t]*SSID: /, "", name); here = (name == ENVIRON["WIFI_NETWORK"]); if (here) seen = 1 }
         here && /Authentication suites:.*SAE/ { sae = 1 }
@@ -250,7 +289,9 @@ _wifi_connect() {
         return $?
     fi
 
-    local conf="/tmp/void-installer-wpa-${iface}.conf"
+    # A new file: it carries the key
+    local conf
+    conf=$(mktemp "${TMPDIR:-/tmp}/void-installer-wpa.XXXXXX") || return 1
     local old_umask
     old_umask=$(umask)
     umask 077
@@ -258,8 +299,10 @@ _wifi_connect() {
     {
         echo "ctrl_interface=/run/wpa_supplicant"
         echo "network={"
-        # printf %q keeps an SSID with spaces or quotes from breaking the file
-        printf '    ssid=%s\n' "\"${ssid//\"/\\\"}\""
+        # As hex: wpa_supplicant knows no escaping inside quotes, and the name is
+        # whatever the access point sends
+        printf '    ssid=%s\n' "$(printf '%s' "${ssid}" | od -An -v -tx1 | tr -d ' \n')"
+        if [[ "${_WIFI_HIDDEN:-0}" == "1" ]]; then echo "    scan_ssid=1"; fi
         if [[ "${open_network}" == "1" ]]; then
             echo "    key_mgmt=NONE"
         else
@@ -355,7 +398,7 @@ _wifi_connect_nm() {
     chmod 600 "${profile}" 2>/dev/null || true
 
     nmcli connection reload >>"${LOG_FILE:-/dev/null}" 2>&1 || true
-    nmcli connection up "${ssid}" >>"${LOG_FILE:-/dev/null}" 2>&1 || true
+    nmcli connection up id "$(_wifi_profile_id "${ssid}")" >>"${LOG_FILE:-/dev/null}" 2>&1 || true
 
     ensure_dns || true
 
@@ -368,6 +411,13 @@ _wifi_connect_nm() {
     done
 
     return 1
+}
+
+# _wifi_profile_id — What NetworkManager calls the connection
+# The name of the network, when it is one a keyfile takes as it is.
+_wifi_profile_id() {
+    local LC_ALL=C
+    if [[ "$1" =~ ^[A-Za-z0-9]([A-Za-z0-9\ ._-]*[A-Za-z0-9._-])?$ ]]; then echo "$1"; else echo "void-installer"; fi
 }
 
 # _wifi_write_nm_keyfile — Write one NetworkManager keyfile.
@@ -384,12 +434,14 @@ _wifi_write_nm_keyfile() {
 
     {
         echo "[connection]"
-        echo "id=${ssid}"
+        echo "id=$(_wifi_profile_id "${ssid}")"
         echo "type=wifi"
         echo ""
         echo "[wifi]"
         echo "mode=infrastructure"
-        echo "ssid=${ssid}"
+        # As a list of bytes: in a keyfile "\", ";" and a space in front mean something else
+        echo "ssid=$(printf '%s' "${ssid}" | od -An -v -tu1 | tr -s ' \n' ';' | sed 's/^;//')"
+        if [[ "${_WIFI_HIDDEN:-0}" == "1" ]]; then echo "hidden=true"; fi
         if [[ "${open_network}" != "1" ]]; then
             echo ""
             echo "[wifi-security]"

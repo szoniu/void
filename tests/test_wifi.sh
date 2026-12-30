@@ -91,6 +91,64 @@ assert_eq "…only for root" "600" "$(stat -c %a "${T}/profile")"
 _wifi_write_nm_keyfile "${T}/open" Cafe "" 1
 assert_eq "an open network has no security section" "0" "$(grep -c 'security\|pmf\|psk' "${T}/open" || true)"
 
+echo "=== The name of the network ==="
+# What iw and nmcli really print: iw writes every byte that is not plain ASCII as \xNN,
+# nmcli -t puts a backslash before a colon, unless told not to
+_names() {
+    ( _wifi_nm_active() { return "${NM:-1}"; }; out="$1"
+      iw() { printf '%s\n' "${out}"; }
+      nmcli() { if [[ " $* " == *" --escape no "* ]]; then printf '%s\n' "${out}"; else sed 's/:/\\:/g' <<< "${out}"; fi; }
+      _wifi_scan_ssids wlan0 | paste -sd'|' - )
+}
+assert_eq "Polish letters" "Dom Łąka" "$(_names $'\tSSID: Dom \\xc5\\x81\\xc4\\x85ka')"
+assert_eq "a backslash, a colon, a slash, a space in front" ' a|back\slash|x/y:z' "$(_names $'\tSSID: back\\x5cslash\n\tSSID: x/y:z\n\tSSID: \\x20a' | tr '|' '\n' | LC_ALL=C sort | paste -sd'|' -)"
+assert_eq "NetworkManager: a colon is a colon" "x/y:z" "$(NM=0 _names "x/y:z")"
+assert_eq "a name that would clear the screen is not shown" "Home" "$(_names $'\tSSID: \\x1b[2Jevil\n\tSSID: Home\n\tSSID: \\xc2\\x9b2J')"
+assert_eq "…nor by NetworkManager" "Home" "$(NM=0 _names $'\e[2Jevil\nHome')"
+assert_eq "WPA2 is recognised by such a name too" "yes" "$(_seen "$(_ap 'Dom \\xc5\\x81' PSK)" "Dom Ł")"
+
+# _pick <answer of the menu> [typed name] — code, name, hidden?
+_pick() {
+    ( _wifi_scan_ssids() { printf '%s\n' "skip" "Dom Łąka"; }; dialog_infobox() { :; }
+      dialog_menu() { shift; printf '%s=%s;' "$@" > "${T}/menu"; echo "${ANSWER}"; }; dialog_inputbox() { echo "${TYPED}"; }
+      _WIFI_SSID="" _WIFI_HIDDEN=0 rc=0; ANSWER="$1" TYPED="${2:-}"; _wifi_pick_ssid wlan0 || rc=$?; echo "${rc} [${_WIFI_SSID}] ${_WIFI_HIDDEN}" )
+}
+assert_eq "chosen by its number, it is the name that is used" "0 [Dom Łąka] 0" "$(_pick 2)"
+assert_eq "a network called skip is a network" "0 [skip] 0" "$(_pick 1)"
+assert_eq "without a network" "2 [] 0" "$(_pick skip)"
+assert_eq "one that hides its name: asked for by it" "0 [Tajna] 1" "$(_pick manual Tajna)"
+
+echo "=== The name in the files ==="
+_name=$'Dom Łąka; "x"\\n'
+_wifi_write_nm_keyfile "${T}/named" "${_name}" "$(_key a b)" 0
+assert_eq "NetworkManager gets its bytes" "${_name}" "$(sed -n 's/^ssid=//p' "${T}/named" | tr ';' '\n' | grep . | while read -r b; do printf "\\x$(printf %x "${b}")"; done)"
+assert_eq "…and a name of ours for the connection" "id=void-installer" "$(grep '^id=' "${T}/named")"
+assert_eq "…a plain one keeps its own" "id=Home 5GHz_a.b" "$(_wifi_write_nm_keyfile "${T}/named" "Home 5GHz_a.b" "" 1; grep '^id=' "${T}/named")"
+assert_eq "…hidden, when it is" "1 0" "$(_WIFI_HIDDEN=1 _wifi_write_nm_keyfile "${T}/named" Home "" 1; grep -c '^hidden=true$' "${T}/named" || true) $(_wifi_write_nm_keyfile "${T}/named" Home "" 1; grep -c hidden "${T}/named" || true)"
+# wpa_supplicant: the file it is started with
+_supplicant() {
+    ( _wifi_nm_active() { return 1; }; _wifi_stop_supplicants() { :; }; iw() { echo "Connected to"; }; dhcpcd() { :; }; ensure_dns() { :; }; has_network() { return 0; }
+      wpa_supplicant() { cat "${*: -1}" > "${T}/conf"; stat -c %a "${*: -1}" > "${T}/conf.mode"; }; _wifi_connect wlan0 "$1" "$(_key a b)" 0 ) >/dev/null 2>&1
+}
+_supplicant "${_name}"
+assert_eq "wpa_supplicant gets it in hex" "${_name}" "$(printf '%b' "$(sed -n 's/^ *ssid=//p' "${T}/conf" | sed 's/../\\x&/g')")"
+assert_eq "…in a file of its own for root only" "600" "$(cat "${T}/conf.mode")"
+assert_eq "…a hidden one is asked for by its name" "1" "$(_WIFI_HIDDEN=1 _supplicant Home; grep -c scan_ssid=1 "${T}/conf" || true)"
+
+echo "=== Without a network, and going back ==="
+# _offline <answer> — no card: can the configuration be finished?
+_offline() { ( has_network() { return 1; }; _wifi_list_interfaces() { :; }; ANSWER="$1"; dialog_yesno() { return "${ANSWER}"; }; rc=0; screen_wifi_config >/dev/null 2>&1 || rc=$?; echo "${rc}" ); }
+assert_eq "no card: one can go on without a network" "${TUI_NEXT}" "$(_offline 0)"
+assert_eq "…or go back" "${TUI_BACK}" "$(_offline 1)"
+_online() { ( has_network() { return 0; }; _WIZARD_DIRECTION="$1"; rc=0; screen_wifi_config >/dev/null 2>&1 || rc=$?; echo "${rc}" ); }
+assert_eq "the network works: nothing to ask, on we go" "${TUI_NEXT}" "$(_online next)"
+assert_eq "…on the way back too, back" "${TUI_BACK}" "$(_online back)"
+# The real wizard: Back from the third screen has to reach the first one
+assert_eq "Back does not bounce off a screen with no question" "a b c a b c d" "$(
+    has_network() { return 0; }; v() { echo "$1" >> "${T}/visited"; }; : > "${T}/visited"
+    sa() { v a; }; sb() { v b; screen_wifi_config; }; sc() { v c; [[ "$(grep -c c "${T}/visited")" -gt 1 ]] || return "${TUI_BACK}"; }; sd() { v d; }
+    register_wizard_screens sa sb sc sd; run_wizard >/dev/null 2>&1; paste -sd' ' "${T}/visited" | sed 's/c b a/c a/')"
+
 echo ""
 echo "=== Results ==="
 echo "Passed: ${PASS}"

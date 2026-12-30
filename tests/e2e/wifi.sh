@@ -17,7 +17,7 @@ vm new wifi 1; vm live wifi; vm upload "${1:-${HERE}/../..}"
 vm ssh 'cat > /root/hwsim.ko' < "${HWSIM}"
 vm ssh 'cat > /root/guest-wifi.sh' <<'GUEST'
 set -euo pipefail
-NET="Test net 5" PASS_PHRASE="secret-password-1"
+NET="Łąka: \\5; a" PASS_PHRASE="secret-password-1"     # everything iw and nmcli write in their own way
 export _VOID_INSTALLER=1 LIB_DIR=/root/void/lib TUI_DIR=/root/void/tui DATA_DIR=/root/void/data LOG_FILE=/tmp/wifi.log NON_INTERACTIVE=1 WIFI_PROFILE_STAGE=/root/profile
 for m in constants logging utils dialog; do source "${LIB_DIR}/${m}.sh"; done; source "${TUI_DIR}/wifi_config.sh"
 P=0 F=0; ok() { if [[ "$2" == "$3" ]]; then echo "  PASS: $1"; P=$(( P + 1 )); else echo "  FAIL: $1 — expected '$2', got '$3'"; F=$(( F + 1 )); fi; }
@@ -26,7 +26,9 @@ trap 'echo "stopped at line ${LINENO}"' ERR
 # The screen itself, with a person who types the name and the passphrase. Online means the
 # router answers: the cable of the test machine does not count.
 has_network() { ping -c1 -W1 -I wlan0 192.168.77.1 >/dev/null 2>&1; }; ensure_dns() { :; }
-_wifi_pick_ssid() { _WIFI_SSID="${NET}"; }; dialog_infobox() { :; }; dialog_passwordbox() { echo "${PASS_PHRASE}"; }; dialog_msgbox() { echo "$1" >> /tmp/said; }
+# A person who looks for the name on the list
+dialog_menu() { shift; while (( $# >= 2 )); do if [[ "$2" == "${NET}" ]]; then echo "$1"; return; fi; shift 2; done; echo "not on the list" >> /tmp/said; return 1; }
+dialog_infobox() { :; }; dialog_passwordbox() { echo "${PASS_PHRASE}"; }; dialog_msgbox() { echo "$1" >> /tmp/said; }
 address() { ip -4 -o addr show dev wlan0 | awk '{ sub(/\/.*/, "", $4); print $4 }' | grep '^192.168.77\.' || echo none; }
 
 echo "== wpa_supplicant of the live ISO: $(wpa_supplicant -v | head -1), $(pgrep -a wpa_supplicant || echo 'not running')"
@@ -58,15 +60,16 @@ for _ in {1..30}; do if nmcli general status >/dev/null 2>&1; then break; fi; sl
 if [[ ! -s "${WIFI_PROFILE_STAGE}" ]]; then
     _wifi_stage_nm_profile "${NET}" "$(printf '%s\n' "${PASS_PHRASE}" | SHELL=/bin/sh script -qec "wpa_passphrase '${NET}'" /dev/null | tr -d '\r' | sed -n 's/^\tpsk=//p')" 0 >/dev/null
 fi
+ID=$(_wifi_profile_id "${NET}")
 KEY=$(sed -n 's/^psk=//p' "${WIFI_PROFILE_STAGE}")
 nm() {    # <settings of hostapd> [sed for the profile] — yes or no
     router "$1"; f=/etc/NetworkManager/system-connections/installer.nmconnection
-    nmcli connection down "${NET}" >/dev/null 2>&1 || true; rm -f "${f}"; nmcli connection reload
+    nmcli connection down "${ID}" >/dev/null 2>&1 || true; rm -f "${f}"; nmcli connection reload
     # The list has to forget the settings of the router before
     for _ in 1 2 3; do nmcli device wifi rescan ifname wlan0 >/dev/null 2>&1 || true; sleep 12; done
     _WIFI_WPA2_ONLY=0; if _wifi_is_wpa2_only wlan0 "${NET}"; then _WIFI_WPA2_ONLY=1; fi
     _wifi_write_nm_keyfile "${f}" "${NET}" "${KEY}" 0; sed -i "${2:-}" "${f}"; chmod 600 "${f}"; nmcli connection reload
-    nmcli -w 25 connection up "${NET}" ifname wlan0 >/dev/null 2>&1 || true
+    nmcli -w 25 connection up "${ID}" ifname wlan0 >/dev/null 2>&1 || true
     if [[ "$(address)" != none ]]; then echo yes; else echo no; fi
 }
 ok "a network with WPA2" yes "$(nm "${WPA2}")"
