@@ -38,6 +38,7 @@ assert_eq "it is there: nothing to do" "" "$(_run _ensure_efi_entry "${OLD}"$'\n
 assert_eq "another system on the same ESP is not ours" "${ADD}" "$(_run _ensure_efi_entry "${OTHER}")"
 assert_eq "it cannot be checked: a warning, no guessing" "WARN Cannot check" "$(NO_UUID=1 _run _ensure_efi_entry "${OLD}" | cut -c1-17)"
 
+assert_eq "asked right after grub-install" "1" "$(sed -n '/^bootloader_install()/,/^}/p' "${LIB_DIR}/bootloader.sh" | grep -A1 -- '--bootloader-id="${grub_id}" --recheck$' | grep -c '^        _ensure_efi_entry$')"
 echo "=== The check at the end ==="
 assert_eq "an entry of another partition is no entry" "WARN No Void EFI boot entry" "$(_run _verify_efi_entries "${OLD}" | cut -c1-27)"
 assert_eq "the right one is" "INFO Void EFI boot entry present" "$(_run _verify_efi_entries "${NEW}")"

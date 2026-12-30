@@ -439,5 +439,4 @@ _execute_phase() {
     maybe_exec "after_${phase_name}"
 
     checkpoint_set "${phase_name}"
-    if [[ "${phase_name}" == "disks" ]]; then checkpoint_settle; fi
 }

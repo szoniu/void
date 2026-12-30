@@ -256,7 +256,7 @@ assert_eq "manual scheme, a finished system on the root partition: stop" "STOP" 
 assert_contains "…with a reason" "format the partition" "$(cat "${T}/err")"
 assert_eq "…an interrupted one: the same, --resume is for that" "STOP" "$(HAS="disks users" _used)"
 # From the first checkpoint on, --resume has to find it without replaying the journal
-assert_eq "the checkpoints are put in their place right after the disks phase, and only then" "disks" \
+assert_eq "the checkpoints are put in their place after every one: the directory has just changed" "preflight disks rootfs_download rootfs_verify rootfs_extract xbps_preconfig" \
     "$( checkpoint_settle() { command ls -t "${CHECKPOINT_DIR}" | head -1 >> "${T}/settled"; }; : > "${T}/settled"; _go install "" "${R}" root yes >/dev/null 2>&1; paste -sd' ' - < "${T}/settled" )"
 assert_eq "…a clean one: goes on" "FORMAT mount rootfs chroot" "$(HAS="" _used)"
 assert_eq "the other schemes format it, so it does not matter" "FORMAT mount rootfs chroot" "$(HAS="disks finalize chroot" _used dual-boot)"

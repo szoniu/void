@@ -382,26 +382,29 @@ checkpoint_set() {
     else
         touch "${CHECKPOINT_DIR}/${name}"
     fi
+    checkpoint_settle
     einfo "Checkpoint set: ${name}"
 }
 
 # checkpoint_settle — Put the checkpoints in their place on the disk, not only in the journal
 #
 # --resume looks for an interrupted installation without replaying a journal
-# (mount_untouched). Called once the `disks` phase is noted: from then on there is
-# something to find. xfs keeps what sync has written in the journal for up to half a
-# minute; freezing it puts everything in its place.
+# (mount_untouched). xfs keeps what sync has written in the journal for up to half a
+# minute; freezing it puts everything in its place. After every checkpoint: the directory
+# with them has just changed, and half a change cannot be read at all (void#57).
 checkpoint_settle() {
     [[ "${DRY_RUN:-0}" != "1" ]] || return 0
     sync -f "${CHECKPOINT_DIR}" 2>/dev/null || sync
     # Only a mounted target: fsfreeze takes any directory and freezes what it lies on.
     # Ctrl+C must not come in between, everything would hang.
     # By the filesystem that is there: in the manual scheme the config can be wrong.
-    local fstype
-    fstype=$(findmnt -nro FSTYPE "${MOUNTPOINT}" 2>/dev/null | tail -1) || fstype=""
-    if mountpoint -q "${MOUNTPOINT}" 2>/dev/null && [[ "${fstype:-${FILESYSTEM:-}}" == "xfs" ]]; then
-        ( trap '' INT TERM HUP; if fsfreeze -f "${MOUNTPOINT}" 2>/dev/null; then fsfreeze -u "${MOUNTPOINT}"; fi ) || \
-            die "Cannot thaw ${MOUNTPOINT}: fsfreeze -u ${MOUNTPOINT}"
+    local fstype target="${MOUNTPOINT}"
+    # The inner process has the target as its /
+    if [[ "${_IN_CHROOT:-0}" == "1" && "${CHECKPOINT_DIR}" == "${CHECKPOINT_DIR_SUFFIX}" ]]; then target="/"; fi
+    fstype=$(findmnt -nro FSTYPE "${target}" 2>/dev/null | tail -1) || fstype=""
+    if mountpoint -q "${target}" 2>/dev/null && [[ "${fstype:-${FILESYSTEM:-}}" == "xfs" ]]; then
+        ( trap '' INT TERM HUP; if fsfreeze -f "${target}" 2>/dev/null; then fsfreeze -u "${target}"; fi ) || \
+            die "Cannot thaw ${target}: fsfreeze -u ${target}"
     fi
 }
 
