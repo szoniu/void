@@ -341,6 +341,23 @@ assert_eq "…which dual-boot leaves alone" "" "$(_problem disk 0 / dual-boot)"
 assert_eq "/home of another disk is no obstacle" "" "$(_problem disk 0 /home)"
 assert_eq "no such device" "cannot be examined" "$(disk_problem /dev/none-such)"
 
+echo "=== The clock ==="
+# _clock <what the program does> [the only program there is] — preflight in --non-interactive, where try ends the installation
+_clock() {
+    local tool="${2:-ntpdate}" bin="${T}/clock-bin"
+    rm -rf "${bin}"; mkdir -p "${bin}"; : > "${T}/clock"
+    printf '#!/bin/sh\necho "%s:$(printf " [%%s]" "$@")" >> "%s"\n%s\n' "${tool}" "${T}/clock" "$1" > "${bin}/${tool}"; chmod +x "${bin}/${tool}"
+    _installer "is_root() { :; }; is_efi() { :; }; ensure_dns() { :; }; has_network() { :; }; ensure_live_tools() { echo TOOLS; }; pgrep() { return 1; }
+        command() { [[ \"\$1\" == -v && \" ntpdate sntp chronyc chronyd ntpd \" == *\" \$2 \"* ]] || { builtin command \"\$@\"; return; }; [[ \"\${2/chronyc/chronyd}\" == '${tool}' ]]; }
+        chronyc() { return 1; }; PATH='${bin}':\"\${PATH}\"; CLOCK_TIMEOUT=1; preflight_checks" > "${T}/clock-said" 2>&1 || true
+    echo "$(cat "${T}/clock") $(grep -oi 'TOOLS\|could not be set\|clock synced\|clock set' "${T}/clock-said" | paste -sd' ' - || true)"
+}
+assert_eq "set before anything is downloaded, not from port 123, which many networks block" "ntpdate: [-u] [pool.ntp.org] Clock set TOOLS" "$(_clock true)"
+assert_eq "it cannot be set: said, but no reason to stop" "ntpdate: [-u] [pool.ntp.org] could not be set TOOLS" "$(_clock false)"
+assert_eq "…nor with ntpd" "ntpd: [-gq] could not be set TOOLS" "$(_clock false ntpd)"
+assert_eq "chrony waits for its server for ever: not here, and it does not say that the clock is set" \
+    "chronyd: [-q] [pool pool.ntp.org iburst] could not be set TOOLS" "$(_clock "exec sleep 5" chronyd)"
+
 echo ""
 echo "=== Results ==="
 echo "Passed: ${PASS}"

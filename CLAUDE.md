@@ -28,7 +28,7 @@ lib/                    — Library modules (NEVER execute directly)
 ├── config.sh           — config_save/load/set/get/dump/diff (${VAR@Q} quoting), validate_config()
 ├── hardware.sh         — detect_cpu/gpu(multi-GPU/hybrid)/disks/esp/installed_oses, detect_asus_rog, detect_surface, detect_bluetooth/fingerprint/thunderbolt/sensors/webcam/wwan, serialize/deserialize_detected_oses, get_hardware_summary
 ├── disk.sh             — Two-phase: disk_plan_add/add_stdin/show/auto/dualboot → cleanup_target_disk + disk_execute_plan (sfdisk), mount/unmount_filesystems, get_uuid/get_partuuid, shrink helpers (disk_plan_shrink)
-├── network.sh          — check_network, install_network_manager, select_fastest_mirror
+├── network.sh          — check_network, sync_clock (best effort, never through try), install_network_manager, select_fastest_mirror
 ├── rootfs.sh           — rootfs_get_url/download/verify/extract (_find_rootfs_file for resume)
 ├── xbps.sh             — xbps_configure_mirror/nonfree, xbps_update (base-voidstrap → base-system swap), xbps_install_base, install_extra_packages, install_fingerprint_tools, install_thunderbolt_tools, install_sensor_tools, install_wwan_tools, install_asusctl_tools, install_surface_tools
 ├── kernel.sh           — kernel_install (mainline vs lts vs surface-patched, firmware, microcode), _kernel_install_surface_patched (linux-surface patches)
