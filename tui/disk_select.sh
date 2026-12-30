@@ -402,6 +402,45 @@ filesystem and encryption are taken from the disk." || true
     return 0
 }
 
+# _root_size_prompt [size chosen before] — How much of the free space Void takes (void#30)
+#
+# The whole area is what Enter gives, as it always was. Whoever has left space for
+# something else (macOS cannot be shrunk from here, so it is done beforehand) says less.
+# Sets ROOT_SIZE_MIB, unset for the whole area. Not asked when there is hardly more than
+# the minimum.
+_root_size_prompt() {
+    local free_mib answer default
+    unset ROOT_SIZE_MIB
+    free_mib=$(disk_get_free_space_mib "${TARGET_DISK}")
+    if (( free_mib < VOID_MIN_SIZE_MIB + 1024 )); then return 0; fi
+
+    default="${free_mib}"
+    if [[ "${1:-}" =~ ^[1-9][0-9]{0,9}$ ]] && (( $1 >= VOID_MIN_SIZE_MIB && $1 < free_mib )); then default="$1"; fi
+    while true; do
+        answer=$(dialog_inputbox "Size of the Void Partition (MiB)" \
+            "The largest free area on ${TARGET_DISK} has ${free_mib} MiB ($(( free_mib / 1024 )) GiB).\n\n\
+How much of it should Void take? The rest stays free.\n\n\
+Maximum:   ${free_mib} MiB (all of it)\n\
+Minimum:   ${VOID_MIN_SIZE_MIB} MiB ($(( VOID_MIN_SIZE_MIB / 1024 )) GiB)\n\n\
+Enter size in MiB:" \
+            "${default}") || return 1
+
+        if [[ ! "${answer}" =~ ^[1-9][0-9]{0,9}$ ]]; then
+            dialog_msgbox "Invalid Input" "Please enter a number (MiB)." || true
+        elif (( answer < VOID_MIN_SIZE_MIB )); then
+            dialog_msgbox "Too Small" "Minimum size for Void is ${VOID_MIN_SIZE_MIB} MiB." || true
+        elif (( answer > free_mib )); then
+            dialog_msgbox "Too Large" "The largest free area has ${free_mib} MiB." || true
+        else
+            break
+        fi
+    done
+    if (( answer < free_mib )); then
+        ROOT_SIZE_MIB="${answer}"
+        export ROOT_SIZE_MIB
+    fi
+}
+
 screen_disk_select() {
     # Build disk list for dialog
     local -a disk_items=()
@@ -487,7 +526,8 @@ Install on ${TARGET_DISK}?" \
     # would be formatted after choosing "new", and an old shrink would run on
     # whatever has that number on the disk selected now. unset, not "":
     # config_save writes empty values too.
-    unset ROOT_PARTITION SHRINK_PARTITION SHRINK_PARTITION_FSTYPE SHRINK_NEW_SIZE_MIB \
+    local size_before="${ROOT_SIZE_MIB:-}"
+    unset ROOT_PARTITION ROOT_SIZE_MIB SHRINK_PARTITION SHRINK_PARTITION_FSTYPE SHRINK_NEW_SIZE_MIB \
         LUKS_PARTITION SWAP_PARTITION ESP_PARTITION CREATED_ROOT
 
     case "${scheme}" in
@@ -564,6 +604,10 @@ Type ERASE in the next dialog to confirm."
                             || return "${TUI_BACK}"
                     fi
                 fi
+            fi
+            # The shrink wizard has asked how much to free, and that is what it gets
+            if [[ -z "${ROOT_PARTITION:-}" && -z "${SHRINK_PARTITION:-}" ]]; then
+                _root_size_prompt "${size_before}" || return "${TUI_BACK}"
             fi
             ;;
         auto)

@@ -547,6 +547,15 @@ _disk_plan_dualboot_root() {
     export ROOT_PARTITION
 }
 
+# _require_room_for_root <largest free area in MiB> <what has happened so far>
+# The size asked for has to fit. Taking less without a word would be a surprise, taking
+# all of it is what the size was given to prevent.
+_require_room_for_root() {
+    if [[ -n "${ROOT_SIZE_MIB:-}" ]] && (( ROOT_SIZE_MIB > $1 )); then
+        die "The partition for Void is to have ${ROOT_SIZE_MIB} MiB, and the largest free area on ${TARGET_DISK} has $1 MiB — $2"
+    fi
+}
+
 # disk_plan_dualboot — Generate dual-boot partitioning plan
 disk_plan_dualboot() {
     local disk="${TARGET_DISK}"
@@ -592,6 +601,13 @@ disk_plan_dualboot() {
         fi
     fi
 
+    # A size that does not fit is found out before anything is shrunk or created. After
+    # shrinking there is more room than now, so then it is checked right before sfdisk.
+    if [[ -z "${ROOT_PARTITION:-}" && -n "${ROOT_SIZE_MIB:-}" && -z "${SHRINK_PARTITION:-}" && "${DRY_RUN:-0}" != "1" ]]; then
+        local area; area=$(_largest_free_area "${disk}")
+        _require_room_for_root "${area##* }" "nothing has been changed"
+    fi
+
     # Shrink existing partition first if requested
     if [[ -n "${SHRINK_PARTITION:-}" ]]; then
         disk_plan_shrink
@@ -611,8 +627,9 @@ disk_plan_dualboot() {
         if [[ "${LUKS_ENABLED:-no}" == "yes" && "${DRY_RUN:-0}" != "1" && -z "${_LUKS_PASSPHRASE:-}" ]]; then
             luks_prompt_passphrase || die "LUKS enabled but no passphrase given"
         fi
-        disk_plan_add_stdin "Create root partition in free space" \
-            "type=${GPT_TYPE_LINUX}, name=linux"$'\n' \
+        # Without a size sfdisk takes the whole free area (void#30)
+        disk_plan_add_stdin "Create root partition in free space${ROOT_SIZE_MIB:+ (${ROOT_SIZE_MIB} MiB)}" \
+            "${ROOT_SIZE_MIB:+size=${ROOT_SIZE_MIB}MiB, }type=${GPT_TYPE_LINUX}, name=linux"$'\n' \
             sfdisk --append --force --no-reread "${disk}"
         _DUALBOOT_RESOLVE_ROOT=1
         einfo "The new partition will be formatted as ${FILESYSTEM:-ext4} once sfdisk has created it"
@@ -1114,11 +1131,12 @@ disk_execute_plan() {
             if (( free_mib + 1 < VOID_MIN_SIZE_MIB )); then
                 die "The largest free area on ${TARGET_DISK} has ${free_mib} MiB, Void needs ${VOID_MIN_SIZE_MIB} MiB — no partition has been created"
             fi
+            _require_room_for_root "${free_mib}" "no partition has been created"
             # On an MBR disk --append takes the first free area, however small, and
             # turns the GPT type into 0, which means "empty" (void#49)
             stdin_data="start=${start_mib}MiB, ${stdin_data}"
             if sfdisk --dump "${TARGET_DISK}" 2>/dev/null | grep '^label: dos' >/dev/null; then
-                stdin_data="start=${start_mib}MiB, type=83"$'\n'
+                stdin_data="start=${start_mib}MiB, ${ROOT_SIZE_MIB:+size=${ROOT_SIZE_MIB}MiB, }type=83"$'\n'
             fi
         fi
 

@@ -87,7 +87,7 @@ _config_values_fit() (
     while IFS='=' read -r name _; do
         value="${!name}"
         case "${name}" in
-            SWAP_SIZE_MIB|SHRINK_NEW_SIZE_MIB)
+            SWAP_SIZE_MIB|SHRINK_NEW_SIZE_MIB|ROOT_SIZE_MIB)
                 if [[ "${value}" =~ ^(0|[1-9][0-9]*)?$ ]]; then continue; fi
                 eerror "${name} has to be a number" ;;
             *_PASSWORD_HASH)
@@ -440,6 +440,12 @@ validate_config() {
     if [[ "${PARTITION_SCHEME:-}" == "dual-boot" ]] && \
        [[ -z "${ESP_PARTITION:-}" ]]; then
         errors+=("PARTITION_SCHEME=dual-boot requires ESP_PARTITION to be set")
+    fi
+
+    if [[ "${PARTITION_SCHEME:-}" == "dual-boot" && -n "${ROOT_SIZE_MIB:-}" && -z "${ROOT_PARTITION:-}" ]]; then
+        if [[ ! "${ROOT_SIZE_MIB}" =~ ^[1-9][0-9]{0,9}$ ]] || (( ROOT_SIZE_MIB < VOID_MIN_SIZE_MIB )); then
+            errors+=("ROOT_SIZE_MIB='${ROOT_SIZE_MIB}' — must be at least ${VOID_MIN_SIZE_MIB} (MiB), or empty for all of the free space")
+        fi
     fi
 
     if [[ -n "${SHRINK_PARTITION:-}" ]]; then
