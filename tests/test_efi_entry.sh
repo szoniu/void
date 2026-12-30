@@ -5,7 +5,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 T="$(mktemp -d)"; trap 'rm -rf "${T}"' EXIT
 export _VOID_INSTALLER=1 LIB_DIR="${SCRIPT_DIR}/lib" DATA_DIR="${SCRIPT_DIR}/data" LOG_FILE="${T}/log" SKIPPED_LOG="${T}/skipped" DRY_RUN=0
 : > "${LOG_FILE}"
-source "${LIB_DIR}/constants.sh"; source "${LIB_DIR}/logging.sh"; source "${LIB_DIR}/utils.sh"; source "${LIB_DIR}/bootloader.sh"
+source "${LIB_DIR}/constants.sh"; source "${LIB_DIR}/logging.sh"; source "${LIB_DIR}/utils.sh"; source "${LIB_DIR}/bootloader.sh"; source "${LIB_DIR}/secureboot.sh"
 
 PASS=0
 FAIL=0
@@ -46,6 +46,24 @@ assert_eq "another system on the same ESP is not ours" "${ADD}" "$(_run _ensure_
 assert_eq "it cannot be checked: a warning, no guessing" "WARN Cannot check" "$(NO_UUID=1 _run _ensure_efi_entry "${OLD}" | cut -c1-17)"
 
 assert_eq "asked right after grub-install" "1" "$(sed -n '/^bootloader_install()/,/^}/p' "${LIB_DIR}/bootloader.sh" | grep -A1 -- '--bootloader-id="${grub_id}" --recheck$' | grep -c '^        _ensure_efi_entry$')"
+echo "=== The entry for Secure Boot ==="
+# _setup_shim itself, with a shim that is there already. Its download, the signing and
+# mktemp are the only things replaced.
+_shim() {
+    (
+        ESP_DIR="${T}/esp"; mkdir -p "${T}/shim-src" "${ESP_DIR}/EFI/Void"
+        _run _shim_steps "$1"
+    )
+}
+eval "_shim_steps() { $(sed -n '/^_setup_shim()/,/^}/p' "${LIB_DIR}/secureboot.sh" | sed -n '/The entry of the firmware for shim/,/^    rm -rf/p' | sed '$d'); }"
+SB_ADD='efibootmgr -q -c -d /dev/vdz -p 1 -L Void (Secure Boot) -l \EFI\Void\shimx64.efi'
+SB_OTHER='Boot0004* Void (Secure Boot)	HD(1,GPT,old-uuid,0x800,0x100000)/\EFI\Void\shimx64.efi'
+SB_OURS='Boot0005* Void (Secure Boot)	HD(1,GPT,new-uuid,0x800,0x100000)/\EFI\Void\shimx64.efi'
+assert_eq "a Void on another disk keeps its entry, ours is added" "${SB_ADD}" "$(_shim "${NEW}"$'\n'"${SB_OTHER}")"
+assert_eq "ours is there: nothing to do" "" "$(_shim "${SB_OTHER}"$'\n'"${SB_OURS}")"
+assert_eq "the entry of GRUB alone is not enough" "${SB_ADD}" "$(_shim "${NEW}")"
+assert_eq "no entry is ever deleted" "0" "$(grep -cE -- 'efibootmgr.*(--delete-bootnum| -B)' "${LIB_DIR}/secureboot.sh" "${LIB_DIR}/bootloader.sh" | awk -F: '{ n += $2 } END { print n }')"
+
 echo "=== The check at the end ==="
 assert_eq "an entry of another partition is no entry" "WARN No Void EFI boot entry" "$(_run _verify_efi_entries "${OLD}" | cut -c1-27)"
 assert_eq "the right one is" "INFO Void EFI boot entry present" "$(_run _verify_efi_entries "${NEW}")"

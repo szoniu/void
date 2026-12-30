@@ -32,7 +32,7 @@ _efi_entries_here() {
 # registered", and the firmware finds nothing to start. Other entries are left alone.
 _ensure_efi_entry() {
     if [[ "${DRY_RUN:-0}" == "1" ]]; then return 0; fi
-    local loader='\EFI\Void\grubx64.efi' number entries
+    local label="${1:-Void}" loader="${2:-\\EFI\\Void\\grubx64.efi}" number entries
     number=$(cat "${SYSFS:-/sys}/class/block/$(basename "$(readlink -f "${ESP_PARTITION:-}")")/partition" 2>/dev/null) || number=""
     if [[ -z "${number}" ]] || ! entries=$(_efi_entries_here); then
         ewarn "Cannot check the UEFI boot entry. If the system does not start, add ${loader} in the firmware setup."
@@ -40,7 +40,7 @@ _ensure_efi_entry() {
     fi
     if grep -iF "${loader}" <<< "${entries}" >/dev/null; then return 0; fi
     try "Adding the UEFI boot entry" \
-        efibootmgr -q -c -d "$(whole_disk_of "${ESP_PARTITION}")" -p "${number}" -L Void -l "${loader}"
+        efibootmgr -q -c -d "$(whole_disk_of "${ESP_PARTITION}")" -p "${number}" -L "${label}" -l "${loader}"
 }
 
 # bootloader_install — Install and configure GRUB

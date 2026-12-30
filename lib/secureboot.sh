@@ -317,37 +317,10 @@ _setup_shim() {
             sbsign --key "${priv}" --cert "${cert}" --output "${grub_efi}" "${grub_efi}"
     fi
 
-    # Create EFI boot entry for shim (chainloads signed GRUB)
-    if command -v efibootmgr &>/dev/null; then
-        local esp_dev="${ESP_PARTITION:-}"
-        if [[ -n "${esp_dev}" ]]; then
-            local esp_disk="" esp_partnum=""
-            if [[ "${esp_dev}" =~ ^(/dev/nvme[0-9]+n[0-9]+)p([0-9]+)$ ]]; then
-                esp_disk="${BASH_REMATCH[1]}"
-                esp_partnum="${BASH_REMATCH[2]}"
-            elif [[ "${esp_dev}" =~ ^(/dev/mmcblk[0-9]+)p([0-9]+)$ ]]; then
-                esp_disk="${BASH_REMATCH[1]}"
-                esp_partnum="${BASH_REMATCH[2]}"
-            elif [[ "${esp_dev}" =~ ^(/dev/[a-z]+)([0-9]+)$ ]]; then
-                esp_disk="${BASH_REMATCH[1]}"
-                esp_partnum="${BASH_REMATCH[2]}"
-            fi
-
-            if [[ -n "${esp_disk}" && -n "${esp_partnum}" ]]; then
-                # Remove existing "Void (Secure Boot)" entries
-                local bootnum
-                while bootnum=$(efibootmgr 2>/dev/null | grep -i "Void (Secure Boot)" | \
-                    sed -n 's/^Boot\([0-9A-Fa-f]\{4\}\).*/\1/p' | head -1) && [[ -n "${bootnum}" ]]; do
-                    efibootmgr --delete-bootnum --bootnum "${bootnum}" &>/dev/null || break
-                done
-
-                try "Creating Secure Boot EFI entry" \
-                    efibootmgr --create --disk "${esp_disk}" --part "${esp_partnum}" \
-                    --label "Void (Secure Boot)" \
-                    --loader "\\EFI\\Void\\shimx64.efi"
-            fi
-        fi
-    fi
+    # The entry of the firmware for shim, which starts the signed GRUB. Looked for by the
+    # partition: deleting every "Void (Secure Boot)" took away the one of a Void on
+    # another disk, which then did not start any more (void#47).
+    _ensure_efi_entry "Void (Secure Boot)" '\EFI\Void\shimx64.efi'
 
     rm -rf "${shim_tmp}"
     einfo "Shim installed on ESP"
