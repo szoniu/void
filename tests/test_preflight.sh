@@ -43,6 +43,7 @@ _dns() {
 assert_eq "names resolve, ping dropped: nothing to do" "0 " "$(_dns 0 1)"
 assert_eq "names do not resolve, the network is up: one more nameserver" "0 nameserver 8.8.8.8" "$(_dns 1 0)"
 assert_eq "…next to the one that is there" "0 nameserver 10.0.0.1|nameserver 8.8.8.8" "$(_dns 1 0 $'nameserver 10.0.0.1\n')"
+assert_eq "…also when its last line has no end" "0 nameserver 10.0.0.1|nameserver 8.8.8.8" "$(_dns 1 0 'nameserver 10.0.0.1')"
 assert_eq "…and once" "0 nameserver 8.8.8.8" "$(_dns 1 0 $'nameserver 8.8.8.8\n')"
 assert_eq "no network: the installer goes on to say so" "0 " "$(_dns 1 1)"
 assert_eq "resolv.conf cannot be written: the installer goes on" "0" \
@@ -66,6 +67,16 @@ printf '%s\n' "FILESYSTEM='ext5'" > "${T}/bad.conf"
 setsid -w timeout 30 bash "${SCRIPT_DIR}/install.sh" --install --non-interactive --dry-run --config "${T}/bad.conf" < /dev/null > "${T}/said" 2>&1 || true
 assert_eq "a wrong config: the reason is said, not something about /dev/tty" "invalid configuration|" \
     "$(grep -oE 'invalid configuration' "${T}/said" | head -1)|$(grep -o '/dev/tty.*' "${T}/said" | head -1 || true)"
+
+# Every window would answer itself, and the wizard went round between its first two screens
+setsid -w timeout 20 bash "${SCRIPT_DIR}/install.sh" --configure --dry-run < /dev/null > "${T}/said" 2>&1 && rc=0 || rc=$?
+assert_eq "the wizard: says that it needs a terminal, and ends" "1 1" "${rc} $(grep -c 'needs a terminal' "${T}/said" || true)"
+# _reboot <NON_INTERACTIVE> — is anybody asked at the end?
+_reboot() { ( eval "$(sed -n '/^run_post_install() {/,/^}/p' "${SCRIPT_DIR}/install.sh")"; MOUNTPOINT="${T}/none"; SKIPPED_LOG="${T}/none"; NON_INTERACTIVE="$1"
+    unmount_filesystems() { :; }; show_installation_result() { :; }; dialog_yesno() { echo ASKED >&3; return 1; }; reboot() { echo REBOOT >&3; }; has_terminal() { :; }
+    run_post_install 3>&1 >/dev/null 2>&1 ) || true; }
+assert_eq "--non-interactive does not wait for an answer about the restart" "" "$(_reboot 1)"
+assert_eq "…somebody there is asked" "ASKED" "$(_reboot 0)"
 
 echo ""
 echo "=== Results ==="

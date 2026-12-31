@@ -414,6 +414,8 @@ ensure_dns() {
     if timeout 3 bash -c 'exec 3<>/dev/tcp/8.8.8.8/53' &>/dev/null || ping -c 1 -W 3 8.8.8.8 &>/dev/null; then
         ewarn "DNS resolution failed, adding fallback nameserver 8.8.8.8"
         if ! grep -q '8.8.8.8' "${conf}" 2>/dev/null; then
+            # A last line without an end would become one with this
+            if [[ -n "$(tail -c1 "${conf}" 2>/dev/null)" ]]; then { echo "" >> "${conf}"; } 2>/dev/null || true; fi
             { echo "nameserver 8.8.8.8" >> "${conf}"; } 2>/dev/null || ewarn "Cannot write ${conf}"
         fi
     fi
