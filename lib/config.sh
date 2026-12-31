@@ -62,7 +62,12 @@ _config_plain_lines() {
         if [[ "${name}" =~ ^export[[:space:]]+(.*)$ ]]; then name="${BASH_REMATCH[1]}"; fi
         name="${name%%[!A-Za-z0-9_]*}"
         if [[ " ${CONFIG_VARS[*]} " != *" ${name} "* ]]; then
-            ewarn "Unknown variable at line ${line_num}: ${name} (skipping)"
+            # An option of an older version that was off anyway is not worth a warning
+            if [[ "${line#*=}" =~ ^(\'\'|\'?no\'?|\"?no\"?)?[[:space:]]*$ ]]; then
+                elog "Unknown variable at line ${line_num}: ${name}, not in use (skipping)"
+            else
+                ewarn "Unknown variable at line ${line_num}: ${name} (skipping)"
+            fi
         elif [[ "${line}" =~ ${assignment} ]]; then
             printf '%s=%s\n' "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}"
         else
@@ -396,11 +401,6 @@ validate_config() {
     if [[ -n "${GPU_VENDOR:-}" ]] && \
        [[ "${GPU_VENDOR}" != "nvidia" && "${GPU_VENDOR}" != "amd" && "${GPU_VENDOR}" != "intel" && "${GPU_VENDOR}" != "none" && "${GPU_VENDOR}" != "unknown" ]]; then
         errors+=("GPU_VENDOR='${GPU_VENDOR}' — must be nvidia, amd, intel, none, or unknown")
-    fi
-
-    if [[ -n "${NOCTALIA_COMPOSITOR:-}" ]] && \
-       [[ "${NOCTALIA_COMPOSITOR}" != "Hyprland" && "${NOCTALIA_COMPOSITOR}" != "niri" && "${NOCTALIA_COMPOSITOR}" != "sway" ]]; then
-        errors+=("NOCTALIA_COMPOSITOR='${NOCTALIA_COMPOSITOR}' — must be Hyprland, niri, or sway")
     fi
 
     # --- Format validation ---

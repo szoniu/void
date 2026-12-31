@@ -109,8 +109,9 @@ assert_false "no lowercase 'waybar' in package lists" \
     grep -qE "^\s+(waybar|xbps-install -y waybar)\b" "${SCRIPT_DIR}/lib/desktop.sh"
 assert_true "package lists use 'Waybar'" \
     grep -q "Waybar" "${SCRIPT_DIR}/lib/desktop.sh"
-assert_false "dead noctalia repo is not written" \
-    grep -q 'echo "repository=https://rxelelo' "${SCRIPT_DIR}/lib/desktop.sh"
+# Taken out on 31.12.2026: version 5 is another program, version 4 needs a quickshell of its own
+assert_false "no trace of Noctalia in the installer" \
+    grep -rqi noctalia "${SCRIPT_DIR}"/{install.sh,configure.sh,lib,tui,data,presets,hooks}
 
 echo ""
 echo "=== Kolejność instalacji mango ==="

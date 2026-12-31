@@ -199,17 +199,20 @@ assert_eq "tryb ręczny, bez subwolumenów" "btrfs []" "$(SCHEME=manual _fs "${_
 # config_save zapisuje pusty układ przy ext4; zmiana na btrfs ma dać domyślny
 assert_eq "zmiana ext4 na btrfs: domyślny układ" "btrfs [${BTRFS_DEFAULT_SUBVOLUMES}]" "$(FS=ext4 CHOOSE=btrfs _fs "" 0)"
 
-_noctalia() {
+# ---------------------------------------------------------------------------
+echo "=== Preset ze starszej wersji, z opcją, której już nie ma ==="
+# _old_preset <linia...> — wczytany z pliku: kod ekranu, klawiatura i okna
+_old_preset() {
     (
-        ENABLE_NOCTALIA=yes EXTRA_PACKAGES=""; if [[ -n "$1" ]]; then NOCTALIA_COMPOSITOR="$1"; else unset NOCTALIA_COMPOSITOR; fi
-        dialog_checklist() { echo noctalia-shell; }; dialog_inputbox() { echo ""; }
-        dialog_radiolist() { shift; while [[ $# -gt 0 ]]; do [[ "$3" != on ]] || echo "$1"; shift 3; done; }
-        screen_extra_packages >/dev/null 2>&1 || true
-        echo "${NOCTALIA_COMPOSITOR}"
+        printf '%s\n' "KEYMAP='de'" "$@" > "${TEST_TMPDIR}/stary-preset.conf"; : > "${TEST_TMPDIR}/okna"
+        dialog_menu() { echo file; }; dialog_inputbox() { echo "${TEST_TMPDIR}/stary-preset.conf"; }; dialog_yesno() { return 1; }
+        dialog_msgbox() { echo "$1: $(grep -oE '[A-Z]+_[A-Z]+' <<< "$2" | paste -sd, -)" >> "${TEST_TMPDIR}/okna"; }
+        KEYMAP=us rc=0; screen_preset_load >/dev/null 2>&1 || rc=$?; echo "${rc} ${KEYMAP} $(paste -sd'|' "${TEST_TMPDIR}/okna")"
     )
 }
-for _c in niri sway Hyprland; do assert_eq "kompozytor ${_c} z presetu zostaje" "${_c}" "$(_noctalia "${_c}")"; done
-assert_eq "bez wyboru: Hyprland, jak dotąd" "Hyprland" "$(_noctalia "")"
+assert_eq "wczytuje się, a okno mówi, co pominięto" "0 de Not in This Installer: ENABLE_NOCTALIA,NOCTALIA_COMPOSITOR" \
+    "$(_old_preset "ENABLE_NOCTALIA='yes'" "NOCTALIA_COMPOSITOR='niri'")"
+assert_eq "wyłączona opcja nie jest warta okna" "0 de " "$(_old_preset "ENABLE_NOCTALIA='no'" "NOCTALIA_COMPOSITOR=''" "export INNA_OPCJA=no")"
 
 # ---------------------------------------------------------------------------
 echo "=== Język, klawiatura, serwer, programy: sam Enter zostawia wartości z presetu (void#47) ==="

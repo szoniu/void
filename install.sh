@@ -424,7 +424,6 @@ _do_chroot_phases() {
         install_hyprland_ecosystem
         install_niri_ecosystem
         install_mango_ecosystem
-        install_noctalia_shell
         install_gaming
         install_fingerprint_tools
         install_thunderbolt_tools
