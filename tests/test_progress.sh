@@ -313,6 +313,7 @@ assert_eq "a dry run runs none" "0" "$(_go full "" "" root yes "${_H}" DRY_RUN=1
 printf '#!/bin/sh\necho "at ${MOUNTPOINT:-none} ${TARGET_DISK:-none} ${ROOT_PASSWORD_HASH:-no-hash}" >> "%s/trace"\n' "${T}" > "${T}/hooks/before_disks.sh"
 assert_contains "it knows the settings and where the new system is, and no password hash" "at ${MOUNTPOINT} /dev/x no-hash" \
     "$(export -n MOUNTPOINT TARGET_DISK; export ROOT_PASSWORD_HASH='$6$secret'; _go full "" "" root yes "${_H}")"
+assert_eq "…in the chroot that is /" "at /" "$( : > "${T}/trace"; ( HOOKS_DIR="${T}/hooks" _IN_CHROOT=1; maybe_exec before_disks ) >/dev/null 2>&1; cut -d' ' -f1,2 "${T}/trace" )"
 
 echo ""
 echo "=== Results ==="

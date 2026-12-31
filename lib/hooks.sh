@@ -12,6 +12,8 @@ HOOKS_DIR="${HOOKS_DIR:-${SCRIPT_DIR}/hooks}"
 _run_hook() {
     local var
     (
+        # Inside the chroot the new system is /
+        if [[ "${_IN_CHROOT:-0}" == "1" ]]; then MOUNTPOINT=/; fi
         export MOUNTPOINT LOG_FILE
         for var in "${CONFIG_VARS[@]}"; do
             if [[ "${var}" == *PASSWORD_HASH ]]; then export -n "${var?}"
