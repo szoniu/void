@@ -2,6 +2,17 @@
 # tui/summary.sh — Full summary + confirmation + countdown for Void Linux
 source "${LIB_DIR}/protection.sh"
 
+# _new_root_size — How big the partition added next to another system will be
+_new_root_size() {
+    if [[ -n "${ROOT_SIZE_MIB:-}" ]]; then
+        echo "${ROOT_SIZE_MIB} MiB, the rest of the free space stays free"
+    elif [[ -n "${SHRINK_PARTITION:-}" ]]; then
+        echo "all of the space freed from ${SHRINK_PARTITION}"
+    else
+        echo "all of the free space, $(disk_get_free_space_mib "${TARGET_DISK}") MiB"
+    fi
+}
+
 screen_summary() {
     # Going on with an installation found by --resume: show what is on the disk,
     # not what the filesystem screens were told
@@ -91,6 +102,9 @@ screen_summary() {
     fi
     [[ -n "${EXTRA_PACKAGES:-}" ]] && summary+="Extra pkgs:   ${EXTRA_PACKAGES}\n"
 
+    if [[ "${PARTITION_SCHEME:-}" == "dual-boot" && -z "${ROOT_PARTITION:-}" ]]; then
+        summary+="New partition: $(_new_root_size)\n"
+    fi
     if [[ -n "${SHRINK_PARTITION:-}" ]]; then
         summary+="Shrink:       ${SHRINK_PARTITION} (${SHRINK_PARTITION_FSTYPE:-?}) -> ${SHRINK_NEW_SIZE_MIB:-?} MiB\n"
     fi
@@ -153,7 +167,7 @@ screen_summary() {
         if [[ -n "${ROOT_PARTITION:-}" ]]; then
             warning+="  ${ROOT_PARTITION} -> ${FILESYSTEM:-ext4}\n"
         else
-            warning+="  (new partition will be created) -> ${FILESYSTEM:-ext4}\n"
+            warning+="  (new partition will be created: $(_new_root_size)) -> ${FILESYSTEM:-ext4}\n"
         fi
         if [[ -n "${SHRINK_PARTITION:-}" ]]; then
             warning+="WILL BE SHRUNK (data preserved):\n"

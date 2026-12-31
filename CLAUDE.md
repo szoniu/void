@@ -161,6 +161,7 @@ All config variables are defined in `CONFIG_VARS[]` in `lib/constants.sh`:
 | `ENABLE_SECUREBOOT` | yes/no | Secure Boot MOK signing enabled (opt-in) |
 | `ROOT_UUID`, `ESP_UUID`, `SWAP_UUID` | UUID | Recorded after partitioning; whose config this is, and how `--resume` recognises an ESP or swap on another disk |
 | `CREATED_ROOT` | label-id, start, size, UUID | Partition a dual-boot run has added; the next `--install` with this file uses it again |
+| `ROOT_SIZE_MIB` | integer | Size of the partition added in dual-boot (MiB); unset = the whole free area |
 | `SHRINK_PARTITION` | /dev/sdXN | Partition to shrink (dual-boot) |
 | `SHRINK_PARTITION_FSTYPE` | ntfs/ext4/btrfs | Filesystem of partition to shrink |
 | `SHRINK_NEW_SIZE_MIB` | integer | New size after shrink (MiB) |
@@ -991,6 +992,9 @@ Nothing to install, no membership in the `kvm` group. `VM_DIR`, `VM_NAME` and `S
   It is noted right after `sfdisk`, before waiting for the kernel, which can end the run.
 - **"Blank" is an answer, not a missing one**: `_device_content` reads the device and asks `blkid -p`, where 2 means nothing
   found and 8 means unclear. `blkid -s TYPE` alone says nothing for a disk with a partition table, and `mkswap` ruined it.
+- **The new partition takes the whole free area unless `ROOT_SIZE_MIB` says less** (void#30): asked in `_root_size_prompt`, Enter
+  gives the whole. A size that does not fit stops the run, it is never made smaller without a word. After shrinking there is
+  no question: the shrink wizard has asked how much to free.
 - **MBR and `sfdisk --append`**: it takes the first free area, not the largest, and turns the GPT type into 0, "empty".
   `disk_execute_plan` gives the start of the largest area and `type=83` there. With all four places in the table taken only
   the inside of an extended partition counts (`_mbr_room`), and without one the plan stops before shrinking anything.

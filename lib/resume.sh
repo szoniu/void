@@ -538,7 +538,7 @@ rebase_on_found_partition() {
     ROOT_PARTITION="${found}"
     TARGET_DISK=$(whole_disk_of "${raw}")
     # Shrinking was part of the disks phase, which is behind us
-    unset SHRINK_PARTITION SHRINK_PARTITION_FSTYPE SHRINK_NEW_SIZE_MIB
+    unset ROOT_SIZE_MIB SHRINK_PARTITION SHRINK_PARTITION_FSTYPE SHRINK_NEW_SIZE_MIB
     export LUKS_NAME LUKS_PARTITION ROOT_PARTITION SWAP_PARTITION TARGET_DISK
 }
 
