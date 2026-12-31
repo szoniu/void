@@ -113,9 +113,11 @@ screen_extra_packages() {
     ENABLE_NOCTALIA="no"
     ENABLE_GAMING="no"
     # Not ticked is "no" only for what was on the list
-    local pair
-    for pair in "${HW_TOOLS[@]}"; do printf -v "${pair#*:}" '%s' "no"; done
-    settle_hw_tools
+    local pair detected
+    for pair in "${HW_TOOLS[@]}"; do
+        detected="${pair%%:*}"
+        if [[ "${!detected:-0}" == "1" ]]; then printf -v "${pair#*:}" '%s' "no"; fi
+    done
 
     local item
     for item in ${cleaned}; do

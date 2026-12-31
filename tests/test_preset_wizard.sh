@@ -158,6 +158,22 @@ assert_eq "Wstecz z wyboru kompozytora: sprzęt, którego nie ma, nie dostaje od
     dialog_checklist() { echo "fingerprint noctalia-shell"; }; dialog_radiolist() { return 1; }
     FINGERPRINT_DETECTED=1 WWAN_DETECTED=0; unset ENABLE_FINGERPRINT ENABLE_WWAN
     screen_extra_packages >/dev/null 2>&1 || true; echo "${ENABLE_FINGERPRINT-unset} ${ENABLE_WWAN-unset}")"
+# _scans <ENABLE_FINGERPRINT na początku> <co zaznaczy ekran> <wynik skanu>... — po każdym
+# skanie ekran pakietów; na końcu wartość i to, czy pozycja była na liście i zaznaczona
+_scans() {
+    (
+        dialog_infobox() { :; }; dialog_yesno() { return 0; }; dialog_inputbox() { echo ""; }; get_hardware_summary() { :; }
+        [[ "$1" == - ]] && unset ENABLE_FINGERPRINT || ENABLE_FINGERPRINT="$1"; pick="$2"; shift 2
+        dialog_checklist() { shift; echo "" > "${TEST_TMPDIR}/stan"; while [[ $# -gt 0 ]]; do if [[ "$1" == fingerprint ]]; then echo "$3" > "${TEST_TMPDIR}/stan"; fi
+            if [[ "${pick}" == enter && "$3" == on ]]; then echo "$1"; fi; shift 3; done; }
+        for _tu in "$@"; do detect_all_hardware() { FINGERPRINT_DETECTED="${_tu}"; }; screen_hw_detect; screen_extra_packages; done >/dev/null 2>&1
+        echo "${ENABLE_FINGERPRINT-unset} [$(<"${TEST_TMPDIR}/stan")]"
+    )
+}
+assert_eq "odznaczony na ekranie: nie" "no [on]" "$(_scans - nic 1)"
+assert_eq "…i przy powrocie zostaje odznaczony" "no [off]" "$(_scans no enter 1)"
+assert_eq "odmowa przeżywa skan, który sprzętu akurat nie widzi" "no [off]" "$(_scans no enter 0 1)"
+assert_eq "zgoda bez sprzętu nic nie znaczy" "unset []" "$(_scans yes enter 0)"
 assert_eq "czytnik podłączony później: ekran znów go proponuje" "yes" "$(
     dialog_infobox() { :; }; dialog_yesno() { return 0; }; dialog_inputbox() { echo ""; }; get_hardware_summary() { :; }
     dialog_checklist() { shift; while [[ $# -gt 0 ]]; do [[ "$3" != on ]] || echo "$1"; shift 3; done; }

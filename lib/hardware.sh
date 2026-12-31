@@ -989,11 +989,12 @@ deserialize_detected_oses() {
 
 # --- Full Detection ---
 
-# settle_hw_tools — Tools for the hardware of this machine: chosen, or not there at all
+# settle_hw_tools — Tools for the hardware of this machine
 #
 # Hardware that is here and nobody has said "no" to gets its tool, as the packages screen
-# proposes: jumping to the summary with a preset does not go through that screen. For
-# hardware that is not here there is no answer: a "no" would be taken for one later.
+# proposes: jumping to the summary with a preset does not go through that screen. A "yes"
+# for hardware that is not here is dropped. A "no" stays: somebody has said it, and a
+# reader can be plugged in later.
 settle_hw_tools() {
     local pair detected tool
     for pair in "${HW_TOOLS[@]}"; do
@@ -1001,7 +1002,7 @@ settle_hw_tools() {
         if [[ "${!detected:-0}" == "1" ]]; then
             printf -v "${tool}" '%s' "${!tool:-yes}"
             export "${tool?}"
-        else
+        elif [[ "${!tool:-}" != "no" ]]; then
             unset "${tool}"
         fi
     done
