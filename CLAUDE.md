@@ -473,6 +473,9 @@ cofa dalej, inaczej Wstecz się od niego odbija.
   sprawdzeniu, że repo odpowiada**: martwy wpis w `/etc/xbps.d/` sypie błędem przy każdym
   `xbps-install -S`, a osierocony pakiet blokuje aktualizację całego systemu przy podbiciu
   soname (XBPS jest all-or-nothing).
+- **`-y` nie przyjmuje klucza nowego repozytorium:** xbps i tak pyta, a bez odpowiedzi odrzuca potem każdy pakiet
+  („RSA signature is not valid”). Klucz publiczny jest więc w `data/hyprland-repo-key.plist`, a instalator nigdy nie
+  odpowiada „y”: repozytorium z innym kluczem nie zostaje dodane. Zmiana klucza u źródła = nowy plik i `_HYPRLAND_REPO_KEY`.
 - **`rxelelo.github.io/noctalia-void-repo` jest martwe (404)** — kod je teraz kasuje,
   a nie zapisuje. Noctalia nie ma pakietu dla Void: instalowany jest `quickshell`
   (oficjalne repo) + kompozytor, sam shell → `POST-INSTALL-NOCTALIA.txt`.

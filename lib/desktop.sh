@@ -457,6 +457,11 @@ install_hyprland_ecosystem() {
 # subsequent `xbps-install -S`, and an orphaned package from a dead repo can
 # block the whole system update once Void bumps a soname (xbps transactions are
 # all-or-nothing). So the entry is only kept when the repo actually answers.
+#
+# Its public key comes with the installer. xbps would ask whether to take it, and -y is
+# no answer to that: with nobody at the keyboard every package was refused later. Nothing
+# here ever says yes, so a repository signed with another key is not added.
+_HYPRLAND_REPO_KEY="87:5b:3a:ce:d7:92:67:ef:db:76:1b:19:14:41:c0:79"
 _setup_hyprland_repo() {
     local repo_url="https://mirror.black-hole.dev/$(xbps-uhelper arch 2>/dev/null || echo x86_64)"
     local conf="/etc/xbps.d/20-blackhole.conf"
@@ -473,11 +478,15 @@ _setup_hyprland_repo() {
         return 0
     fi
 
+    mkdir -p /var/db/xbps/keys
+    cp "${DATA_DIR}/hyprland-repo-key.plist" "/var/db/xbps/keys/${_HYPRLAND_REPO_KEY}.plist"
+    if ! xbps-install -S -i -R "${repo_url}" </dev/null >> "${LOG_FILE}" 2>&1; then
+        ewarn "${repo_url} does not answer or is signed with another key. Not added, its packages will be skipped"
+        return 0
+    fi
+
     einfo "Adding Hyprland third-party repository: ${repo_url}"
     echo "repository=${repo_url}" > "${conf}"
-
-    # -y accepts the repo's RSA key non-interactively; without it xbps waits
-    # for a keypress that nobody can answer inside the progress screen.
     try "Syncing third-party repository" xbps-install -Sy
 }
 
