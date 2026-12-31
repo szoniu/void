@@ -424,8 +424,12 @@ install_hyprland_ecosystem() {
     fi
     einfo "Installing Hyprland ecosystem..."
 
-    local why="its repository answers, but the package could not be installed"
-    _setup_hyprland_repo || why="its third-party repository was not available"
+    local why="its repository answers, but the package could not be installed" later="xbps-install -S hyprland"
+    if ! _setup_hyprland_repo; then
+        why="its third-party repository was not available"
+        # The official one has no hyprland, so without this entry the command cannot work
+        later="echo repository=$(_hyprland_repo_url) > /etc/xbps.d/20-blackhole.conf; ${later}"
+    fi
 
     # Packages that only exist in the third-party repo. hyprland-guiutils carries
     # the dialogs Hyprland itself opens (hyprland-dialog, update screen).
@@ -444,9 +448,9 @@ install_hyprland_ecosystem() {
 
     if [[ ! -x "${SESSION_ROOT:-}/usr/bin/Hyprland" ]]; then
         ewarn "Hyprland itself did not install: ${why}."
-        ewarn "The rest of the Wayland tools are installed; try again later: xbps-install -S hyprland"
+        ewarn "The rest of the Wayland tools are installed; try again later, as root: ${later}"
         { printf '%s\t%s\t%s\n' "$(date '+%F %T')" "Hyprland (${why})" \
-            "xbps-install -S hyprland" >> "${SKIPPED_LOG}"; } 2>/dev/null || true
+            "${later}" >> "${SKIPPED_LOG}"; } 2>/dev/null || true
     fi
 
     if [[ -x "${SESSION_ROOT:-}/usr/bin/start-hyprland" ]]; then _hyprland_write_default_config; fi
@@ -572,11 +576,13 @@ WAYBAREOF
 # Its public key comes with the installer. xbps would ask whether to take it, and -y is
 # no answer to that: with nobody at the keyboard every package was refused later. Nothing
 # here ever says yes, so a repository signed with another key is not added.
+_hyprland_repo_url() { echo "https://mirror.black-hole.dev/$(xbps-uhelper arch 2>/dev/null || echo x86_64)"; }
 _HYPRLAND_REPO_KEY="87:5b:3a:ce:d7:92:67:ef:db:76:1b:19:14:41:c0:79"
 # Returns 1 when it was not added now: install_hyprland_ecosystem says then what failed.
 # An entry of an earlier try may be there all the same.
 _setup_hyprland_repo() {
-    local repo_url="https://mirror.black-hole.dev/$(xbps-uhelper arch 2>/dev/null || echo x86_64)"
+    local repo_url
+    repo_url=$(_hyprland_repo_url)
     local conf="/etc/xbps.d/20-blackhole.conf"
 
     mkdir -p /etc/xbps.d

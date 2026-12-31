@@ -487,10 +487,10 @@ echo "=== Hyprland się nie zainstalował: co zawiodło (void#32) ==="
 _bez_hyprlanda() {
     ( W=$(mktemp -d); trap 'rm -rf "${W}"' EXIT; export SKIPPED_LOG="${W}/pominiete" SESSION_ROOT="${W}/system" LOG_FILE="${W}/log" ENABLE_HYPRLAND=yes; ODP="$1"
       _setup_hyprland_repo() { return "${ODP}"; }; xbps-install() { return 2; }; _hyprland_write_session_file() { :; }; _hyprland_write_default_config() { :; }
-      install_hyprland_ecosystem >/dev/null 2>"${W}/ekran"; cut -f2 "${SKIPPED_LOG}"; grep -c 'may be down' "${W}/ekran" || true ) | paste -sd'|' -
+      install_hyprland_ecosystem >/dev/null 2>"${W}/ekran"; cut -f2,3 "${SKIPPED_LOG}" | tr '\t' '~'; grep -c 'may be down' "${W}/ekran" || true ) | paste -sd'|' -
 }
-assert_eq "repozytorium nie odpowiada: tak jest napisane" "Hyprland (its third-party repository was not available)|0" "$(_bez_hyprlanda 1)"
-assert_eq "repozytorium działa, a pakiet nie wszedł: to nie wina repozytorium" "Hyprland (its repository answers, but the package could not be installed)|0" "$(_bez_hyprlanda 0)"
+assert_eq "repozytorium nie odpowiada: tak jest napisane" "Hyprland (its third-party repository was not available)~echo repository=https://mirror.black-hole.dev/$(xbps-uhelper arch 2>/dev/null || echo x86_64) > /etc/xbps.d/20-blackhole.conf; xbps-install -S hyprland|0" "$(_bez_hyprlanda 1)"
+assert_eq "repozytorium działa, a pakiet nie wszedł: to nie wina repozytorium" "Hyprland (its repository answers, but the package could not be installed)~xbps-install -S hyprland|0" "$(_bez_hyprlanda 0)"
 # Prawdziwa funkcja: martwe repozytorium to kod 1, ale instalacja idzie dalej
 assert_eq "martwe repozytorium: kod mówi, że go nie dodano" "1" "$( ( curl() { return 22; }; mkdir() { :; }; rm() { :; }; rc=0; _setup_hyprland_repo >/dev/null 2>&1 || rc=$?; echo "${rc}" ) )"
 
