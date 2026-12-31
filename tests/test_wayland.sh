@@ -285,6 +285,14 @@ assert_eq "konto, które już jest, dostaje oba pliki" "hypr/hyprland.lua waybar
 assert_eq "własna konfiguracja z zachowanego @home zostaje" "hypr/hyprland.lua=moja waybar/config.jsonc=moj" \
     "$(_hypr_home .config/hypr/hyprland.lua moja .config/waybar/config.jsonc moj)"
 assert_eq "…także w starym pliku: nasz .lua by go przesłonił" "hypr/hyprland.conf=stara waybar/config.jsonc" "$(_hypr_home .config/hypr/hyprland.conf stara)"
+# ~/.config/hypr bywa dowiązaniem do repozytorium z ustawieniami: root pisałby tam
+_hypr_link() {
+    ( W=$(mktemp -d); trap 'rm -rf "${W}"' EXIT; mkdir -p "${W}/home" "${W}/repo"; export SKEL_DIR="${W}/skel" USERNAME=jan
+      chown() { :; }; getent() { echo "jan:x:1000:1000::${W}/home:/bin/bash"; }
+      if [[ "$1" != .config ]]; then mkdir "${W}/home/.config"; fi; ln -s "${W}/repo" "${W}/home/$1"
+      _hyprland_write_default_config >/dev/null 2>&1; find "${W}/repo" -type f | wc -l | tr -d ' ' )
+}
+for _d in .config .config/hypr .config/waybar; do assert_eq "przez dowiązanie ${_d} nic nie jest zapisywane" "0" "$(_hypr_link "${_d}")"; done
 assert_eq "…i pasek pod drugą nazwą" "hypr/hyprland.lua waybar/config=moj" "$(_hypr_home .config/waybar/config moj)"
 _lua=$(KEYMAP=uk SHOW=.config/hypr/hyprland.lua _hypr_home)
 assert_eq "klawiatura w nazwie, którą zna xkb" "1" "$(grep -c '^ *kb_layout = "gb",$' <<< "${_lua}" || true)"

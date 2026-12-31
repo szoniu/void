@@ -535,12 +535,14 @@ HYPREOF
 WAYBAREOF
 
     # The account can be older than this installation (a kept @home): a configuration that
-    # is there stays, also under the name that ours would take over from
+    # is there stays, also under the name that ours would take over from. Through a link
+    # (settings kept in a repository) root would write somewhere else.
     if [[ -z "${USERNAME:-}" ]]; then return 0; fi
     local home file
     home=$(getent passwd "${USERNAME}" 2>/dev/null | cut -d: -f6) || true
     if [[ -z "${home}" || ! -d "${home}" ]]; then return 0; fi
     for file in hypr/hyprland.lua waybar/config.jsonc; do
+        if [[ -L "${home}/.config" || -L "${home}/.config/${file%/*}" || -L "${home}/.config/${file}" ]]; then continue; fi
         if [[ -e "${home}/.config/${file}" || -e "${home}/.config/hypr/hyprland.conf" && "${file}" == hypr/* ||
               -e "${home}/.config/waybar/config" && "${file}" == waybar/* ]]; then continue; fi
         _user_config_dir "${home}" ".config/${file%/*}"
