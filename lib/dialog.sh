@@ -68,9 +68,9 @@ _GUM_TTY_BEFORE=""
 # of a window: put the terminal back the way it was found
 restore_terminal() {
     if [[ -n "${_GUM_TTY_BEFORE:-}" ]]; then
-        stty "${_GUM_TTY_BEFORE}" </dev/tty 2>/dev/null || true
+        stty "${_GUM_TTY_BEFORE}" 2>/dev/null </dev/tty || true
     else
-        stty echo icrnl </dev/tty 2>/dev/null || true
+        stty echo icrnl 2>/dev/null </dev/tty || true
     fi
 }
 
@@ -91,9 +91,9 @@ _setup_gum_theme() {
     # Once: init_dialog runs again when --resume ends in the wizard, and what it
     # would find then is the terminal without echo.
     if [[ -z "${_GUM_TTY_BEFORE}" ]]; then
-        _GUM_TTY_BEFORE=$(stty -g </dev/tty 2>/dev/null) || _GUM_TTY_BEFORE=""
+        _GUM_TTY_BEFORE=$(stty -g 2>/dev/null </dev/tty) || _GUM_TTY_BEFORE=""
     fi
-    stty -echo </dev/tty 2>/dev/null || true
+    stty -echo 2>/dev/null </dev/tty || true
 
     # Accent: cyan (6), text: white (7), bg: default terminal
     export GUM_CHOOSE_CURSOR_FOREGROUND="6"
@@ -184,7 +184,7 @@ _gum_drain_tty() (
         sleep 0.15
         dd if=/dev/tty of=/dev/null bs=4096 count=100 iflag=nonblock 2>/dev/null || true
     done
-    while read -t 0.1 -rsn 1 _ </dev/tty 2>/dev/null; do :; done
+    while read -t 0.1 -rsn 1 _ 2>/dev/null </dev/tty; do :; done
 )
 
 # An answer given sooner than this (ms) after gum had started was not an answer to
@@ -206,14 +206,14 @@ _GUM_NO_ANSWER=125
 _gum_ask() {
     local input="$1"; shift
     local before answer="" rc took t0 attempt start
-    before=$(stty -g </dev/tty 2>/dev/null) || before=""
+    before=$(stty -g 2>/dev/null </dev/tty) || before=""
     # How long gum takes to start on this machine now, but no more than a second
     t0=$(_gum_time_ms)
     gum --version </dev/null &>/dev/null || true
     start=$(( $(_gum_time_ms) - t0 ))
     if [[ ${start} -gt 1000 || ${start} -lt 0 ]]; then start=1000; fi
     for attempt in 1 2 3; do
-        stty -icrnl </dev/tty 2>/dev/null || true
+        stty -icrnl 2>/dev/null </dev/tty || true
         _gum_drain_tty
         t0=$(_gum_time_ms)
         rc=0
@@ -226,9 +226,9 @@ _gum_ask() {
         # The clock was set back while the window was open: no way to tell
         if [[ ${took} -lt 0 ]]; then took=$(( start + _GUM_TOO_FAST_MS + 1 )); fi
         if [[ -n "${before}" ]]; then
-            stty "${before}" </dev/tty 2>/dev/null || true
+            stty "${before}" 2>/dev/null </dev/tty || true
         else
-            stty icrnl </dev/tty 2>/dev/null || true
+            stty icrnl 2>/dev/null </dev/tty || true
         fi
         # Closed at once: a phantom ESC from a terminal response. Answered at once:
         # a key meant for the previous window. Show it again.
@@ -250,7 +250,7 @@ _gum_ask() {
 # terminal was left without echo then. The same goes for _gum_drain_tty.
 _gum_read_key() {
     local key="" rc=0
-    IFS= read -rsn"${1:-1}" ${2:+-t "$2"} key </dev/tty 2>/dev/null || rc=1
+    IFS= read -rsn"${1:-1}" ${2:+-t "$2"} key 2>/dev/null </dev/tty || rc=1
     printf '%s' "${key}"
     return "${rc}"
 }
@@ -285,10 +285,19 @@ _gum_style_box() {
 
 # --- Primitives ---
 
+# _nobody_to_see <title> <text> — Is there no terminal to draw a window on? Then it is printed.
+# gum draws on /dev/tty: without one the window ended the installation, although
+# --non-interactive says that nobody is there.
+_nobody_to_see() {
+    if has_terminal; then return 1; fi
+    printf '%s\n%s\n' "$1" "$2"
+}
+
 # dialog_infobox — Display a message without waiting for input (returns immediately)
 dialog_infobox() {
     local title text
     title=$(screen_text "$1"); text=$(screen_text "$2")
+    if _nobody_to_see "${title}" "${text}"; then return 0; fi
     if [[ "${DIALOG_CMD}" == "gum" ]]; then
         printf '\033[H\033[2J' >/dev/tty
         _gum_backtitle
@@ -305,6 +314,7 @@ dialog_infobox() {
 dialog_msgbox() {
     local title text
     title=$(screen_text "$1"); text=$(screen_text "$2")
+    if _nobody_to_see "${title}" "${text}"; then return 0; fi
     if [[ "${DIALOG_CMD}" == "gum" ]]; then
         printf '\033[H\033[2J' >/dev/tty
         _gum_backtitle
@@ -361,7 +371,7 @@ dialog_yesno() {
         if [[ ${_gum_rc} -eq ${_GUM_NO_ANSWER} ]]; then
             # All retries exhausted by phantom ESC — fallback to plain prompt
             _gum_drain_tty
-            stty echo </dev/tty 2>/dev/null || true
+            stty echo 2>/dev/null </dev/tty || true
             # Enter is the default and Esc goes back, as in the window. Both used to mean
             # "no", which turned the encryption of the disk off (void#56).
             local _key="" _seq _answer=""
@@ -382,7 +392,7 @@ dialog_yesno() {
                            if [[ -z "${_seq}" ]]; then _answer=128; fi ;;
                 esac
             done
-            stty -echo </dev/tty 2>/dev/null || true
+            stty -echo 2>/dev/null </dev/tty || true
             return "${_answer}"
         fi
         # ESC/Ctrl+C/abort → return 128 (distinguishable from No=1)
@@ -420,15 +430,15 @@ dialog_inputbox() {
         if [[ ${_gum_rc} -eq ${_GUM_NO_ANSWER} ]]; then
             # All retries exhausted by phantom ESC — fallback to plain read
             _gum_drain_tty
-            stty echo </dev/tty 2>/dev/null || true
+            stty echo 2>/dev/null </dev/tty || true
             if [[ -n "${default}" ]]; then
                 printf '  [%s]: ' "${default}" >/dev/tty
             else
                 printf '  > ' >/dev/tty
             fi
-            if ! IFS= read -r result </dev/tty && [[ -z "${result}" ]]; then stty -echo </dev/tty 2>/dev/null || true; return 1; fi
+            if ! IFS= read -r result </dev/tty && [[ -z "${result}" ]]; then stty -echo 2>/dev/null </dev/tty || true; return 1; fi
             [[ -z "${result}" ]] && result="${default}"
-            stty -echo </dev/tty 2>/dev/null || true
+            stty -echo 2>/dev/null </dev/tty || true
         elif [[ ${_gum_rc} -ne 0 ]]; then
             return ${_gum_rc}
         fi
@@ -531,7 +541,7 @@ dialog_menu() {
         if [[ ${_gum_rc} -eq ${_GUM_NO_ANSWER} ]]; then
             # All retries exhausted — fallback to numbered list
             _gum_drain_tty
-            stty echo </dev/tty 2>/dev/null || true
+            stty echo 2>/dev/null </dev/tty || true
             local k
             for (( k=0; k<${#gum_lines[@]}; k++ )); do
                 printf '  %d) %s\n' "$(( k + 1 ))" "${gum_lines[k]}" >/dev/tty
@@ -540,12 +550,12 @@ dialog_menu() {
             while true; do
                 printf '  Select [1-%d]: ' "${#gum_lines[@]}" >/dev/tty
                 # The terminal is gone (a connection lost): the question would be asked for ever
-                if ! read -r _pick </dev/tty && [[ -z "${_pick}" ]]; then stty -echo </dev/tty 2>/dev/null || true; return 1; fi
+                if ! read -r _pick </dev/tty && [[ -z "${_pick}" ]]; then stty -echo 2>/dev/null </dev/tty || true; return 1; fi
                 if [[ "${_pick}" =~ ^[0-9]+$ ]] && (( _pick >= 1 && _pick <= ${#gum_lines[@]} )); then
                     break
                 fi
             done
-            stty -echo </dev/tty 2>/dev/null || true
+            stty -echo 2>/dev/null </dev/tty || true
             echo "${gum_tags[$(( _pick - 1 ))]}"
             return 0
         fi
@@ -623,7 +633,7 @@ dialog_radiolist() {
         if [[ ${_gum_rc} -eq ${_GUM_NO_ANSWER} ]]; then
             # All retries exhausted — fallback to numbered list
             _gum_drain_tty
-            stty echo </dev/tty 2>/dev/null || true
+            stty echo 2>/dev/null </dev/tty || true
             local k
             for (( k=0; k<${#gum_lines[@]}; k++ )); do
                 printf '  %d) %s\n' "$(( k + 1 ))" "${gum_lines[k]}" >/dev/tty
@@ -632,12 +642,12 @@ dialog_radiolist() {
             while true; do
                 printf '  Select [1-%d]: ' "${#gum_lines[@]}" >/dev/tty
                 # The terminal is gone (a connection lost): the question would be asked for ever
-                if ! read -r _pick </dev/tty && [[ -z "${_pick}" ]]; then stty -echo </dev/tty 2>/dev/null || true; return 1; fi
+                if ! read -r _pick </dev/tty && [[ -z "${_pick}" ]]; then stty -echo 2>/dev/null </dev/tty || true; return 1; fi
                 if [[ "${_pick}" =~ ^[0-9]+$ ]] && (( _pick >= 1 && _pick <= ${#gum_lines[@]} )); then
                     break
                 fi
             done
-            stty -echo </dev/tty 2>/dev/null || true
+            stty -echo 2>/dev/null </dev/tty || true
             echo "${gum_tags[$(( _pick - 1 ))]}"
             return 0
         fi
@@ -722,7 +732,7 @@ dialog_checklist() {
         if [[ ${_gum_rc} -eq ${_GUM_NO_ANSWER} ]]; then
             # All retries exhausted — fallback to numbered multi-select list
             _gum_drain_tty
-            stty echo </dev/tty 2>/dev/null || true
+            stty echo 2>/dev/null </dev/tty || true
             local k
             for (( k=0; k<${#gum_lines[@]}; k++ )); do
                 local _mark=" "
@@ -735,7 +745,7 @@ dialog_checklist() {
             printf '  Enter numbers (comma/space-separated), or Enter for defaults: ' >/dev/tty
             local _picks=""
             # No terminal is no consent to the defaults
-            if ! read -r _picks </dev/tty && [[ -z "${_picks}" ]]; then stty -echo </dev/tty 2>/dev/null || true; return 1; fi
+            if ! read -r _picks </dev/tty && [[ -z "${_picks}" ]]; then stty -echo 2>/dev/null </dev/tty || true; return 1; fi
             local -a selected_tags=()
             if [[ -z "${_picks}" ]]; then
                 # Use defaults (preselected)
@@ -754,7 +764,7 @@ dialog_checklist() {
                     fi
                 done
             fi
-            stty -echo </dev/tty 2>/dev/null || true
+            stty -echo 2>/dev/null </dev/tty || true
             echo "${selected_tags[*]}"
             return 0
         fi

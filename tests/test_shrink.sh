@@ -320,6 +320,17 @@ assert_eq "the list to install on names the label as a label" \
     'list: /dev/vda2|8G ext4 "obcy"|/dev/vda3|9G "ntfs"|/dev/vda4|2G btrfs "my old data"|/dev/vda5|1G|' "$(grep '^list:' "${LABEL_OUT}" || true)"
 rm -f "${LABEL_OUT}"
 
+# lsblk calls an open container by its name alone, and /dev/<name> is not there: chosen, it
+# failed after the wizard. PATH is what it is called.
+assert_eq "an open container is on the list under the name it has" "/dev/vda2|20G crypto_LUKS|/dev/mapper/stary|20G ext4 \"dane\"|" "$(
+    source "${SCRIPT_DIR}/lib/hardware.sh"; source "${SCRIPT_DIR}/tui/disk_select.sh"; declare -gA DETECTED_OSES=(); _opaque_contents() { :; }
+    lsblk() {
+        local path=""; if [[ "$*" == *PATH* ]]; then path=yes; fi
+        _row() { printf 'NAME="%s" SIZE="%s" FSTYPE="%s" LABEL="%s"%s\n' "$2" "$3" "$4" "$5" "${path:+ PATH=\"$1\"}"; }
+        _row /dev/vda vda 40G "" ""; _row /dev/vda1 vda1 1G vfat ""; _row /dev/vda2 vda2 20G crypto_LUKS ""; _row /dev/mapper/stary stary 20G ext4 dane
+    }
+    _get_partition_info_for_dialog /dev/vda /dev/vda1; printf '%s|' "${part_items[@]}" )"
+
 echo ""
 echo "=== Results ==="
 echo "Passed: ${PASS}"

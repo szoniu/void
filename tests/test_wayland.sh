@@ -12,7 +12,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 export _VOID_INSTALLER=1
 export LIB_DIR="${SCRIPT_DIR}/lib"
 export DATA_DIR="${SCRIPT_DIR}/data"
-export LOG_FILE="/tmp/void-test-wayland.log"
+TEST_LOG_DIR="$(mktemp -d)"; trap 'rm -rf "${TEST_LOG_DIR}"' EXIT
+export LOG_FILE="${TEST_LOG_DIR}/test.log"
 export DRY_RUN=1
 export NON_INTERACTIVE=1
 : > "${LOG_FILE}"
