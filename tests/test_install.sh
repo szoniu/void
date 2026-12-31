@@ -87,6 +87,18 @@ out=$(CONFIG_ON_TARGET="${T}/target.conf" _installer 'checkpoint_reached() { [[ 
     rootfs_remove_tarball() { :; }; system_finalize() { :; }; checkpoint_set() { [[ -e "${CONFIG_ON_TARGET}" ]] && echo "SET $1 with config"; }; _do_chroot_phases')
 assert_contains "the config with its password hashes goes after the last checkpoint" "SET finalize with config" "${out}"
 assert_eq "…but it does go" "no" "$([[ -e "${T}/target.conf" ]] && echo yes || echo no)"
+# The chroot runs from a copy of the installer, and its config is in there: a second set of
+# password hashes, and whatever presets the copied directory had
+# _copy <directory the installer runs from> — what is left of the copy after the last phase
+_copy() {
+    mkdir -p "${T}/copy/presets" "${T}/repo"; touch "${T}/copy/my.conf" "${T}/copy/presets/old.conf" "${T}/repo/my.conf"
+    CHROOT_INSTALLER_DIR="${T}/copy" CONFIG_ON_TARGET="${T}/target.conf" _installer 'checkpoint_reached() { [[ "$1" != finalize ]]; }; maybe_exec() { :; }; xbps_repair_interrupted() { :; }
+        rootfs_remove_tarball() { :; }; system_finalize() { :; }; checkpoint_set() { [[ -e "${CHROOT_INSTALLER_DIR}/my.conf" ]] && echo "SET with copy"; }; SCRIPT_DIR="'"$1"'"; _do_chroot_phases' | grep -o 'SET with copy' || true
+    if [[ -e "${T}/copy" ]]; then echo "copy left"; fi
+    if [[ ! -e "${T}/repo/my.conf" ]]; then echo "repository deleted"; fi
+}
+assert_eq "so does the copy it runs from" "SET with copy" "$(_copy "${T}/copy" | paste -sd' ' -)"
+assert_eq "run from anywhere else, it deletes nothing" "SET with copy copy left" "$(_copy "${T}/repo" | paste -sd' ' -)"
 # _inner <reached checkpoints> — the real chroot phases up to the kernel
 _inner() {
     _installer "xbps_update() { echo UPDATE; }; xbps_repair_interrupted() { echo REPAIR; }; rootfs_remove_tarball() { echo TARBALL; }

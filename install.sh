@@ -474,6 +474,9 @@ _do_chroot_phases() {
         # Only now: `finalize` says that this system is finished. The config carries
         # password hashes, the checkpoints stay and are hidden by the tmpfs on /tmp.
         rm -f "${CONFIG_ON_TARGET}"
+        # The copy of the installer this runs from has them in its config as well, and under
+        # the tmpfs on /tmp nobody would ever see that it is still there
+        if [[ "${SCRIPT_DIR}" == "${CHROOT_INSTALLER_DIR:?}" ]]; then rm -rf "${CHROOT_INSTALLER_DIR}"; fi
     else
         einfo "Skipping finalization (checkpoint reached)"
     fi
