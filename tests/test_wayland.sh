@@ -252,6 +252,7 @@ hypr_out=$(
     SESSION_ROOT="${hroot}"
     _setup_hyprland_repo() { echo "repo-blackhole"; }
     xbps-install() { printf 'xbps-install %s\n' "$*"; }
+    export SKEL_DIR="${hroot}/skel"; unset USERNAME
     install_hyprland_ecosystem 2>&1
 )
 repo_line=$(grep -nx 'repo-blackhole' <<< "${hypr_out}" | head -1 | cut -d: -f1)
@@ -262,9 +263,34 @@ for pkg in hyprland hyprpaper hypridle hyprlock hyprland-guiutils xdg-desktop-po
 done
 assert_false "Hyprland: bez nazwy 'Hyprland' (w repo to tylko cmd:Hyprland)" \
     grep -qx 'xbps-install -y Hyprland' <<< "${hypr_out}"
+assert_true "Hyprland: terminal pod SUPER+Return" grep -qx 'xbps-install -y foot' <<< "${hypr_out}"
 assert_true "instalacja Hyprlanda zapisuje hyprland-dbus.desktop" \
     test -f "${hroot}/usr/share/wayland-sessions/hyprland-dbus.desktop"
+assert_eq "…i konfigurację dla nowych kont" "hypr/hyprland.lua waybar/config.jsonc" "$(cd "${hroot}/skel/.config" && find . -type f | sed 's|^\./||' | sort | paste -sd' ' -)"
 rm -rf "${hroot}"
+
+echo "=== Hyprland: nasza konfiguracja ==="
+# _hypr_home <plik zastany w domu, treść>... — prawdziwa funkcja; pliki w domu konta po niej
+_hypr_home() {
+    (
+        W=$(mktemp -d); trap 'rm -rf "${W}"' EXIT; mkdir "${W}/home"; export SKEL_DIR="${W}/skel" USERNAME=jan
+        while [[ $# -gt 0 ]]; do mkdir -p "$(dirname "${W}/home/$1")"; echo "$2" > "${W}/home/$1"; shift 2; done
+        chown() { echo "$*" >> "${W}/chown"; }; getent() { echo "jan:x:1000:1000::${W}/home:/bin/bash"; }
+        _hyprland_write_default_config >/dev/null 2>&1; cd "${W}/home"
+        if [[ -n "${SHOW:-}" ]]; then cat "${SHOW}"; return; fi
+        find . -type f | sort | while read -r f; do if cmp -s "${f}" "${W}/skel/${f}"; then echo "${f#./.config/}"; else echo "${f#./.config/}=$(<"${f}")"; fi; done | paste -sd' ' -
+    )
+}
+assert_eq "konto, które już jest, dostaje oba pliki" "hypr/hyprland.lua waybar/config.jsonc" "$(_hypr_home)"
+assert_eq "własna konfiguracja z zachowanego @home zostaje" "hypr/hyprland.lua=moja waybar/config.jsonc=moj" \
+    "$(_hypr_home .config/hypr/hyprland.lua moja .config/waybar/config.jsonc moj)"
+assert_eq "…także w starym pliku: nasz .lua by go przesłonił" "hypr/hyprland.conf=stara waybar/config.jsonc" "$(_hypr_home .config/hypr/hyprland.conf stara)"
+assert_eq "…i pasek pod drugą nazwą" "hypr/hyprland.lua waybar/config=moj" "$(_hypr_home .config/waybar/config moj)"
+_lua=$(KEYMAP=uk SHOW=.config/hypr/hyprland.lua _hypr_home)
+assert_eq "klawiatura w nazwie, którą zna xkb" "1" "$(grep -c '^ *kb_layout = "gb",$' <<< "${_lua}" || true)"
+for _k in 'exec_cmd("waybar") end' 'exec_cmd("mako") end' '" + SPACE", hl.dsp.exec_cmd("wofi --show drun")' '" + Return", hl.dsp.exec_cmd("foot")' 'pipewire & sleep 1; wireplumber &' 'grim -g \"$(slurp)\" - | wl-copy'; do
+    assert_eq "jest: ${_k}" "1" "$(grep -cF "${_k}" <<< "${_lua}" || true)"
+done
 
 nroot=$(mktemp -d)
 mkdir -p "${nroot}/usr/bin" && printf '#!/bin/sh\n' > "${nroot}/usr/bin/start-hyprland" && chmod 755 "${nroot}/usr/bin/start-hyprland"
