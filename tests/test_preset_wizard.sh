@@ -618,6 +618,24 @@ printf 'GRUB_TIMEOUT=5\n' > "${_gd}"
 _grub_add_btrfs_rootflags "${_gd}"
 assert_eq "plik bez GRUB_CMDLINE_LINUX" "rootflags=subvol=@" "$(_cmdline "${_gd}")"
 
+echo "=== GRUB: sesja uśpiona przez inny system zostaje na swoim dysku ==="
+# _grub_params — GRUB_CMDLINE_LINUX zapisany prawdziwą funkcją
+_grub_params() {
+    (
+        eval "$(declare -f _configure_grub | sed "s|/etc/default/grub|${TEST_TMPDIR}/grub-start|g")"
+        ROOT_PARTITION=/dev/x2; get_uuid() { echo aaaa; }; get_partuuid() { if [[ "$1" == /dev/x3 ]]; then echo cccc-03; fi; }
+        luks_grub_cmdline() { echo "rd.luks.uuid=bbbb"; }
+        _configure_grub >/dev/null 2>&1; _cmdline "${TEST_TMPDIR}/grub-start"
+    )
+}
+for _s in zram file none ""; do
+    assert_eq "wymiana '${_s}': start nie szuka żadnej uśpionej sesji" "noresume" "$(SWAP_TYPE="${_s}" SWAP_PARTITION="" LUKS_ENABLED=no _grub_params)"
+done
+assert_eq "własna partycja wymiany: szuka tylko na niej" "resume=PARTUUID=cccc-03" "$(SWAP_TYPE=partition SWAP_PARTITION=/dev/x3 LUKS_ENABLED=no _grub_params)"
+assert_eq "partycja bez PARTUUID: lepiej nie szukać wcale" "noresume" "$(SWAP_TYPE=partition SWAP_PARTITION=/dev/x9 LUKS_ENABLED=no _grub_params)"
+assert_eq "partycja z wcześniejszego wyboru, wymiana już inna" "noresume" "$(SWAP_TYPE=zram SWAP_PARTITION=/dev/x3 LUKS_ENABLED=no _grub_params)"
+assert_eq "obok parametrów LUKS" "noresume rd.luks.uuid=bbbb" "$(SWAP_TYPE=zram LUKS_ENABLED=yes _grub_params)"
+
 echo ""
 echo "=== Results ==="
 echo "Passed: ${PASS}"
