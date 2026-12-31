@@ -1005,7 +1005,7 @@ Nothing to install, no membership in the `kvm` group. `VM_DIR`, `VM_NAME` and `S
   `swsuspend` on any disk, and the kernel wipes the mark of an image it cannot use, so one start of Void lost the session
   of a system on another disk (measured 31.12.2026). `_configure_grub` writes `resume=PARTUUID=` with our own swap partition
   or `noresume`. Bare `noresume` everywhere would take away the hibernation of Void itself, which works with such a
-  partition. The live medium has neither: starting it is enough to lose the session, the installer cannot help.
+  partition. One shared with another system loses its session anyway, `swapon` rewrites the mark. The live medium has neither: starting it is enough to lose the session, the installer cannot help.
 - **"Blank" is an answer, not a missing one**: `_device_content` reads the device and asks `blkid -p`, where 2 means nothing
   found and 8 means unclear. `blkid -s TYPE` alone says nothing for a disk with a partition table, and `mkswap` ruined it.
 - **The new partition takes the whole free area unless `ROOT_SIZE_MIB` says less** (void#30): asked in `_root_size_prompt`, Enter
