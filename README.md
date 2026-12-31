@@ -161,6 +161,7 @@ Logi instalacji zostają na dysku: `/var/log/void-installer.log` (faza chroot),
 ./install.sh --resume
 
 # Dry-run — przechodzi cały flow BEZ dotykania dysków
+# (jako jedyny, poza --help, działa obok trwającej instalacji; log: /tmp/void-installer-dry-run.log)
 ./install.sh --dry-run
 ```
 
@@ -615,6 +616,7 @@ bash tests/test_untouched.sh     # Looking at other systems' partitions writes n
 bash tests/test_resume.sh        # Resume: skan, LUKS, nazwy dysków po restarcie
 bash tests/test_progress.sh      # Kiedy wolno partycjonować, a kiedy nigdy
 bash tests/test_install.sh       # install.sh: pułapki wyjścia, próba na sucho, argumenty chroota
+bash tests/test_second_run.sh    # Drugi instalator obok trwającego: odmowa, --help i --dry-run bez skutków
 bash tests/test_multiboot.sh     # Multi-boot OS detection + serialization
 bash tests/test_infer_config.sh  # Config inference from installed system
 ```
