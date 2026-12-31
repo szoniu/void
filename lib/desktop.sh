@@ -538,7 +538,7 @@ WAYBAREOF
     # is there stays, also under the name that ours would take over from. Through a link
     # (settings kept in a repository) root would write somewhere else.
     if [[ -z "${USERNAME:-}" ]]; then return 0; fi
-    local home file other
+    local home file other new
     home=$(getent passwd "${USERNAME}" 2>/dev/null | cut -d: -f6) || true
     if [[ -z "${home}" || ! -d "${home}" ]]; then return 0; fi
     for file in hypr/hyprland.lua waybar/config.jsonc; do
@@ -549,9 +549,10 @@ WAYBAREOF
         _user_config_dir "${home}" ".config/${file%/*}"
         # Under its name only when it is whole and the user's: a run after a power cut
         # would take half a file, or one of root's, for a configuration of their own
-        cp "${skel}/${file}" "${home}/.config/${file}.new"
-        chown "${USERNAME}:${USERNAME}" "${home}/.config/${file}.new"
-        mv -f "${home}/.config/${file}.new" "${home}/.config/${file}"
+        new=$(mktemp "${home}/.config/${file}.XXXXXX") || continue
+        cp "${skel}/${file}" "${new}"; chmod 644 "${new}"
+        chown -h "${USERNAME}:${USERNAME}" "${new}"
+        mv -f "${new}" "${home}/.config/${file}"
     done
 }
 

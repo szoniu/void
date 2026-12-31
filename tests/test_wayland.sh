@@ -294,8 +294,10 @@ assert_eq "pusty plik po przerwanej instalacji jest pisany od nowa" "hypr/hyprla
     "$(_hypr_empty=1 _hypr_home)"
 assert_eq "przerwane między zapisem a zmianą właściciela: pod właściwą nazwą nie ma nic cudzego" "" "$(
     W=$(mktemp -d); mkdir "${W}/home"; export SKEL_DIR="${W}/skel" USERNAME=jan; getent() { echo "jan:x:1000:1000::${W}/home:/bin/bash"; }
-    chown() { [[ "$2" != *hyprland.lua* ]] || exit 0; }; ( _hyprland_write_default_config >/dev/null 2>&1 ) || true
+    chown() { [[ "$*" != *hyprland.lua* ]] || exit 0; }; ( _hyprland_write_default_config >/dev/null 2>&1 ) || true
     find "${W}/home" -name hyprland.lua; rm -rf "${W}")"
+assert_eq "prawa pliku: do odczytu dla programów, nie 0600 po mktemp" "-rw-r--r--" "$(W=$(mktemp -d); mkdir "${W}/home"; export SKEL_DIR="${W}/skel" USERNAME=jan; getent() { echo "jan:x:1000:1000::${W}/home:/bin/bash"; }
+    chown() { :; }; _hyprland_write_default_config >/dev/null 2>&1; command ls -l "${W}/home/.config/hypr/hyprland.lua" | cut -c1-10; rm -rf "${W}")"
 assert_eq "…także w starym pliku: nasz .lua by go przesłonił" "hypr/hyprland.conf=stara waybar/config.jsonc" "$(_hypr_home .config/hypr/hyprland.conf stara)"
 # ~/.config/hypr bywa dowiązaniem do repozytorium z ustawieniami: root pisałby tam
 _hypr_link() {
@@ -307,7 +309,7 @@ _hypr_link() {
 for _d in .config .config/hypr .config/waybar .config/hypr/hyprland.conf .config/hypr/hyprland.lua; do assert_eq "dowiązanie ${_d}: nic przez nie ani obok" "$([[ "${_d}" == *waybar ]] && echo 1 || echo 0)" "$(_hypr_link "${_d}")"; done
 assert_eq "wszystko, co powstało, jest tego konta" ".config .config/hypr .config/hypr/hyprland.lua .config/waybar .config/waybar/config.jsonc" "$(
     W=$(mktemp -d); mkdir "${W}/home"; export SKEL_DIR="${W}/skel" USERNAME=jan; getent() { echo "jan:x:1000:1000::${W}/home:/bin/bash"; }
-    chown() { [[ "$1" != jan:jan ]] || { f="${2#"${W}/home/"}"; echo "${f%.new}" >> "${W}/chown"; }; }; _hyprland_write_default_config >/dev/null 2>&1; sort "${W}/chown" | paste -sd' ' -; rm -rf "${W}")"
+    chown() { [[ "$*" != *jan:jan* ]] || { f="${*: -1}"; f="${f#"${W}/home/"}"; [[ "$1" != -h ]] || f="${f%.*}"; echo "${f}" >> "${W}/chown"; }; }; _hyprland_write_default_config >/dev/null 2>&1; sort "${W}/chown" | paste -sd' ' -; rm -rf "${W}")"
 assert_eq "Retina: skala w cudzysłowie, inaczej w Lua to nil" "1" "$(APPLE_DETECTED=1 SHOW=.config/hypr/hyprland.lua _hypr_home | grep -c 'scale = "auto" })' || true)"
 assert_eq "…i pasek pod drugą nazwą" "hypr/hyprland.lua waybar/config=moj" "$(_hypr_home .config/waybar/config moj)"
 _lua=$(KEYMAP=uk SHOW=.config/hypr/hyprland.lua _hypr_home)
