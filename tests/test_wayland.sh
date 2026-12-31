@@ -289,10 +289,14 @@ assert_eq "…także w starym pliku: nasz .lua by go przesłonił" "hypr/hyprlan
 _hypr_link() {
     ( W=$(mktemp -d); trap 'rm -rf "${W}"' EXIT; mkdir -p "${W}/home" "${W}/repo"; export SKEL_DIR="${W}/skel" USERNAME=jan
       chown() { :; }; getent() { echo "jan:x:1000:1000::${W}/home:/bin/bash"; }
-      if [[ "$1" != .config ]]; then mkdir "${W}/home/.config"; fi; ln -s "${W}/repo" "${W}/home/$1"
-      _hyprland_write_default_config >/dev/null 2>&1; find "${W}/repo" -type f | wc -l | tr -d ' ' )
+      mkdir -p "$(dirname "${W}/home/$1")"; case "$1" in *.*/*.*) ln -s "${W}/repo/nie-ma" "${W}/home/$1" ;; *) ln -s "${W}/repo" "${W}/home/$1" ;; esac
+      _hyprland_write_default_config >/dev/null 2>&1; find "${W}/repo" "${W}/home/.config/hypr" -type f 2>/dev/null | grep -cv waybar || true )
 }
-for _d in .config .config/hypr .config/waybar; do assert_eq "przez dowiązanie ${_d} nic nie jest zapisywane" "0" "$(_hypr_link "${_d}")"; done
+for _d in .config .config/hypr .config/waybar .config/hypr/hyprland.conf .config/hypr/hyprland.lua; do assert_eq "dowiązanie ${_d}: nic przez nie ani obok" "$([[ "${_d}" == *waybar ]] && echo 1 || echo 0)" "$(_hypr_link "${_d}")"; done
+assert_eq "wszystko, co powstało, jest tego konta" ".config .config/hypr .config/hypr/hyprland.lua .config/waybar .config/waybar/config.jsonc" "$(
+    W=$(mktemp -d); mkdir "${W}/home"; export SKEL_DIR="${W}/skel" USERNAME=jan; getent() { echo "jan:x:1000:1000::${W}/home:/bin/bash"; }
+    chown() { [[ "$1" != jan:jan ]] || echo "${2#"${W}/home/"}" >> "${W}/chown"; }; _hyprland_write_default_config >/dev/null 2>&1; sort "${W}/chown" | paste -sd' ' -; rm -rf "${W}")"
+assert_eq "Retina: skala w cudzysłowie, inaczej w Lua to nil" "1" "$(APPLE_DETECTED=1 SHOW=.config/hypr/hyprland.lua _hypr_home | grep -c 'scale = "auto" })' || true)"
 assert_eq "…i pasek pod drugą nazwą" "hypr/hyprland.lua waybar/config=moj" "$(_hypr_home .config/waybar/config moj)"
 _lua=$(KEYMAP=uk SHOW=.config/hypr/hyprland.lua _hypr_home)
 assert_eq "klawiatura w nazwie, którą zna xkb" "1" "$(grep -c '^ *kb_layout = "gb",$' <<< "${_lua}" || true)"

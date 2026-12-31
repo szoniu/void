@@ -446,7 +446,7 @@ install_hyprland_ecosystem() {
         ewarn "The rest of the Wayland tools are installed; add a working repo later."
     fi
 
-    _hyprland_write_default_config
+    if [[ -x "${SESSION_ROOT:-}/usr/bin/start-hyprland" ]]; then _hyprland_write_default_config; fi
     _hyprland_write_session_file
 
     einfo "Hyprland ecosystem installed"
@@ -538,13 +538,14 @@ WAYBAREOF
     # is there stays, also under the name that ours would take over from. Through a link
     # (settings kept in a repository) root would write somewhere else.
     if [[ -z "${USERNAME:-}" ]]; then return 0; fi
-    local home file
+    local home file other
     home=$(getent passwd "${USERNAME}" 2>/dev/null | cut -d: -f6) || true
     if [[ -z "${home}" || ! -d "${home}" ]]; then return 0; fi
     for file in hypr/hyprland.lua waybar/config.jsonc; do
         if [[ -L "${home}/.config" || -L "${home}/.config/${file%/*}" || -L "${home}/.config/${file}" ]]; then continue; fi
-        if [[ -e "${home}/.config/${file}" || -e "${home}/.config/hypr/hyprland.conf" && "${file}" == hypr/* ||
-              -e "${home}/.config/waybar/config" && "${file}" == waybar/* ]]; then continue; fi
+        # -L as well: a link that leads nowhere in here can be fine in the running system
+        other="hypr/hyprland.conf"; if [[ "${file}" == waybar/* ]]; then other="waybar/config"; fi
+        if [[ -e "${home}/.config/${file}" || -e "${home}/.config/${other}" || -L "${home}/.config/${other}" ]]; then continue; fi
         _user_config_dir "${home}" ".config/${file%/*}"
         cp "${skel}/${file}" "${home}/.config/${file}"
         chown "${USERNAME}:${USERNAME}" "${home}/.config/${file}"
