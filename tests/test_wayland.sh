@@ -347,12 +347,12 @@ _repo_hyprlanda() {
 }
 _url="https://mirror.black-hole.dev/x86_64"
 assert_eq "klucz ten co w instalatorze: wpis i synchronizacja" "0 repository=${_url} -S -i -R ${_url},-Sy" "$(_repo_hyprlanda "${_HYPRLAND_REPO_KEY}")"
-assert_eq "nowe repozytorium podpisane innym kluczem: bez wpisu i bez zgody" "0 bez-wpisu -S -i -R ${_url}" "$(OLD="" _repo_hyprlanda "00:11:22:33")"
+assert_eq "nowe repozytorium podpisane innym kluczem: bez wpisu i bez zgody" "1 bez-wpisu -S -i -R ${_url}" "$(OLD="" _repo_hyprlanda "00:11:22:33")"
 # Wpis powstaje dopiero po udanej próbie, więc był dobry: chwilowa awaria nie może zostawić
 # zainstalowanych pakietów bez ich repozytorium
-assert_eq "wpis z udanego podejścia przeżywa nieudaną próbę" "0 repository=stary -S -i -R ${_url}" "$(_repo_hyprlanda "00:11:22:33")"
-assert_eq "brak pliku z kluczem nie kończy instalacji" "0 bez-wpisu " "$(OLD="" NO_DATA=1 _repo_hyprlanda "${_HYPRLAND_REPO_KEY}")"
-assert_eq "repozytorium nie odpowiada: nic nie dochodzi, stary wpis bez zmian" "0 repository=stary " "$(CURL=nie _repo_hyprlanda "${_HYPRLAND_REPO_KEY}")"
+assert_eq "wpis z udanego podejścia przeżywa nieudaną próbę" "1 repository=stary -S -i -R ${_url}" "$(_repo_hyprlanda "00:11:22:33")"
+assert_eq "brak pliku z kluczem nie kończy instalacji" "1 bez-wpisu " "$(OLD="" NO_DATA=1 _repo_hyprlanda "${_HYPRLAND_REPO_KEY}")"
+assert_eq "repozytorium nie odpowiada: nic nie dochodzi, stary wpis bez zmian" "1 repository=stary " "$(CURL=nie _repo_hyprlanda "${_HYPRLAND_REPO_KEY}")"
 # xbps szuka klucza po nazwie pliku, a nazwa to MD5 klucza w zapisie ssh
 _plist_key() { sed -n 's|.*<data>\(.*\)</data>.*|\1|p' "${SCRIPT_DIR}/data/hyprland-repo-key.plist" | base64 -d; }
 assert_eq "w pliku jest klucz publiczny, nic więcej" "1 0" "$(_plist_key | grep -c 'BEGIN PUBLIC KEY') $(_plist_key | grep -c PRIVATE || true)"
@@ -481,6 +481,18 @@ assert_eq "mango zaznaczone, gdy ENABLE_MANGO=yes" "on" \
 rm -f "${LOG_FILE}.args"
 
 rm -f "${LOG_FILE}"
+
+echo "=== Hyprland się nie zainstalował: co zawiodło (void#32) ==="
+# _bez_hyprlanda <repozytorium odpowiada: 0/1> — co zostaje w pamięci pominiętych kroków
+_bez_hyprlanda() {
+    ( W=$(mktemp -d); trap 'rm -rf "${W}"' EXIT; export SKIPPED_LOG="${W}/pominiete" SESSION_ROOT="${W}/system" LOG_FILE="${W}/log" ENABLE_HYPRLAND=yes; ODP="$1"
+      _setup_hyprland_repo() { return "${ODP}"; }; xbps-install() { return 2; }; _hyprland_write_session_file() { :; }; _hyprland_write_default_config() { :; }
+      install_hyprland_ecosystem >/dev/null 2>"${W}/ekran"; cut -f2 "${SKIPPED_LOG}"; grep -c 'may be down' "${W}/ekran" || true ) | paste -sd'|' -
+}
+assert_eq "repozytorium nie odpowiada: tak jest napisane" "Hyprland (its third-party repository was not available)|0" "$(_bez_hyprlanda 1)"
+assert_eq "repozytorium działa, a pakiet nie wszedł: to nie wina repozytorium" "Hyprland (its repository answers, but the package could not be installed)|0" "$(_bez_hyprlanda 0)"
+# Prawdziwa funkcja: martwe repozytorium to kod 1, ale instalacja idzie dalej
+assert_eq "martwe repozytorium: kod mówi, że go nie dodano" "1" "$( ( curl() { return 22; }; mkdir() { :; }; rm() { :; }; rc=0; _setup_hyprland_repo >/dev/null 2>&1 || rc=$?; echo "${rc}" ) )"
 
 echo ""
 echo "=== Results ==="
