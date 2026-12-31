@@ -907,6 +907,15 @@ _wizard_jump_to() {
     return 0
 }
 
+# nothing_to_ask — What a screen returns that has no question this time
+# In the direction one is going: "next" on the way back put the user where they came
+# from, and Back from the choice of the disk did nothing (void#47).
+_WIZARD_DIRECTION="next"
+nothing_to_ask() {
+    if [[ "${_WIZARD_DIRECTION}" == "back" ]]; then return "${TUI_BACK}"; fi
+    return "${TUI_NEXT}"
+}
+
 # run_wizard — Execute the wizard, handling back/next/abort navigation
 run_wizard() {
     local total=${#_WIZARD_SCREENS[@]}
@@ -934,6 +943,7 @@ run_wizard() {
 
         case ${rc} in
             "${TUI_NEXT}"|0)
+                _WIZARD_DIRECTION="next"
                 (( _WIZARD_INDEX++ )) || true
 
                 # Preset skip: after disk_select, jump to the password screen if
@@ -951,6 +961,7 @@ run_wizard() {
                 fi
                 ;;
             "${TUI_BACK}"|1)
+                _WIZARD_DIRECTION="back"
                 # Going back from the password screen means "let me review" —
                 # from here on every screen is shown again.
                 if [[ "${screen_func}" == "screen_user_config" ]]; then

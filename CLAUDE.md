@@ -458,6 +458,11 @@ Usługa `wpa_supplicant -M` nośnika trzyma kartę i runit ją przywraca, dlateg
 bo w sieci WPA2/WPA3 NetworkManager próbowałby WPA3, do którego sam klucz nie wystarcza. Nie ma go tam, gdzie skan
 pokazuje samo WPA2 (`_wifi_is_wpa2_only`): taka sieć może wymagać chronionych ramek. Próba na udawanym routerze:
 `tests/e2e/wifi.sh` (potrzebuje modułu `mac80211_hwsim`).
+Nazwa sieci to bajty, które wybiera właściciel routera: `iw` pisze je jako `\xNN` (`_wifi_iw_names`), `nmcli` bez
+`--escape no` dokłada `\` przed dwukropkiem, a znaki sterujące nie trafiają na ekran (`_wifi_printable`). Do
+`wpa_supplicant` idzie szesnastkowo, do NetworkManagera jako lista bajtów. Bez sieci da się dokończyć konfigurację,
+instalacja i tak pyta o nią w preflight. Ekran, który nie ma o co pytać, kończy się przez `nothing_to_ask`: przy cofaniu
+cofa dalej, inaczej Wstecz się od niego odbija.
 
 #### Pakiety Wayland w Void — pułapki nazw i repo
 

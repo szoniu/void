@@ -7,7 +7,8 @@ screen_secureboot_config() {
     if [[ "${DRY_RUN:-0}" != "1" ]] && ! is_efi; then
         ENABLE_SECUREBOOT="no"
         export ENABLE_SECUREBOOT
-        return "${TUI_NEXT}"
+        nothing_to_ask
+        return
     fi
 
     # Intel Macs (without a T2 chip) have no UEFI Secure Boot. Offering MOK
@@ -17,7 +18,8 @@ screen_secureboot_config() {
         ENABLE_SECUREBOOT="no"
         export ENABLE_SECUREBOOT
         einfo "Apple hardware — Secure Boot signing skipped (no UEFI Secure Boot)"
-        return "${TUI_NEXT}"
+        nothing_to_ask
+        return
     fi
 
     local sb_active=0

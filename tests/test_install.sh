@@ -254,7 +254,7 @@ echo "=== The network name does not choose the file ==="
 ( NM_PROFILE_DIR="${T}/nm"; nmcli() { :; }; ensure_dns() { :; }; has_network() { return 0; }
   _wifi_connect_nm "../../escaped" "abc" 0 ) >/dev/null 2>&1
 assert_eq "profile stays in its directory" "void-installer.nmconnection" "$(command ls "${T}/nm")"
-assert_contains "…and carries the name inside" "ssid=../../escaped" "$(cat "${T}/nm/void-installer.nmconnection")"
+assert_contains "…and carries the name inside" "ssid=$(printf '%s' "../../escaped" | od -An -v -tu1 | tr -s ' \n' ';' | sed 's/^;//')" "$(cat "${T}/nm/void-installer.nmconnection")"
 assert_eq "nothing outside" "" "$(find "${T}" -name 'escaped*')"
 
 echo "=== Password hashes stay out of the environment ==="
