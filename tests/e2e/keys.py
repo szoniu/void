@@ -26,8 +26,11 @@ import termios
 # colours, the place of the cursor, what it is. Without an answer gum waits 5 s for every
 # box, and starts waiting again with every key: the last window of an installation, with
 # Enter sent again and again, never came.
-ANSWERS = ((b"\x1b]10;?", b"\x1b]10;rgb:ffff/ffff/ffff\x1b\\"), (b"\x1b]11;?", b"\x1b]11;rgb:0000/0000/0000\x1b\\"),
-           (b"\x1b[6n", b"\x1b[1;1R"), (b"\x1b[c", b"\x1b[?62c"))
+ANSWERS = {b"]10": b"\x1b]10;rgb:ffff/ffff/ffff\x1b\\", b"]11": b"\x1b]11;rgb:0000/0000/0000\x1b\\",
+           b"[6n": b"\x1b[1;1R", b"[c": b"\x1b[?62c", b"[0c": b"\x1b[?62c"}
+QUESTION = re.compile(rb"\x1b(?:(\]1[01]);\?(?:\x07|\x1b\\)|(\[6n|\[0?c))")
+# The rest of it comes with the next read
+CUT = re.compile(rb"\x1b(\[[0-9;?<>=]*[ -/]*|\][^\x07\x1b]{0,60}\x1b?)?\Z")
 ESCAPES = re.compile(rb"\x1b(\[[0-9;?<>=]*[ -/]*[@-~]|\][^\x07\x1b]*(\x07|\x1b\\)|[@-_=>])|\r")
 
 
@@ -57,6 +60,7 @@ def main():
     # and over is as good as silence
     recent, changed = [], time.time()
     found = 0
+    tail = b""
     while time.time() < end:
         if found and time.time() - found >= a.d:
             if a.x:
@@ -71,9 +75,11 @@ def main():
             if not data:
                 code = os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
                 break
-            for question, reply in ANSWERS:
-                for _ in range(data.count(question)):
-                    os.write(fd, reply)
+            data = tail + data
+            cut = CUT.search(data)
+            data, tail = (data[:cut.start()], data[cut.start():]) if cut else (data, b"")
+            for question in QUESTION.finditer(data):
+                os.write(fd, ANSWERS[question.group(1) or question.group(2)])
             text = ESCAPES.sub(b"", data)
             sys.stdout.buffer.write(text)
             sys.stdout.flush()
