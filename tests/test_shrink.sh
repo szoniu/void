@@ -292,6 +292,35 @@ assert_eq "Missing shrink size fails" "1" "${rc}"
 rm -f "${LOG_FILE}"
 
 echo ""
+echo "=== A label is not a filesystem ==="
+# vda3 has no filesystem anybody knows and the label "ntfs", vda4 a label with spaces.
+# lsblk answers as the real one does: in columns, where an empty one disappears, or as
+# pairs with -P.
+LABEL_OUT=$(mktemp)
+(
+    source "${SCRIPT_DIR}/lib/hardware.sh"; source "${SCRIPT_DIR}/tui/disk_select.sh"
+    lsblk() {
+        if [[ "$1" == -*P* ]]; then
+            printf '%s\n' 'NAME="vda" SIZE="40G" FSTYPE="" LABEL=""' 'NAME="vda2" SIZE="8G" FSTYPE="ext4" LABEL="obcy"' \
+                'NAME="vda3" SIZE="9G" FSTYPE="" LABEL="ntfs"' 'NAME="vda4" SIZE="2G" FSTYPE="btrfs" LABEL="my old data"' 'NAME="vda5" SIZE="1G" FSTYPE="" LABEL=""'
+        else
+            printf '%s\n' 'vda  40G' 'vda2  8G ext4  obcy' 'vda3  9G       ntfs' 'vda4  2G btrfs my old data' 'vda5  1G'
+        fi
+    }
+    declare -gA DETECTED_OSES=(); _opaque_contents() { :; }
+    ntfsresize() { :; }; resize2fs() { :; }; btrfs() { :; }; dialog_msgbox() { :; }
+    dialog_radiolist() { shift; printf '%s|' "$@" > "${T_SHRINK}"; return 1; }
+    T_SHRINK=$(mktemp); _shrink_wizard /dev/vda /dev/vda1 >/dev/null 2>&1 || true
+    echo "shrink: $(cat "${T_SHRINK}")"; rm -f "${T_SHRINK}"
+    _get_partition_info_for_dialog /dev/vda /dev/vda1; printf 'list: '; printf '%s|' "${part_items[@]}"; echo
+) > "${LABEL_OUT}" 2>/dev/null || true
+assert_eq "only what has a filesystem that can be shrunk is offered" \
+    'shrink: /dev/vda2|8G ext4 "obcy"|on|/dev/vda4|2G btrfs "my old data"|off|' "$(grep '^shrink:' "${LABEL_OUT}" || true)"
+assert_eq "the list to install on names the label as a label" \
+    'list: /dev/vda2|8G ext4 "obcy"|/dev/vda3|9G "ntfs"|/dev/vda4|2G btrfs "my old data"|/dev/vda5|1G|' "$(grep '^list:' "${LABEL_OUT}" || true)"
+rm -f "${LABEL_OUT}"
+
+echo ""
 echo "=== Results ==="
 echo "Passed: ${PASS}"
 echo "Failed: ${FAIL}"

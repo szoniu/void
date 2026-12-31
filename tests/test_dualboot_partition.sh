@@ -27,6 +27,7 @@ source "${LIB_DIR}/resume.sh"
 source "${LIB_DIR}/dialog.sh"
 source "${LIB_DIR}/config.sh"
 source "${LIB_DIR}/disk.sh"
+source "${LIB_DIR}/hardware.sh"
 source "${TUI_DIR}/disk_select.sh"
 
 PASS=0
@@ -476,7 +477,7 @@ assert_eq "an existing partition: no question" "rc=0 ROOT_PARTITION=/dev/dysk2" 
 # Now it is formatted like anything else — after typing ERASE.
 _dangerous() {
     (
-        lsblk() { printf '%s\n' "dysk 60G" "dysk1 1G vfat" "dysk2 20G crypto_LUKS" "dysk3 20G ext4 dane"; }
+        lsblk() { printf 'NAME="%s" SIZE="%s" FSTYPE="%s" LABEL="%s"\n' dysk 60G "" "" dysk1 1G vfat "" dysk2 20G crypto_LUKS "" dysk3 20G ext4 dane; }
         declare -A DETECTED_OSES=(); declare -a part_items=()
         _get_partition_info_for_dialog /dev/dysk /dev/dysk1
         echo "${!DANGEROUS_PARTITIONS[*]}"
