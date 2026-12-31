@@ -10,6 +10,25 @@ btrfs_root_on_subvolume() {
     [[ "${FILESYSTEM:-}" == "btrfs" && -n "${BTRFS_SUBVOLUMES-@}" ]]
 }
 
+# _btrfs_parents_first — A layout in the order it can be mounted in
+# With /home/docs before /home, the second one would cover the first. One that is in such
+# an order already comes back as it was.
+_btrfs_parents_first() {
+    local idx seen=$'\n' point bad=0
+    local -a pairs
+    [[ -n "$1" ]] || return 0
+    IFS=':' read -ra pairs <<< "$1"
+    for (( idx = 0; idx < ${#pairs[@]}; idx += 2 )); do
+        point="${pairs[idx + 1]:-}"
+        if [[ "${seen}" == *$'\n'"${point%/}/"* ]]; then bad=1; fi     # something below it came before
+        seen+="${point}"$'\n'
+    done
+    if [[ ${bad} -eq 0 ]]; then printf '%s\n' "$1"; return 0; fi
+    for (( idx = 0; idx < ${#pairs[@]}; idx += 2 )); do
+        printf '%s:%s\n' "${pairs[idx]}" "${pairs[idx + 1]:-}"
+    done | LC_ALL=C sort -t: -k2,2 | paste -sd: -
+}
+
 # mount_untouched <partition> <fstype> <dir> [option] — Look at a filesystem of
 # somebody else without writing to it (void#56). The option is a subvolume, as in
 # "subvol=@". Always followed by release_untouched <dir>.
@@ -416,10 +435,24 @@ checkpoint_set() {
     # among them, and --resume had no shell to go on with.
     # The ESP is a filesystem of its own, with the boot loader on it.
     sync -f "${CHECKPOINT_DIR}" 2>/dev/null || sync
-    local esp
+    local esp why esp_failed=0
     for esp in "${MOUNTPOINT}/boot/efi" /boot/efi; do
-        if [[ -d "${esp}" ]]; then sync -f "${esp}" 2>/dev/null || true; fi
+        [[ -d "${esp}" ]] || continue
+        if ! why=$(sync -f "${esp}" 2>&1); then
+            sync
+            # An error of the device, not a sync that knows no -f
+            # and ours, not that of the system the installer was started from
+            [[ "${esp}" == "${MOUNTPOINT}"/* || "${_IN_CHROOT:-0}" == "1" ]] || continue
+            if [[ "${why}" == *"nput/output error"* || "${why}" == *"o space left"* || "${why}" == *"ead-only file system"* ]]; then
+                ewarn "The EFI partition could not be written (${why##*: }). The boot loader on it may be incomplete — check the disk before rebooting"
+                { printf '%s\t%s\tcmd: %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || echo '?')" \
+                    "Writing the EFI partition (phase ${name})" "sync -f ${esp}" >> "${SKIPPED_LOG}"; } 2>/dev/null || true
+                esp_failed=1
+            fi
+        fi
     done
+    # The phases that write there are not done: --resume has to repeat them
+    if [[ ${esp_failed} -eq 1 && ( "${name}" == "bootloader" || "${name}" == "secureboot" ) ]]; then return 0; fi
     if [[ -n "${meta}" ]]; then
         printf '%s\n' "${meta}" > "${CHECKPOINT_DIR}/${name}"
     else

@@ -701,17 +701,6 @@ _btrfs_layout_on_disk() {
     printf '%s\n' "${layout}" "${others[@]}"
 }
 
-# _btrfs_parents_first — A layout in the order it can be mounted in
-# With /home/docs before /home, the second one would cover the first.
-_btrfs_parents_first() {
-    local idx
-    local -a pairs
-    IFS=':' read -ra pairs <<< "$1"
-    for (( idx = 0; idx < ${#pairs[@]}; idx += 2 )); do
-        printf '%s:%s\n' "${pairs[idx]}" "${pairs[idx + 1]:-}"
-    done | LC_ALL=C sort -t: -k2,2 | paste -sd: -
-}
-
 # _ask_subvolume_mount <name> <layout so far> — Where the user wants a subvolume nobody knows
 # The answer is in _SUBVOLUME_MOUNT, empty means "leave it alone". Not on stdout: the
 # window that says what is wrong with an answer would be taken for a part of it.

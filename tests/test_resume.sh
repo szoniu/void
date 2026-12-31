@@ -536,9 +536,9 @@ assert_eq "out of the new system, or where the boot loader and the kernel have t
 assert_eq "what the window says is not a part of the answer" "0 @:/:@home:/home:@opt:/srv" "$(WINDOW=1 _own "" "opt" "/srv")"
 assert_eq "a name the layout cannot hold is not asked about, and said" "0 @:/:@home:/home box:Subvolume Left Alone" "$(OWN="a:b" WINDOW=1 _own "" "/srv") $(grep box "${T}/said")"
 assert_eq "Cancel goes back, and what is known stays" "1 @:/:@home:/home" "$(_own "@:/:@home:/home" cancel)"
-assert_eq "named on the screen, it is mounted where the user wants it" "0 @:/:@home:/home:@opt:/opt" "$(_own "@:/:@opt:/opt")"
+assert_eq "named on the screen, it is mounted where the user wants it" "0 @:/:@opt:/opt:@home:/home" "$(_own "@:/:@opt:/opt")"
 assert_eq "a mount point typed in wins over the default one" "0 @:/:@home:/data:@opt:/opt" "$(_own "@:/:@home:/data:@opt:/opt")"
-assert_eq "one without a mount point does not shift the others" "0 @:/:@home:/home:@opt:/opt" "$(_own "@:/:@opt")"
+assert_eq "one without a mount point does not shift the others" "0 @:/:@opt:/opt:@home:/home" "$(_own "@:/:@opt")"
 # Mounted the other way round, /home would cover it
 assert_eq "what is inside another one is mounted after it" "0 @:/:@home:/home:@opt:/home/opt" "$(_own "@:/:@opt:/home/opt")"
 assert_eq "back means back: the summary is not shown" "1 " \

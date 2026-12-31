@@ -432,6 +432,11 @@ assert_eq "układ @/@home: utworzony i zamontowany" \
     "mount /dev/fake2 T|create @|create @home|umount|mount -o subvol=@,compress=zstd,noatime /dev/fake2 T|mount --make-private T|mount -o subvol=@home,compress=zstd,noatime /dev/fake2 T/home
 układ=[@:/:@home:/home]" "$(_btrfs_mounts 0)"
 
+# Wpisany w tej kolejności /home przykrywał /home/docs, tu i przy każdym starcie z fstab
+BTRFS_SUBVOLUMES="@docs:/home/docs:@home:/home:@:/"
+assert_eq "układ w złej kolejności: montowany od góry drzewa, tak samo zapisany" "@ @home @docs układ=[@:/:@home:/home:@docs:/home/docs]" \
+    "$(_btrfs_mounts 0 | grep -oE 'subvol=[^,]*|układ=.*' | sed 's/subvol=//' | paste -sd' ' -)"
+
 # Zmienna nieustawiona znaczy to samo co w config_load i fstab: układ domyślny.
 _unset_mount() {
     unset BTRFS_SUBVOLUMES

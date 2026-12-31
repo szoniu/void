@@ -712,7 +712,11 @@ main() {
                         screen_progress
                         run_post_install
                     else
-                        # Partial inference — pre-filled wizard
+                        # Partial inference — pre-filled wizard, and with nobody to fill
+                        # in the rest it has no place
+                        if [[ "${NON_INTERACTIVE:-0}" == "1" ]]; then
+                            die "Found an interrupted installation on ${RESUME_FOUND_PARTITION}, but not all of its settings, and --non-interactive leaves nobody to ask. Nothing was changed. Run ./install.sh --resume without it."
+                        fi
                         dialog_msgbox "Resume: Partial Recovery" \
                             "Found checkpoints on ${RESUME_FOUND_PARTITION} but could not fully infer configuration.\n\nSome fields have been pre-filled from the installed system.\nPlease complete the wizard. Completed phases will be skipped automatically.${not_looked_into}" || true
 

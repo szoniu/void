@@ -413,7 +413,7 @@ dialog_inputbox() {
             else
                 printf '  > ' >/dev/tty
             fi
-            IFS= read -r result </dev/tty || true
+            if ! IFS= read -r result </dev/tty && [[ -z "${result}" ]]; then stty -echo </dev/tty 2>/dev/null || true; return 1; fi
             [[ -z "${result}" ]] && result="${default}"
             stty -echo </dev/tty 2>/dev/null || true
         elif [[ ${_gum_rc} -ne 0 ]]; then
@@ -453,7 +453,7 @@ dialog_passwordbox() {
             # All retries exhausted by phantom ESC — fallback to plain read
             _gum_drain_tty
             printf '  Password: ' >/dev/tty
-            IFS= read -rs result </dev/tty || true
+            if ! IFS= read -rs result </dev/tty && [[ -z "${result}" ]]; then return 1; fi
             echo "" >/dev/tty
         elif [[ ${_gum_rc} -ne 0 ]]; then
             return ${_gum_rc}
@@ -515,7 +515,8 @@ dialog_menu() {
             local _pick=""
             while true; do
                 printf '  Select [1-%d]: ' "${#gum_lines[@]}" >/dev/tty
-                read -r _pick </dev/tty || true
+                # The terminal is gone (a connection lost): the question would be asked for ever
+                if ! read -r _pick </dev/tty && [[ -z "${_pick}" ]]; then stty -echo </dev/tty 2>/dev/null || true; return 1; fi
                 if [[ "${_pick}" =~ ^[0-9]+$ ]] && (( _pick >= 1 && _pick <= ${#gum_lines[@]} )); then
                     break
                 fi
@@ -604,7 +605,8 @@ dialog_radiolist() {
             local _pick=""
             while true; do
                 printf '  Select [1-%d]: ' "${#gum_lines[@]}" >/dev/tty
-                read -r _pick </dev/tty || true
+                # The terminal is gone (a connection lost): the question would be asked for ever
+                if ! read -r _pick </dev/tty && [[ -z "${_pick}" ]]; then stty -echo </dev/tty 2>/dev/null || true; return 1; fi
                 if [[ "${_pick}" =~ ^[0-9]+$ ]] && (( _pick >= 1 && _pick <= ${#gum_lines[@]} )); then
                     break
                 fi
@@ -704,7 +706,8 @@ dialog_checklist() {
             done
             printf '  Enter numbers (comma/space-separated), or Enter for defaults: ' >/dev/tty
             local _picks=""
-            read -r _picks </dev/tty || true
+            # No terminal is no consent to the defaults
+            if ! read -r _picks </dev/tty && [[ -z "${_picks}" ]]; then stty -echo </dev/tty 2>/dev/null || true; return 1; fi
             local -a selected_tags=()
             if [[ -z "${_picks}" ]]; then
                 # Use defaults (preselected)
@@ -912,7 +915,13 @@ run_wizard() {
         die "No wizard screens registered"
     fi
 
+    # With the connection lost a message counts as read and a menu as "back", and the
+    # wizard went round between two screens for ever
+    local had_terminal=0
+    if { true >/dev/tty; } 2>/dev/null; then had_terminal=1; fi
+
     while (( _WIZARD_INDEX < total )); do
+        if [[ ${had_terminal} -eq 1 ]] && ! { true >/dev/tty; } 2>/dev/null; then die "The terminal is gone. Start the installer again"; fi
         local screen_func="${_WIZARD_SCREENS[${_WIZARD_INDEX}]}"
 
         elog "Running wizard screen ${_WIZARD_INDEX}/${total}: ${screen_func}"
