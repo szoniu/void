@@ -185,13 +185,18 @@ assert_eq "czytnik podłączony później: ekran znów go proponuje" "yes" "$(
 echo '=== Zapis presetu: Esc cofa, „No” idzie dalej ==='
 
 dialog_msgbox() { :; }
-preset_export() { EXPORTED+=("[$1]"); }
+preset_export() { EXPORTED+=("[$*]"); }
 
-# _save <kod dialog_yesno> <kod inputbox> <ścieżka> — kod ekranu i zapisane pliki
+# _save <kod dialog_yesno> <kod inputbox> <ścieżka> [odpowiedź o hasłach] — kod ekranu
+# i zapisane pliki. Bez odpowiedzi o hasłach: sam Enter, czyli to, na czym stoi kursor.
 _save() {
-    local yn="$1" in_rc="$2" path="$3" rc=0
+    local yn="$1" in_rc="$2" path="$3" pw="${4:-}" rc=0
     EXPORTED=()
-    dialog_yesno() { return "${yn}"; }
+    dialog_yesno() {
+        if [[ "$1" != *Password* ]]; then return "${yn}"; fi
+        if [[ -n "${pw}" ]]; then return "${pw}"; fi
+        [[ "${3:-}" != "defaultno" ]]
+    }
     dialog_inputbox() { [[ "${in_rc}" -eq 0 ]] || return "${in_rc}"; echo "${path}"; }
     screen_preset_save >/dev/null 2>&1 || rc=$?
     echo "${rc}:${EXPORTED[*]:-}"
@@ -201,7 +206,28 @@ assert_eq "Esc w gumie (128): wstecz"           "${TUI_BACK}:"       "$(_save 12
 assert_eq "Esc w dialog/whiptail (255): wstecz" "${TUI_BACK}:"       "$(_save 255 0 /x)"
 assert_eq "Esc w polu ścieżki: wstecz"          "${TUI_BACK}:"       "$(_save 0 1 /x)"
 assert_eq "pusta ścieżka: dalej, bez zapisu"    "${TUI_NEXT}:"       "$(_save 0 0 "")"
-assert_eq "Yes i ścieżka: zapis i dalej"        "${TUI_NEXT}:[/x.conf]" "$(_save 0 0 /x.conf)"
+assert_eq "Yes i ścieżka: zapis i dalej, po samym Enter bez haseł" "${TUI_NEXT}:[/x.conf]" "$(_save 0 0 /x.conf)"
+assert_eq 'hasła w presecie dopiero po „Yes”'   "${TUI_NEXT}:[/x.conf with-passwords]" "$(_save 0 0 /x.conf 0)"
+assert_eq "Esc w pytaniu o hasła (128): wstecz, bez zapisu" "${TUI_BACK}:" "$(_save 0 0 /x.conf 128)"
+assert_eq "…także w dialog/whiptail (255)"      "${TUI_BACK}:"       "$(_save 0 0 /x.conf 255)"
+assert_eq "jedno z dwóch haseł: też pyta" "${TUI_BACK}:" "$(unset ROOT_PASSWORD_HASH; _save 0 0 /x.conf 128)"
+assert_eq "okno po zapisie mówi, czy hasła są w pliku" "bez, z" "$(
+    dialog_msgbox() { case "$2" in *"Passwords are not in it"*) echo -n bez ;; *) echo -n z ;; esac >&3; }
+    { _save 0 0 /x.conf >/dev/null; echo -n ", " >&3; _save 0 0 /x.conf 0 >/dev/null; } 3>&1)"
+# Na końcu kreatora config_save zapisuje CONFIG_FILE, z hasłami: preset pod tą nazwą
+# byłby po chwili pełną konfiguracją
+_save_paths() {
+    (
+        EXPORTED=(); CONFIG_FILE="${TEST_TMPDIR}/ta.conf"; echo 0 > "${TEST_TMPDIR}/ile"
+        dialog_yesno() { [[ "${3:-}" != "defaultno" ]]; }
+        dialog_msgbox() { echo "$1" >> "${TEST_TMPDIR}/okna2"; }; : > "${TEST_TMPDIR}/okna2"
+        dialog_inputbox() { local n; n=$(<"${TEST_TMPDIR}/ile"); echo $(( n + 1 )) > "${TEST_TMPDIR}/ile"; shift "${n}"; if [[ ${n} -eq 0 ]]; then echo "${P1}"; else echo "${P2}"; fi; }
+        P1="$1" P2="$2"; cd "${TEST_TMPDIR}"; screen_preset_save >/dev/null 2>&1; echo "${EXPORTED[*]:-} $(paste -sd'|' "${TEST_TMPDIR}/okna2")"
+    )
+}
+assert_eq "plik tej instalacji to nie miejsce na preset: pyta o inny" "[/x.conf] Another Path, Please|Preset Saved" "$(_save_paths "${TEST_TMPDIR}/ta.conf" /x.conf)"
+assert_eq "…także pod inną pisownią tej samej ścieżki" "[/x.conf] Another Path, Please|Preset Saved" "$(_save_paths "./../${TEST_TMPDIR##*/}/ta.conf" /x.conf)"
+assert_eq "bez haseł w tej sesji nie ma o co pytać" "${TUI_NEXT}:[/x.conf]" "$(unset ROOT_PASSWORD_HASH USER_PASSWORD_HASH; _save 0 0 /x.conf 0)"
 
 # ---------------------------------------------------------------------------
 echo "=== Preset, którego nie da się bezpiecznie wczytać (void#40) ==="

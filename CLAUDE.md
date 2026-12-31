@@ -301,6 +301,8 @@ nie jest fatalna — komenda do powtórzenia ląduje w `POST-INSTALL-FLATPAK.txt
 - **Skip after `disk_select` stops at `screen_user_config`** when any of `ACCOUNT_VARS` (`lib/constants.sh`) is empty,
   then goes to the summary. `validate_config` requires the same list, so the skip cannot jump past something the summary
   rejects. Back from the password screen ends the skip.
+- **A preset has no password hashes** unless `preset_export` is told `with-passwords` (`PRESET_SECRET_VARS`). The question
+  has its cursor on "No"; the config of the installation itself (`config_save`) still carries them.
 - **Back never lands on `screen_preset_save`** (`run_wizard`): there "No" returned to the summary and its errors. Do not
   rely on ESC alone for a way back — whiptail 0.52.24 ignores it. gum's ESC is 128, dialog's 255, "No" is 1.
 - **`btrfs_root_on_subvolume()`** (`lib/utils.sh`) is the only question to ask about the root layout: `BTRFS_SUBVOLUMES`
