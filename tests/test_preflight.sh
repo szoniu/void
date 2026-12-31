@@ -58,6 +58,9 @@ _alone() {
 }
 assert_eq "a message is printed, and it goes on" "the text of the window|WENT-ON" "$(_alone 'dialog_msgbox "Title" "the text of the window"')"
 assert_eq "…a note between two phases, too" "the text of the window|WENT-ON" "$(_alone 'dialog_infobox "Title" "the text of the window"')"
+_alone 'dialog_msgbox "Title" "first line\n\nlast line, a disk called \x1b[2J"' >/dev/null
+assert_eq "…line by line" "first line||last line" "$(sed -n '/^first/,/^last/p' "${T}/said" | cut -d, -f1 | paste -sd'|' -)"
+assert_eq "…and the label of a disk gives no orders to the terminal" "0" "$(grep -c $'\x1b' "${T}/said" || true)"
 assert_eq "giving the terminal back says nothing when there is none" "WENT-ON" "$(_alone restore_terminal)"
 printf '%s\n' "FILESYSTEM='ext5'" > "${T}/bad.conf"
 setsid -w timeout 30 bash "${SCRIPT_DIR}/install.sh" --install --non-interactive --dry-run --config "${T}/bad.conf" < /dev/null > "${T}/said" 2>&1 || true

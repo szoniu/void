@@ -290,7 +290,7 @@ _gum_style_box() {
 # --non-interactive says that nobody is there.
 _nobody_to_see() {
     if has_terminal; then return 1; fi
-    printf '%s\n%s\n' "$1" "$2"
+    printf '%s\n%s\n' "$(dialog_text "$1")" "$(dialog_text "$2")"
 }
 
 # dialog_infobox — Display a message without waiting for input (returns immediately)
