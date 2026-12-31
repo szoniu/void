@@ -178,7 +178,10 @@ _configure_grub() {
     # any disk, and the kernel wipes the mark of one it cannot use. Starting Void once then
     # lost the session of a system hibernated on another disk. So: our own swap partition,
     # or none at all. By PARTUUID, which stays when the partition is formatted again.
-    local extra_params="noresume" swap_partuuid=""
+    #
+    # nohibernate: elogind 252 does not read noresume. With a swap file it offered hibernation,
+    # and the computer then started from zero, without the session. Now the kernel refuses.
+    local extra_params="noresume nohibernate" swap_partuuid=""
     if [[ "${SWAP_TYPE:-}" == "partition" && -n "${SWAP_PARTITION:-}" ]]; then
         swap_partuuid=$(get_partuuid "${SWAP_PARTITION}") || true
         if [[ -n "${swap_partuuid}" ]]; then extra_params="resume=PARTUUID=${swap_partuuid}"; fi
@@ -206,6 +209,7 @@ GRUB_DISTRIBUTOR="Void"
 GRUB_CMDLINE_LINUX_DEFAULT="${default_params}"
 # noresume, or resume= with the swap partition of this system: without either of them the
 # start would take, and lose, a session that another system has hibernated on any disk.
+# nohibernate: Void does not find a session in a swap file, so it must not be saved there.
 GRUB_CMDLINE_LINUX="${extra_params}${luks_params:+${extra_params:+ }${luks_params}}"
 
 # Console settings

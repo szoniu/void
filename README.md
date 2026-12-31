@@ -340,6 +340,14 @@ Gdy instalacja obok innego systemu przerwie się po utworzeniu partycji, ponowny
 
 Gdy brakuje miejsca na dysku, installer oferuje **shrink wizard** — zmniejszenie istniejącej partycji (NTFS/ext4/btrfs) z marginesem bezpieczeństwa 1 GiB.
 
+## Hibernacja (uśpienie na dysk)
+
+Działa tylko z partycją wymiany: instalator podaje wtedy startowi, gdzie szukać zapisanej sesji (`resume=PARTUUID=...`). Rozmiar partycji wybierz nie mniejszy niż pamięć komputera. Po aktualizacji jądra najpierw uruchom komputer ponownie: nowe jądro nie wczyta sesji zapisanej przez stare.
+
+W każdym innym układzie (plik wymiany, zram, brak wymiany) w linii jądra stoi `noresume nohibernate` i pulpit hibernacji nie proponuje. Uśpienie do pamięci działa zawsze.
+
+**System z plikiem wymiany zainstalowany przed 01.01.2027 proponuje hibernację, ale po niej startuje od zera i traci otwartą sesję.** Żeby to wyłączyć, w `/etc/default/grub` w linii `GRUB_CMDLINE_LINUX` dopisz `nohibernate`, uruchom `sudo update-grub` i zrestartuj komputer.
+
 ## Presety (konfiguracja wielokrotnego użytku)
 
 Przykładowy preset w `presets/example.conf`.
