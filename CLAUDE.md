@@ -968,6 +968,10 @@ Nothing to install, no membership in the `kvm` group. `VM_DIR`, `VM_NAME` and `S
 - **`try_resume_from_disk()` returns 0/1/2/3, not boolean** (see "Checkpoints"). Do not use `if try_resume_from_disk` — always `rc=0; try_resume_from_disk || rc=$?; case ${rc}`.
 - **DNS on Live ISO**: Live ISO may not have DNS configured. `ensure_dns()` in preflight automatically adds `8.8.8.8` if ping by IP works but by name does not.
 - **Dialog theme**: `data/dialogrc` loaded by `export DIALOGRC=` in `init_dialog()`. Whiptail ignores DIALOGRC. Gum uses `GUM_CHOOSE_*`/`GUM_INPUT_*` env vars.
+- **The bare console (`TERM=linux`) gets ASCII**: its font has no long dash, arrow, tick, rounded corner or Polish letter.
+  `screen_text` (`lib/logging.sh`) is called by every dialog and by `_log` for the screen, and changes nothing on any other
+  terminal; `_GUM_*` in `lib/dialog.sh` is what gum draws by itself. Tags of items and what is typed in are left alone.
+  A new character in a text needs a pair in `_SCREEN_ASCII`. `tr` works on bytes, never use it on such characters.
 - **Text in dialogs goes through `dialog_text`**, never `echo -e`: `lsblk` writes control characters of a disk label as `\x1b`, and `echo -e` turned them back into escapes that could clear the screen above the ERASE question.
 - **`die` during the phases restores stderr from fd 4**, otherwise the reason for stopping lands only in the log.
 - **Exit trap cleans up only this process's mounts** (`_CHROOT_MOUNTED`): judging by the mount point, a second `./install.sh --help` took `/proc` and `/dev` away from a running installation.
