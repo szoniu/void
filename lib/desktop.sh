@@ -545,10 +545,13 @@ WAYBAREOF
         if [[ -L "${home}/.config" || -L "${home}/.config/${file%/*}" || -L "${home}/.config/${file}" ]]; then continue; fi
         # -L as well: a link that leads nowhere in here can be fine in the running system
         other="hypr/hyprland.conf"; if [[ "${file}" == waybar/* ]]; then other="waybar/config"; fi
-        if [[ -e "${home}/.config/${file}" || -e "${home}/.config/${other}" || -L "${home}/.config/${other}" ]]; then continue; fi
+        if [[ -s "${home}/.config/${file}" || -e "${home}/.config/${other}" || -L "${home}/.config/${other}" ]]; then continue; fi
         _user_config_dir "${home}" ".config/${file%/*}"
-        cp "${skel}/${file}" "${home}/.config/${file}"
-        chown "${USERNAME}:${USERNAME}" "${home}/.config/${file}"
+        # Under its name only when it is whole and the user's: a run after a power cut
+        # would take half a file, or one of root's, for a configuration of their own
+        cp "${skel}/${file}" "${home}/.config/${file}.new"
+        chown "${USERNAME}:${USERNAME}" "${home}/.config/${file}.new"
+        mv -f "${home}/.config/${file}.new" "${home}/.config/${file}"
     done
 }
 
