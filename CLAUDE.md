@@ -625,6 +625,8 @@ an empty file in `/etc` is taken for the user's own and kept even by a package o
   before the last checkpoint is a setting of a finished step (zramen, a hidden session file) and is left alone.
 - **`finalize` is written before anything is cleaned up.** `system_finalize` used to clear the checkpoints first; once they
   were in the right place, a crash at that moment left a finished system that the next run offered to format.
+- **What is cleaned up are two configs with password hashes**: `CONFIG_ON_TARGET`, and the one in the copy of the installer
+  the chroot runs from (`CHROOT_INSTALLER_DIR`). The whole copy goes: under the tmpfs on `/tmp` nobody would see it stayed.
 
 `tests/e2e/xbps-repair.sh` runs both against the real xbps in Docker (a few minutes, no root on the host).
 
