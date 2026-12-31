@@ -9,15 +9,17 @@ HOOKS_DIR="${HOOKS_DIR:-${SCRIPT_DIR}/hooks}"
 #
 # A config file has no "export" in it, so with --install and --resume there was no TARGET_DISK.
 # The password hashes are nothing for a script that may write what it sees to a log.
-_run_hook() (
+_run_hook() {
     local var
-    export MOUNTPOINT LOG_FILE
-    for var in "${CONFIG_VARS[@]}"; do
-        if [[ "${var}" == *PASSWORD_HASH ]]; then export -n "${var?}"
-        elif [[ -n "${!var+x}" ]]; then export "${var?}"; fi
-    done
-    exec "$1"
-)
+    (
+        export MOUNTPOINT LOG_FILE
+        for var in "${CONFIG_VARS[@]}"; do
+            if [[ "${var}" == *PASSWORD_HASH ]]; then export -n "${var?}"
+            elif [[ -n "${!var+x}" ]]; then export "${var?}"; fi
+        done
+        exec "$1"
+    )
+}
 
 # maybe_exec — Execute a hook if it exists
 # Usage: maybe_exec 'before_install'
