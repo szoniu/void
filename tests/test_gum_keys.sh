@@ -297,7 +297,8 @@ assert_eq "the bar of the countdown is drawn in whole characters" "1" "$(grep -c
 _drawn linux dialog_radiolist T a "${_tekst}" on b "${_tekst}, x" off
 assert_eq "the chosen line is still found by its tag" "b" "$(cat "${T}/gum-out")"
 _drawn linux dialog_checklist T a "one, ${_tekst}" on b two off
-assert_eq "…and the ticked one is told to gum as it stands on the list" "2" "$(grep -c 'a - one\\\{0,1\}, Zazolc' "${T}/gum-args")"
+assert_eq "…and the ticked one is told to gum as it stands on the list, its comma escaped (void#35)" "1 1" \
+    "$(grep -cF 'a - one, Zazolc' "${T}/gum-args") $(grep -cF 'a - one\, Zazolc' "${T}/gum-args")"
 assert_eq "what is typed in is not touched" "${_tekst}" "$(_drawn linux dialog_inputbox T x "${_tekst}"; grep -xF "${_tekst}" "${T}/gum-args")"
 assert_eq "messages on the console" "[INFO] a - b -> c" "$( ( TERM=linux; _modules; einfo "a — b → c" ) 2>&1)"
 assert_eq "…and as they are in the log" "1" "$(LOG_FILE="${T}/konsola.log"; ( TERM=linux; _modules; einfo "a — b → c" ) 2>/dev/null; grep -c 'a — b → c' "${LOG_FILE}")"
