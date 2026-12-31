@@ -8,7 +8,7 @@ _import_or_say() {
     # A look first, for the reason; preset_import runs in this shell, not in $( )
     if why=$(config_load "$1" 2>&1) && preset_import "$1"; then
         # What was chosen in an older version and is gone, or a slip of the pen
-        why=$(sed -n 's/^\[WARN\] Unknown variable at line [0-9]*: \([^ ]*\) (skipping)$/  \1/p' <<< "${why}")
+        why=$(sed -n 's/^\[WARN\] Unknown variable at line [0-9]*: \([^ ][^ ]*\) (skipping)$/  \1/p' <<< "${why}")
         if [[ -n "${why}" ]]; then
             dialog_msgbox "Not in This Installer" "$1 is loaded, except for what this version does not have:\n\n${why}" || true
         fi

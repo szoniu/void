@@ -63,7 +63,7 @@ _config_plain_lines() {
         name="${name%%[!A-Za-z0-9_]*}"
         if [[ " ${CONFIG_VARS[*]} " != *" ${name} "* ]]; then
             # An option of an older version that was off anyway is not worth a warning
-            if [[ "${line#*=}" =~ ^(\'\'|\'?no\'?|\"?no\"?)?[[:space:]]*$ ]]; then
+            if [[ "${line#*=}" =~ ^(\'\'|\"\"|\'no\'|\"no\"|no)?[[:blank:]]*(#.*)?$ ]]; then
                 elog "Unknown variable at line ${line_num}: ${name}, not in use (skipping)"
             else
                 ewarn "Unknown variable at line ${line_num}: ${name} (skipping)"
