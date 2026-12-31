@@ -308,7 +308,7 @@ dialog_msgbox() {
             if [[ "${_key}" == $'\e' ]]; then
                 # Check if more bytes follow (= escape sequence, not standalone ESC)
                 local _seq=""
-                _seq=$(_gum_read_key 20 0.05) || true
+                _seq=$(_gum_read_key 99 0.05) || true
                 if [[ -z "${_seq}" ]]; then
                     # Standalone ESC — user pressed ESC
                     return 1
@@ -366,7 +366,7 @@ dialog_yesno() {
                     [Nn]) _answer=1 ;;
                     "")   if [[ "${default}" == "defaultno" ]]; then _answer=1; else _answer=0; fi ;;
                     # As in dialog_msgbox: with more bytes behind it, it is not the key
-                    $'\e') _seq=$(_gum_read_key 20 0.05) || true
+                    $'\e') _seq=$(_gum_read_key 99 0.05) || true
                            if [[ -z "${_seq}" ]]; then _answer=128; fi ;;
                 esac
             done
