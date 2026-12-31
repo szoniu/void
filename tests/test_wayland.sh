@@ -256,6 +256,7 @@ hypr_out=$(
     SESSION_ROOT="${hroot}"
     _setup_hyprland_repo() { echo "repo-blackhole"; }
     xbps-install() { printf 'xbps-install %s\n' "$*"; }
+    export SKEL_DIR="${hroot}/skel"; unset USERNAME
     install_hyprland_ecosystem 2>&1
 )
 repo_line=$(grep -nx 'repo-blackhole' <<< "${hypr_out}" | head -1 | cut -d: -f1)
@@ -266,10 +267,60 @@ for pkg in hyprland hyprpaper hypridle hyprlock hyprland-guiutils xdg-desktop-po
 done
 assert_false "Hyprland: bez nazwy 'Hyprland' (w repo to tylko cmd:Hyprland)" \
     grep -qx 'xbps-install -y Hyprland' <<< "${hypr_out}"
+assert_true "Hyprland: terminal pod SUPER+Return" grep -qx 'xbps-install -y foot' <<< "${hypr_out}"
 assert_true "instalacja Hyprlanda zapisuje hyprland-dbus.desktop" \
     test -f "${hroot}/usr/share/wayland-sessions/hyprland-dbus.desktop"
+assert_eq "…i konfigurację dla nowych kont" "hypr/hyprland.lua waybar/config.jsonc" "$(cd "${hroot}/skel/.config" && find . -type f | sed 's|^\./||' | sort | paste -sd' ' -)"
 rm -rf "${hroot}"
 
+echo "=== Hyprland: nasza konfiguracja ==="
+# _hypr_home <plik zastany w domu, treść>... — prawdziwa funkcja; pliki w domu konta po niej
+_hypr_home() {
+    (
+        W=$(mktemp -d); trap 'rm -rf "${W}"' EXIT; mkdir "${W}/home"; export SKEL_DIR="${W}/skel" USERNAME=jan
+        if [[ -n "${_hypr_empty:-}" ]]; then mkdir -p "${W}/home/.config/hypr"; : > "${W}/home/.config/hypr/hyprland.lua"; fi
+        while [[ $# -gt 0 ]]; do mkdir -p "$(dirname "${W}/home/$1")"; echo "$2" > "${W}/home/$1"; shift 2; done
+        chown() { echo "$*" >> "${W}/chown"; }; getent() { echo "jan:x:1000:1000::${W}/home:/bin/bash"; }
+        _hyprland_write_default_config >/dev/null 2>&1; cd "${W}/home"
+        if [[ -n "${SHOW:-}" ]]; then cat "${SHOW}"; return; fi
+        find . -type f | sort | while read -r f; do if cmp -s "${f}" "${W}/skel/${f}"; then echo "${f#./.config/}"; else echo "${f#./.config/}=$(<"${f}")"; fi; done | paste -sd' ' -
+    )
+}
+assert_eq "konto, które już jest, dostaje oba pliki" "hypr/hyprland.lua waybar/config.jsonc" "$(_hypr_home)"
+assert_eq "własna konfiguracja z zachowanego @home zostaje" "hypr/hyprland.lua=moja waybar/config.jsonc=moj" \
+    "$(_hypr_home .config/hypr/hyprland.lua moja .config/waybar/config.jsonc moj)"
+# Prąd odcięty w poprzednim podejściu: pusty plik to nie jest własna konfiguracja
+assert_eq "pusty plik po przerwanej instalacji jest pisany od nowa" "hypr/hyprland.lua waybar/config.jsonc" \
+    "$(_hypr_empty=1 _hypr_home)"
+assert_eq "przerwane między zapisem a zmianą właściciela: pod właściwą nazwą nie ma nic cudzego" "" "$(
+    W=$(mktemp -d); mkdir "${W}/home"; export SKEL_DIR="${W}/skel" USERNAME=jan; getent() { echo "jan:x:1000:1000::${W}/home:/bin/bash"; }
+    chown() { [[ "$*" != *hyprland.lua* ]] || exit 0; }; ( _hyprland_write_default_config >/dev/null 2>&1 ) || true
+    find "${W}/home" -name hyprland.lua; rm -rf "${W}")"
+assert_eq "prawa pliku: do odczytu dla programów, nie 0600 po mktemp" "-rw-r--r--" "$(W=$(mktemp -d); mkdir "${W}/home"; export SKEL_DIR="${W}/skel" USERNAME=jan; getent() { echo "jan:x:1000:1000::${W}/home:/bin/bash"; }
+    chown() { :; }; _hyprland_write_default_config >/dev/null 2>&1; command ls -l "${W}/home/.config/hypr/hyprland.lua" | cut -c1-10; rm -rf "${W}")"
+assert_eq "…także w starym pliku: nasz .lua by go przesłonił" "hypr/hyprland.conf=stara waybar/config.jsonc" "$(_hypr_home .config/hypr/hyprland.conf stara)"
+assert_eq "…i słychać, że nowy Hyprland go nie przeczyta; bez niego cisza" "1 0" "$(
+    W=$(mktemp -d); mkdir -p "${W}/home/.config/hypr"; echo stara > "${W}/home/.config/hypr/hyprland.conf"; export SKEL_DIR="${W}/skel" USERNAME=jan
+    getent() { echo "jan:x:1000:1000::${W}/home:/bin/bash"; }; chown() { :; }; _n() { _hyprland_write_default_config 2>&1 | grep -c 'hyprland.conf.*0.57' || true; }
+    a=$(_n); rm "${W}/home/.config/hypr/hyprland.conf"; echo "${a} $(_n)"; rm -rf "${W}")"
+# ~/.config/hypr bywa dowiązaniem do repozytorium z ustawieniami: root pisałby tam
+_hypr_link() {
+    ( W=$(mktemp -d); trap 'rm -rf "${W}"' EXIT; mkdir -p "${W}/home" "${W}/repo"; export SKEL_DIR="${W}/skel" USERNAME=jan
+      chown() { :; }; getent() { echo "jan:x:1000:1000::${W}/home:/bin/bash"; }
+      mkdir -p "$(dirname "${W}/home/$1")"; case "$1" in *.*/*.*) ln -s "${W}/repo/nie-ma" "${W}/home/$1" ;; *) ln -s "${W}/repo" "${W}/home/$1" ;; esac
+      _hyprland_write_default_config >/dev/null 2>&1; find "${W}/repo" "${W}/home/.config/hypr" -type f 2>/dev/null | grep -cv waybar || true )
+}
+for _d in .config .config/hypr .config/waybar .config/hypr/hyprland.conf .config/hypr/hyprland.lua; do assert_eq "dowiązanie ${_d}: nic przez nie ani obok" "$([[ "${_d}" == *waybar ]] && echo 1 || echo 0)" "$(_hypr_link "${_d}")"; done
+assert_eq "wszystko, co powstało, jest tego konta" ".config .config/hypr .config/hypr/hyprland.lua .config/waybar .config/waybar/config.jsonc" "$(
+    W=$(mktemp -d); mkdir "${W}/home"; export SKEL_DIR="${W}/skel" USERNAME=jan; getent() { echo "jan:x:1000:1000::${W}/home:/bin/bash"; }
+    chown() { [[ "$*" != *jan:jan* ]] || { f="${*: -1}"; f="${f#"${W}/home/"}"; [[ "$1" != -h ]] || f="${f%.*}"; echo "${f}" >> "${W}/chown"; }; }; _hyprland_write_default_config >/dev/null 2>&1; sort "${W}/chown" | paste -sd' ' -; rm -rf "${W}")"
+assert_eq "Retina: skala w cudzysłowie, inaczej w Lua to nil" "1" "$(APPLE_DETECTED=1 SHOW=.config/hypr/hyprland.lua _hypr_home | grep -c 'scale = "auto" })' || true)"
+assert_eq "…i pasek pod drugą nazwą" "hypr/hyprland.lua waybar/config=moj" "$(_hypr_home .config/waybar/config moj)"
+_lua=$(KEYMAP=uk SHOW=.config/hypr/hyprland.lua _hypr_home)
+assert_eq "klawiatura w nazwie, którą zna xkb" "1" "$(grep -c '^ *kb_layout = "gb",$' <<< "${_lua}" || true)"
+for _k in 'exec_cmd("waybar") end' 'exec_cmd("mako") end' '" + SPACE", hl.dsp.exec_cmd("wofi --show drun")' '" + Return", hl.dsp.exec_cmd("foot")' 'pipewire & sleep 1; wireplumber &' 'grim -g \"$(slurp)\" - | wl-copy'; do
+    assert_eq "jest: ${_k}" "1" "$(grep -cF "${_k}" <<< "${_lua}" || true)"
+done
 assert_eq "bez Hyprlanda końcowe okno nie mówi, że wszystko się udało" "Hyprland" "$(
     ENABLE_HYPRLAND=yes SKIPPED_LOG=$(mktemp) SESSION_ROOT=/nonexistent; _setup_hyprland_repo() { :; }; xbps-install() { return 1; }
     install_hyprland_ecosystem >/dev/null 2>&1; cut -f2 "${SKIPPED_LOG}" | grep -o '^Hyprland'; rm -f "${SKIPPED_LOG}")"
