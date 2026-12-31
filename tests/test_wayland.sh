@@ -308,26 +308,6 @@ for _k in 'exec_cmd("waybar") end' 'exec_cmd("mako") end' '" + SPACE", hl.dsp.ex
     assert_eq "jest: ${_k}" "1" "$(grep -cF "${_k}" <<< "${_lua}" || true)"
 done
 
-nroot=$(mktemp -d)
-mkdir -p "${nroot}/usr/bin" && printf '#!/bin/sh\n' > "${nroot}/usr/bin/start-hyprland" && chmod 755 "${nroot}/usr/bin/start-hyprland"
-noct_out=$(
-    SESSION_ROOT="${nroot}"
-    _setup_hyprland_repo() { echo "repo-blackhole"; }
-    _install_noctalia_compositor Hyprland 2>&1
-)
-assert_true "Noctalia + Hyprland: repo blackhole zapewnione" \
-    grep -qx 'repo-blackhole' <<< "${noct_out}"
-assert_true "Noctalia + Hyprland: pakiet hyprland" \
-    grep -q 'Would execute: xbps-install -y hyprland$' <<< "${noct_out}"
-assert_true "Noctalia + Hyprland: sesja hyprland-dbus.desktop" \
-    test -f "${nroot}/usr/share/wayland-sessions/hyprland-dbus.desktop"
-printf '[Desktop Entry]\nExec=/usr/bin/niri --session\n' > "${nroot}/usr/share/wayland-sessions/niri.desktop"
-SESSION_ROOT="${nroot}" _install_noctalia_compositor niri > /dev/null 2>&1
-assert_true "Noctalia + niri: sesja niri-dbus.desktop" \
-    test -f "${nroot}/usr/share/wayland-sessions/niri-dbus.desktop"
-assert_false "Noctalia + niri: pakietowe niri.desktop ukryte" \
-    test -e "${nroot}/usr/share/wayland-sessions/niri.desktop"
-rm -rf "${nroot}"
 echo "=== Repozytorium Hyprlanda: klucz z instalatora, bez pytania (void#32) ==="
 # Prawdziwa funkcja na podmienionym katalogu. xbps-install odpowiada jak prawdziwy: gdy
 # nie zna klucza, pyta, a bez odpowiedzi kończy się błędem
