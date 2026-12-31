@@ -192,6 +192,7 @@ assert_eq "tryb ręczny na gotowym ext4: układ btrfs z presetu nie zostaje" "ex
     FILESYSTEM=btrfs PARTITION_SCHEME=manual ROOT_PARTITION=/dev/x2 BTRFS_SUBVOLUMES="${_own}"; blkid() { echo ext4; }
     screen_filesystem_select >/dev/null 2>&1; echo "${FILESYSTEM} ${BTRFS_SUBVOLUMES-unset}")"
 assert_eq "tryb ręczny: Esc cofa i niczego nie zmienia, nie znaczy 'bez subwolumenów'" "btrfs [${_own}]" "$(SCHEME=manual _fs "${_own}" 255)"
+assert_eq "na nowym dysku Esc też cofa, zamiast otwierać pole do wpisania" "btrfs [${_own}]" "$(_fs "${_own}" 255 "@:/")"
 assert_eq "można wpisać inny" "btrfs [@:/]" "$(_fs "${_own}" 1 "@:/")"
 assert_eq "tryb ręczny na gotowym btrfs: tak samo" "btrfs [${_own}]" "$(SCHEME=manual _fs "${_own}" 0)"
 assert_eq "tryb ręczny, bez subwolumenów" "btrfs []" "$(SCHEME=manual _fs "${_own}" 1)"
@@ -209,6 +210,88 @@ _noctalia() {
 }
 for _c in niri sway Hyprland; do assert_eq "kompozytor ${_c} z presetu zostaje" "${_c}" "$(_noctalia "${_c}")"; done
 assert_eq "bez wyboru: Hyprland, jak dotąd" "Hyprland" "$(_noctalia "")"
+
+# ---------------------------------------------------------------------------
+echo "=== Język, klawiatura, serwer, programy: sam Enter zostawia wartości z presetu (void#47) ==="
+source "${DATA_DIR}/mirrors.sh"
+source "${TUI_DIR}/locale_config.sh"; source "${TUI_DIR}/network_config.sh"
+source "${TUI_DIR}/desktop_select.sh"; source "${TUI_DIR}/desktop_config.sh"
+# Enter: w menu pierwsza pozycja, na listach to, co zaznaczone, w polu podpowiedź,
+# w pytaniu „Yes", chyba że kursor stoi na „No"
+_enter() {
+    dialog_menu() { echo "$2"; }
+    dialog_inputbox() { echo "$3"; }
+    dialog_msgbox() { :; }
+    dialog_radiolist() { shift; while [[ $# -gt 0 ]]; do [[ "$3" != on ]] || echo "$1"; shift 3; done; }
+    dialog_checklist() { shift; local r=""; while [[ $# -gt 0 ]]; do [[ "$3" != on ]] || r+="${r:+ }$1"; shift 3; done; echo "${r}"; }
+    dialog_yesno() { [[ "${3:-}" != defaultno ]]; }
+    suggest_console_font() { echo ter-v32n; }
+}
+# _screens <NAZWA=wartość...> — cztery ekrany po samym Enter, potem wartości
+_screens() {
+    (
+        _enter; unset LOCALE KEYMAP MIRROR_URL CONSOLE_FONT TIMEZONE DESKTOP_TYPE DESKTOP_EXTRAS WAYLAND_ONLY
+        for v in "$@"; do printf -v "${v%%=*}" '%s' "${v#*=}"; done
+        for s in network_config locale_config desktop_select desktop_config; do "screen_${s}" >/dev/null 2>&1 || echo "${s}: $?"; done
+        echo "${LOCALE} ${KEYMAP} ${CONSOLE_FONT:--} ${MIRROR_URL} ${DESKTOP_TYPE} ${WAYLAND_ONLY} [${DESKTOP_EXTRAS}]"
+    )
+}
+assert_eq "wartości z listy" "pl_PL.UTF-8 pl ter-v20n https://void.sakamoto.pl kde no [firefox kcalc]" \
+    "$(_screens LOCALE=pl_PL.UTF-8 KEYMAP=pl CONSOLE_FONT=ter-v20n MIRROR_URL=https://void.sakamoto.pl WAYLAND_ONLY=no DESKTOP_TYPE=kde DESKTOP_EXTRAS="kcalc firefox")"
+assert_eq "wartości spoza listy" "nl_NL.UTF-8 dvorak - https://my.mirror/void kde yes [konsole yakuake kup]" \
+    "$(_screens LOCALE=nl_NL.UTF-8 KEYMAP=dvorak MIRROR_URL=https://my.mirror/void WAYLAND_ONLY=yes DESKTOP_EXTRAS="yakuake konsole kup")"
+assert_eq "bez presetu: jak dotąd" "en_US.UTF-8 us - https://repo-default.voidlinux.org kde yes [konsole dolphin kate firefox gwenview okular ark spectacle]" "$(_screens)"
+assert_eq "wszystkie programy odznaczone: tak zostaje" "[]" "$(_screens DESKTOP_EXTRAS= | sed 's/.* \[/[/')"
+assert_eq "programy z whiptail, w cudzysłowach" "[konsole kate]" "$(_screens 'DESKTOP_EXTRAS="konsole" "kate"' | sed 's/.* \[/[/')"
+assert_eq "GNOME z presetu ze swoimi programami" "gnome no [firefox gimp]" "$(_screens DESKTOP_TYPE=gnome WAYLAND_ONLY=no DESKTOP_EXTRAS="gimp firefox" | sed 's|.*org ||')"
+assert_eq "zmiana pulpitu: programy KDE nie przechodzą do GNOME" "gnome [gnome-tweaks firefox]" "$(
+    _enter; DESKTOP_TYPE=kde DESKTOP_EXTRAS="konsole kate" WAYLAND_ONLY=no; dialog_radiolist() { echo gnome; }
+    screen_desktop_select >/dev/null 2>&1; screen_desktop_config >/dev/null 2>&1; echo "${DESKTOP_TYPE} [${DESKTOP_EXTRAS}]")"
+assert_eq "Esc na pytaniu o Wayland cofa, to nie jest odmowa" "${TUI_BACK} yes" "$(
+    _enter; DESKTOP_TYPE=kde WAYLAND_ONLY=yes; dialog_yesno() { return 255; }; rc=0; screen_desktop_select >/dev/null 2>&1 || rc=$?; echo "${rc} ${WAYLAND_ONLY}")"
+assert_eq "…i niczego nie zmienia, choć wybrano już inny pulpit" "kde [konsole kcalc]" "$(
+    _enter; DESKTOP_TYPE=kde DESKTOP_EXTRAS="konsole kcalc"; dialog_radiolist() { echo gnome; }; dialog_yesno() { return 255; }
+    screen_desktop_select >/dev/null 2>&1 || true; echo "${DESKTOP_TYPE} [${DESKTOP_EXTRAS}]")"
+assert_eq "program podany dwa razy i odznaczony nie wraca" "[]" "$(
+    _enter; DESKTOP_TYPE=kde DESKTOP_EXTRAS="konsole konsole"; dialog_checklist() { echo ""; }; screen_desktop_config >/dev/null 2>&1; echo "[${DESKTOP_EXTRAS}]")"
+
+# Pytania tak/nie: kursor na odpowiedzi z presetu
+source "${TUI_DIR}/secureboot_config.sh"
+eval "$(sed -n '/^_screen_snapshots_prompt()/,/^}/p; /^_screen_luks_prompt()/,/^}/p' "${TUI_DIR}/filesystem_select.sh" | sed 's/^_screen_\([a-z]*\)_prompt()/_real_\1()/')"
+# _yn <NAZWA=wartość> <funkcja> [argument] — wartość po samym Enter
+_yn() {
+    (
+        _enter; unset ENABLE_SNAPPER LUKS_ENABLED ENABLE_SECUREBOOT; FILESYSTEM=btrfs BTRFS_SUBVOLUMES="${BTRFS_DEFAULT_SUBVOLUMES}" DRY_RUN=1
+        luks_prompt_passphrase() { return 0; }; _screen_luks_discards_prompt() { :; }; is_secureboot_active() { return 1; }
+        if [[ "$1" == *=* ]]; then printf -v "${1%%=*}" '%s' "${1#*=}"; fi
+        "${@:2}" >/dev/null 2>&1 || true; local n="${1%%=*}"; echo "${!n:-brak}"
+    )
+}
+for _case in "ENABLE_SNAPPER _real_snapshots btrfs" "LUKS_ENABLED _real_luks" "ENABLE_SECUREBOOT screen_secureboot_config"; do
+    read -r _n _f _a <<< "${_case}"
+    assert_eq "${_n}: no z presetu zostaje, yes też, bez presetu yes" "no yes yes" "$(_yn "${_n}=no" "${_f}" ${_a}) $(_yn "${_n}=yes" "${_f}" ${_a}) $(_yn "${_n}" "${_f}" ${_a})"
+done
+assert_eq "migawki: no ustawione przy ext4 nie jest odpowiedzią" "yes" "$(_yn ENABLE_SNAPPER=no _real_snapshots ext4)"
+
+# _luks <pierwsze przejście> — drugie to sam Enter: co z szyfrowaniem?
+_luks() {
+    (
+        _enter; unset LUKS_ENABLED; DRY_RUN=1 PARTITION_SCHEME=auto; _screen_luks_discards_prompt() { :; }; luks_prompt_passphrase() { [[ -z "${CANCEL:-}" ]]; }
+        case "$1" in
+            anulowane) CANCEL=1; _real_luks || true; CANCEL="" ;;
+            ręczny)    PARTITION_SCHEME=manual; _real_luks; PARTITION_SCHEME=auto ;;
+            nie)       dialog_yesno() { return 1; }; _real_luks; _enter ;;
+        esac >/dev/null 2>&1
+        _real_luks >/dev/null 2>&1; echo "${LUKS_ENABLED:-brak}"
+    )
+}
+assert_eq "anulowane hasło to nie rezygnacja z szyfrowania" "yes" "$(_luks anulowane)"
+assert_eq "…przejście przez tryb ręczny też nie" "yes" "$(_luks ręczny)"
+assert_eq "…a odpowiedź No zostaje" "no" "$(_luks nie)"
+
+# Pakiet kbd ma tylko br-abnt i br-abnt2
+assert_eq "klawiatura brazylijska: nazwa, która istnieje" "br-abnt2" "$(_enter; KEYMAP=br; screen_locale_config >/dev/null 2>&1; echo "${KEYMAP}")"
+assert_eq "…także na liście" "0" "$(grep -cE '^ *"br" ' "${TUI_DIR}/locale_config.sh" || true)"
 
 # ---------------------------------------------------------------------------
 echo "=== Pakiety: samo przejście przez ekran niczego nie gubi ==="

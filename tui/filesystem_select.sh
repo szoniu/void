@@ -90,7 +90,10 @@ Select No to skip subvolume creation." "${without}" || make=$?
             question="The following btrfs subvolumes will be created:\n\n$(_btrfs_layout_text "${BTRFS_SUBVOLUMES}")\nUse them?"
         fi
 
-        dialog_yesno "Btrfs Subvolumes" "${question}" || {
+        local layout_ok=0
+        dialog_yesno "Btrfs Subvolumes" "${question}" || layout_ok=$?
+        if [[ ${layout_ok} -gt 1 ]]; then return "${TUI_BACK}"; fi    # Esc goes back
+        if [[ ${layout_ok} -eq 1 ]]; then
             local custom
             custom=$(dialog_inputbox "Custom Subvolumes" \
                 "Enter subvolumes (format: name:mountpoint pairs, colon-separated):\n\
@@ -98,7 +101,7 @@ Example: @:/:@home:/home:@var-log:/var/log\n\n\
 Leave empty to install without subvolumes (no snapshots)." \
                 "${BTRFS_SUBVOLUMES:-${BTRFS_DEFAULT_SUBVOLUMES}}") || return "${TUI_BACK}"
             BTRFS_SUBVOLUMES="${custom}"
-        }
+        fi
 
         export BTRFS_SUBVOLUMES
     else
@@ -107,7 +110,7 @@ Leave empty to install without subvolumes (no snapshots)." \
         unset BTRFS_SUBVOLUMES
     fi
 
-    _screen_snapshots_prompt || return "${TUI_BACK}"
+    _screen_snapshots_prompt "${fs_before}" || return "${TUI_BACK}"
     _screen_luks_prompt || return "${TUI_BACK}"
 
     einfo "Filesystem: ${FILESYSTEM}, LUKS: ${LUKS_ENABLED:-no}"
@@ -134,7 +137,9 @@ _screen_snapshots_prompt() {
         return 0
     fi
 
-    local answer=0
+    # With another filesystem before, "no" was not an answer but the only possibility
+    local answer=0 was=""
+    if [[ "${1:-}" == "btrfs" ]]; then was="${ENABLE_SNAPPER:-}"; fi
     dialog_yesno "Btrfs Snapshots" \
         "Set up automatic snapshots (snapper + grub-btrfs)?\n\n\
   - hourly timeline snapshot, daily cleanup (via cron)\n\
@@ -142,7 +147,8 @@ _screen_snapshots_prompt() {
   - 'xbps-snapshot -Su' wraps an update in two snapshots\n\n\
 Useful on a rolling release: a bad update is one reboot\n\
 away from being undone. Costs disk space — retention is\n\
-5 hourly / 7 daily / 2 weekly / 1 monthly by default." || answer=$?
+5 hourly / 7 daily / 2 weekly / 1 monthly by default." \
+        "$(cursor_on "${was}")" || answer=$?
     if [[ ${answer} -gt 1 ]]; then return 1; fi    # Esc goes back
     if [[ ${answer} -eq 0 ]]; then
         ENABLE_SNAPPER="yes"
@@ -159,10 +165,13 @@ away from being undone. Costs disk space — retention is\n\
 # Only offered for schemes where the installer creates the root filesystem:
 # in manual mode the partition already exists (and may already be a container
 # the user set up themselves), so the installer does not touch it.
+#
+# "no" is written down only when somebody has said it. Everywhere else the variable is
+# unset, which means the same to the rest of the installer: the cursor of the question
+# stands on the answer given before, and Enter must not leave a disk unencrypted because
+# the window with the passphrase was cancelled.
 _screen_luks_prompt() {
     if [[ "${PARTITION_SCHEME:-}" == "manual" ]]; then
-        LUKS_ENABLED="${LUKS_ENABLED:-no}"
-        export LUKS_ENABLED
         _luks_discards_off
         return 0
     fi
@@ -170,8 +179,7 @@ _screen_luks_prompt() {
     # Void's live ISO ships cryptsetup in every flavour, but the installer
     # also runs from other live media.
     if [[ "${DRY_RUN:-0}" != "1" ]] && ! command -v cryptsetup >/dev/null 2>&1; then
-        LUKS_ENABLED="no"
-        export LUKS_ENABLED
+        unset LUKS_ENABLED
         _luks_discards_off
         einfo "cryptsetup not available on this live medium — encryption not offered"
         return 0
@@ -192,7 +200,8 @@ _screen_luks_prompt() {
         "Encrypt the root partition with LUKS?\n\n\
 Everything except the EFI partition is encrypted. You type\n\
 a passphrase at every boot, before the system starts.\n\n\
-There is NO recovery if the passphrase is lost.${warn}" || answer=$?
+There is NO recovery if the passphrase is lost.${warn}" \
+        "$(cursor_on "${LUKS_ENABLED:-}")" || answer=$?
     if [[ ${answer} -gt 1 ]]; then return 1; fi
 
     if [[ ${answer} -eq 0 ]]; then
@@ -200,13 +209,12 @@ There is NO recovery if the passphrase is lost.${warn}" || answer=$?
         export LUKS_ENABLED
 
         if ! luks_prompt_passphrase; then
-            LUKS_ENABLED="no"
-            export LUKS_ENABLED
+            unset LUKS_ENABLED
             _luks_discards_off
             return 1
         fi
 
-        _screen_luks_discards_prompt
+        _screen_luks_discards_prompt || return 1
     else
         LUKS_ENABLED="no"
         export LUKS_ENABLED
@@ -248,7 +256,8 @@ _screen_luks_discards_prompt() {
         return 0
     fi
 
-    if dialog_yesno "TRIM on the Encrypted Disk" \
+    local answer=0
+    dialog_yesno "TRIM on the Encrypted Disk" \
         "Allow TRIM (discard) on the encrypted root?\n\n\
 Without it the weekly TRIM job cannot reach anything on\n\
 the encrypted disk — on an SSD that means write speed\n\
@@ -259,7 +268,9 @@ often tell the filesystem type — without the passphrase.\n\
 The data itself stays encrypted either way.\n\n\
 Say yes on a laptop SSD you care about keeping fast.\n\
 Say no if the disk may end up in someone else's hands\n\
-and even the used-block map matters." "defaultno"; then
+and even the used-block map matters." "defaultno" || answer=$?
+    if [[ ${answer} -gt 1 ]]; then return 1; fi    # Esc goes back
+    if [[ ${answer} -eq 0 ]]; then
         LUKS_ALLOW_DISCARDS="yes"
         ewarn "TRIM enabled on the encrypted root — the used-block map is visible"
     else

@@ -45,7 +45,7 @@ screen_secureboot_config() {
     sb_text+="Shim will be downloaded from Fedora (signed by Microsoft)."
 
     local rc=0
-    dialog_yesno "Secure Boot" "${sb_text}" || rc=$?
+    dialog_yesno "Secure Boot" "${sb_text}" "$(cursor_on "${ENABLE_SECUREBOOT:-}")" || rc=$?
     if [[ ${rc} -eq 0 ]]; then
         ENABLE_SECUREBOOT="yes"
     elif [[ ${rc} -eq 1 ]]; then

@@ -69,12 +69,13 @@ screen_gpu_config() {
 
             # Ask about open kernel module
             if [[ "${GPU_USE_NVIDIA_OPEN:-no}" == "yes" ]]; then
+                local open_rc=0
                 dialog_yesno "NVIDIA Open Kernel" \
                     "Your GPU supports the open-source NVIDIA kernel module.\n\n\
 This is recommended for Turing (RTX 20xx) and newer GPUs.\n\n\
-Use the open kernel module?" \
-                    && GPU_USE_NVIDIA_OPEN="yes" \
-                    || GPU_USE_NVIDIA_OPEN="no"
+Use the open kernel module?" || open_rc=$?
+                if [[ ${open_rc} -gt 1 ]]; then return "${TUI_BACK}"; fi    # Esc goes back
+                if [[ ${open_rc} -eq 1 ]]; then GPU_USE_NVIDIA_OPEN="no"; fi
             fi
 
             if [[ "${HYBRID_GPU:-no}" != "yes" ]]; then

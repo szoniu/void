@@ -18,10 +18,13 @@ screen_desktop_select() {
         return "${TUI_BACK}"
     fi
 
+    _screen_wayland_only_prompt "${choice}" || return "${TUI_BACK}"
+
+    # Only now, Esc on the question above must not lose anything. Applications chosen
+    # for the other desktop say nothing about this one.
+    if [[ "${choice}" != "${current}" ]]; then unset DESKTOP_EXTRAS; fi
     DESKTOP_TYPE="${choice}"
     export DESKTOP_TYPE
-
-    _screen_wayland_only_prompt || return "${TUI_BACK}"
 
     einfo "Desktop type: ${DESKTOP_TYPE}, Wayland-only: ${WAYLAND_ONLY:-no}"
     return "${TUI_NEXT}"
@@ -36,7 +39,7 @@ screen_desktop_select() {
 #   - GNOME: GDM depends on the full xorg-server, so GDM is replaced with
 #     greetd + tuigreet. Without that swap the option would be meaningless.
 _screen_wayland_only_prompt() {
-    local desktop="${DESKTOP_TYPE:-kde}"
+    local desktop="$1"
     local detail=""
 
     if [[ "${desktop}" == "gnome" ]]; then
@@ -49,12 +52,17 @@ switched to Wayland (kwin_wayland), which is the piece\n\
 that would otherwise start an X server at boot."
     fi
 
-    if dialog_yesno "Wayland-only Installation" \
+    # Enter keeps what a preset or an earlier visit has said, Esc goes back
+    local answer=0
+    dialog_yesno "Wayland-only Installation" \
         "Install without the X server (xorg-server)?\n\n\
 ${detail}\n\n\
 X11 applications keep working through Xwayland.\n\
 Say no if you rely on X-only tooling (screen sharing in\n\
-older apps, some remote-desktop and automation tools)."; then
+older apps, some remote-desktop and automation tools)." \
+        "$(cursor_on "${WAYLAND_ONLY:-}")" || answer=$?
+    if [[ ${answer} -gt 1 ]]; then return 1; fi
+    if [[ ${answer} -eq 0 ]]; then
         WAYLAND_ONLY="yes"
     else
         WAYLAND_ONLY="no"
