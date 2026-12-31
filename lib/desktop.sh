@@ -478,10 +478,11 @@ _setup_hyprland_repo() {
         return 0
     fi
 
-    mkdir -p /var/db/xbps/keys
-    cp "${DATA_DIR}/hyprland-repo-key.plist" "/var/db/xbps/keys/${_HYPRLAND_REPO_KEY}.plist"
-    if ! xbps-install -S -i -R "${repo_url}" </dev/null >> "${LOG_FILE}" 2>&1; then
-        ewarn "${repo_url} does not answer or is signed with another key. Not added, its packages will be skipped"
+    # Also of an earlier attempt: whatever goes wrong now, no entry is left behind
+    rm -f "${conf}"
+    if ! { mkdir -p /var/db/xbps/keys && cp "${DATA_DIR}/hyprland-repo-key.plist" "/var/db/xbps/keys/${_HYPRLAND_REPO_KEY}.plist"; } ||
+       ! xbps-install -S -i -R "${repo_url}" </dev/null >> "${LOG_FILE}" 2>&1; then
+        ewarn "${repo_url} does not answer, or is signed with a key this installer does not know. Not added, its packages will be skipped"
         return 0
     fi
 

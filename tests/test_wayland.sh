@@ -300,14 +300,18 @@ _repo_hyprlanda() {
             if [[ "$*" != *"-R "* || -s "${R}/keys/${KEY}.plist" ]]; then return 0; fi
             read -r a && echo "odpowiedź:${a}" >> "${R}/slad"; return 1
         }
-        rc=0; _setup_hyprland_repo >/dev/null 2>&1 </dev/null || rc=$?
+        echo "repository=stary" > "${R}/xbps.d/20-blackhole.conf"      # po wcześniejszej próbie
+        [[ -z "${NO_DATA:-}" ]] || DATA_DIR=/nonexistent
+        # „y” na wejściu: nikt nie może go wziąć za zgodę na obcy klucz
+        rc=0; _setup_hyprland_repo >/dev/null 2>&1 <<< "y" || rc=$?
         cd "${R}"; echo "${rc} $(cat xbps.d/*.conf 2>/dev/null || echo bez-wpisu) $(paste -sd, slad 2>/dev/null)"
     )
 }
 _url="https://mirror.black-hole.dev/x86_64"
 assert_eq "klucz ten co w instalatorze: wpis i synchronizacja" "0 repository=${_url} -S -i -R ${_url},-Sy" "$(_repo_hyprlanda "${_HYPRLAND_REPO_KEY}")"
 assert_eq "repozytorium podpisane innym kluczem: bez wpisu i bez zgody" "0 bez-wpisu -S -i -R ${_url}" "$(_repo_hyprlanda "00:11:22:33")"
-assert_eq "repozytorium nie odpowiada: bez wpisu" "0 bez-wpisu " "$(CURL=nie _repo_hyprlanda "${_HYPRLAND_REPO_KEY}")"
+assert_eq "brak pliku z kluczem nie kończy instalacji" "0 bez-wpisu " "$(NO_DATA=1 _repo_hyprlanda "${_HYPRLAND_REPO_KEY}")"
+assert_eq "repozytorium nie odpowiada: nic nie dochodzi, stary wpis bez zmian" "0 repository=stary " "$(CURL=nie _repo_hyprlanda "${_HYPRLAND_REPO_KEY}")"
 # xbps szuka klucza po nazwie pliku, a nazwa to MD5 klucza w zapisie ssh
 _plist_key() { sed -n 's|.*<data>\(.*\)</data>.*|\1|p' "${SCRIPT_DIR}/data/hyprland-repo-key.plist" | base64 -d; }
 assert_eq "w pliku jest klucz publiczny, nic więcej" "1 0" "$(_plist_key | grep -c 'BEGIN PUBLIC KEY') $(_plist_key | grep -c PRIVATE || true)"
