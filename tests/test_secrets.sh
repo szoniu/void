@@ -82,17 +82,38 @@ assert_eq "w argumentach procesu nie ma hasha" "0" "$(grep -c 'HASHROOTA\|HASHKO
 assert_eq "log mówi, czyje hasło ustawiono" "tak" \
     "$(grep -q 'password' "${LOG_FILE}" && echo tak || echo nie)"
 
-echo "=== Preset: niesie hashe, więc tylko dla właściciela ==="
+echo "=== Preset: hashe haseł tylko na życzenie (void#47) ==="
+preset_export "${TEST_TMPDIR}/bez.conf" >/dev/null 2>&1
+assert_eq "bez słowa o hasłach: hasha nie ma, także w komentarzu" "0" \
+    "$(grep -c 'HASHROOTA\|HASHKONTA\|PASSWORD_HASH' "${TEST_TMPDIR}/bez.conf" || true)"
+assert_eq "…a reszta konta zostaje" "USERNAME='maciej'" "$(grep '^USERNAME=' "${TEST_TMPDIR}/bez.conf" || true)"
+assert_eq "…i plik mówi, że o hasła zapyta kreator" "1" "$(grep -c '^# .*asks for' "${TEST_TMPDIR}/bez.conf" || true)"
+preset_export "${TEST_TMPDIR}/inne.conf" yes >/dev/null 2>&1
+assert_eq "zgodą jest tylko with-passwords, nie byle co" "0" "$(grep -c 'HASHROOTA\|HASHKONTA' "${TEST_TMPDIR}/inne.conf" || true)"
+( IFS=:; preset_export "${TEST_TMPDIR}/ifs.conf" >/dev/null 2>&1 )
+assert_eq "…także gdy wołający zmienił IFS" "0" "$(grep -c 'HASHROOTA\|HASHKONTA' "${TEST_TMPDIR}/ifs.conf" || true)"
+assert_eq "wczytany w nowej sesji: brakuje samych haseł" "ROOT_PASSWORD_HASH USER_PASSWORD_HASH" "$(
+    unset "${ACCOUNT_VARS[@]}"; preset_import "${TEST_TMPDIR}/bez.conf" >/dev/null 2>&1
+    for v in "${ACCOUNT_VARS[@]}"; do [[ -n "${!v:-}" ]] || echo "${v}"; done | paste -sd' ' -)"
+assert_eq "wczytany po innym w tej samej sesji: nie dziedziczy cudzych haseł" "maciej brak brak" "$(
+    USERNAME=alice ROOT_PASSWORD_HASH='$6$cudzy$1' USER_PASSWORD_HASH='$6$cudzy$2'
+    preset_import "${TEST_TMPDIR}/bez.conf" >/dev/null 2>&1; echo "${USERNAME} ${ROOT_PASSWORD_HASH:-brak} ${USER_PASSWORD_HASH:-brak}")"
+echo 'HOSTNAME="$(id)"' > "${TEST_TMPDIR}/zly.conf"
+assert_eq "…a gdy się nie wczytał, nic się nie zmienia" '$6$moj$1 $6$moj$2' "$(
+    ROOT_PASSWORD_HASH='$6$moj$1' USER_PASSWORD_HASH='$6$moj$2'
+    preset_import "${TEST_TMPDIR}/zly.conf" >/dev/null 2>&1 || true; echo "${ROOT_PASSWORD_HASH:-brak} ${USER_PASSWORD_HASH:-brak}")"
+
+echo "=== Preset z hashami: tylko dla właściciela ==="
 (
     umask 022
-    preset_export "${TEST_TMPDIR}/nowy.conf" >/dev/null 2>&1
+    preset_export "${TEST_TMPDIR}/nowy.conf" with-passwords >/dev/null 2>&1
     : > "${TEST_TMPDIR}/stary.conf"
-    preset_export "${TEST_TMPDIR}/stary.conf" >/dev/null 2>&1
+    preset_export "${TEST_TMPDIR}/stary.conf" with-passwords >/dev/null 2>&1
 )
 assert_eq "nowy preset ma prawa 600" "rw-------" "$(_mode "${TEST_TMPDIR}/nowy.conf")"
 assert_eq "nadpisany preset też"     "rw-------" "$(_mode "${TEST_TMPDIR}/stary.conf")"
-assert_eq "hash jest w presecie"     "1" \
-    "$(grep -c '^ROOT_PASSWORD_HASH=' "${TEST_TMPDIR}/nowy.conf" || true)"
+assert_eq "oba hashe są w presecie"  "2" \
+    "$(grep -c '^[A-Z]*_PASSWORD_HASH=.*HASH\(ROOTA\|KONTA\)' "${TEST_TMPDIR}/nowy.conf" || true)"
 
 echo ""
 echo "=== Results ==="

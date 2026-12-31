@@ -174,8 +174,9 @@ echo ""
 echo "=== Test: an exported preset is a file of its own ==="
 T=$(mktemp -d)
 echo old > "${T}/exported.conf"; chmod 644 "${T}/exported.conf"; exec 3< "${T}/exported.conf"
-( ROOT_PASSWORD_HASH='$6$a$b' KEYMAP=pl; preset_export "${T}/exported.conf" ) >/dev/null 2>&1 || true
+( ROOT_PASSWORD_HASH='$6$a$b' KEYMAP=pl; preset_export "${T}/exported.conf" with-passwords ) >/dev/null 2>&1 || true
 assert_eq "whoever had the old file open does not get the hashes" "old" "$(cat <&3)"; exec 3<&-
+assert_eq "…the new one has them" "1" "$(grep -c '^ROOT_PASSWORD_HASH=' "${T}/exported.conf" || true)"
 assert_eq "…the new one is for its owner only" "-rw-------" "$(command ls -l "${T}/exported.conf" | cut -c1-10)"
 assert_eq "…and loads" "pl" "$( ( unset KEYMAP; config_load "${T}/exported.conf" >/dev/null 2>&1; echo "${KEYMAP:-}" ) )"
 assert_eq "a directory is refused, nothing gets into it" "1 0 1" "$(mkdir -p "${T}/dir"; rc=0; preset_export "${T}/dir" >/dev/null 2>&1 || rc=$?; echo "${rc} $(find "${T}/dir" -mindepth 1 | wc -l) $(find "${T}" -maxdepth 1 -name 'dir*' | wc -l)")"
