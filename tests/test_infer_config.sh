@@ -474,6 +474,14 @@ touch "${local_root}/var/swapfile"
 rc=0
 infer_config_from_partition "/dev/sda2" "ext4" || rc=$?
 assert_eq "SWAP_TYPE file (swapfile)" "file" "${SWAP_TYPE:-}"
+# The swap phase adds it to fstab, and there it was taken for a partition of that name
+for _file in /var/swapfile /var/swap/swapfile; do
+    assert_eq "…also with ${_file} in fstab: a file, no partition" "file []" "$(
+        clear_config_vars; echo "${_file}    none    swap    sw    0 0" >> "${local_root}/etc/fstab"
+        infer_config_from_partition "/dev/sda2" "ext4" >/dev/null 2>&1; echo "${SWAP_TYPE:-} [${SWAP_PARTITION:-}]")"
+done
+rm "${local_root}/var/swapfile"; mkdir "${local_root}/var/swap"; touch "${local_root}/var/swap/swapfile"
+assert_eq "SWAP_TYPE file (own btrfs subvolume)" "file" "$(unset SWAP_TYPE; _infer_swap_type "${local_root}"; echo "${SWAP_TYPE:-}")"
 
 rm -rf "${ROOTS}"
 

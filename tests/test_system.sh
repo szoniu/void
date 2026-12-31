@@ -653,6 +653,35 @@ assert_true "system_set_keymap applies the console font too" \
 
 rm -f "${LOG_FILE}"
 
+echo "=== Plik wymiany: na btrfs we własnym subwolumenie (void#47) ==="
+source "${LIB_DIR}/resume.sh"
+# _swapfile <system plików> [ile razy] — polecenia, potem wpisy w fstab
+_swapfile() {
+    (
+        SWAP_ROOT="${TMP_ROOT}/swapfile"; rm -rf "${SWAP_ROOT}"; mkdir -p "${SWAP_ROOT}/etc" "${SWAP_ROOT}/var"
+        echo "UUID=r / $1 defaults 0 1" > "${SWAP_ROOT}/etc/fstab"
+        FILESYSTEM="$1" SWAP_TYPE=file SWAP_SIZE_MIB=512 DRY_RUN=0
+        said() { echo "${*//${SWAP_ROOT}/}" >&3; }
+        _is_btrfs_subvolume() { [[ -e "${TMP_ROOT}/created" ]]; }; rm -f "${TMP_ROOT}/created"     # powstał przez btrfs
+        if [[ -n "${OLD_FILE:-}" ]]; then touch "${SWAP_ROOT}/var/swapfile"; echo "/var/swapfile none swap sw 0 0" >> "${SWAP_ROOT}/etc/fstab"; fi
+        if [[ -n "${PLAIN_DIR:-}" ]]; then mkdir "${SWAP_ROOT}/var/swap"; fi
+        btrfs() { said "btrfs $*"; case "$1 $2" in "subvolume create") mkdir "$3" && touch "${TMP_ROOT}/created" ;; "filesystem mkswapfile") [[ ! -e "$5" ]] && : > "$5" ;; esac; }
+        dd() { said "dd ${*: -2:1}"; }; mkswap() { said "mkswap $*"; }; swapon() { said "swapon $*"; }; swapoff() { :; }
+        try() { shift; "$@"; }
+        for (( n = 0; n < ${2:-1}; n++ )); do swap_setup; done >/dev/null 2>&1
+        said "fstab: $(grep -c swap "${SWAP_ROOT}/etc/fstab") $(grep swap "${SWAP_ROOT}/etc/fstab" | head -1 | cut -d' ' -f1)"
+    ) 3>&1 | paste -sd'|' -
+}
+# Migawka subwolumenu z aktywnym plikiem wymiany: „Text file busy", kod 1 (maszyna, btrfs-progs 6.11)
+assert_eq "btrfs: własny subwolumen, plik w nim" \
+    "btrfs subvolume create /var/swap|btrfs filesystem mkswapfile --size 512m /var/swap/swapfile|swapon /var/swap/swapfile|fstab: 1 /var/swap/swapfile" "$(_swapfile btrfs)"
+assert_eq "…także gdy po powrocie do migawki został tam zwykły katalog" "btrfs subvolume create /var/swap" "$(PLAIN_DIR=1 _swapfile btrfs | cut -d'|' -f1)"
+assert_eq "…plik zostawiony w @ przez starszą wersję znika, także z fstab" "fstab: 1 /var/swap/swapfile no" "$(OLD_FILE=1 _swapfile btrfs | tr '|' '\n' | tail -1) $([[ -e "${TMP_ROOT}/swapfile/var/swapfile" ]] && echo yes || echo no)"
+assert_eq "ext4: jak dotąd" "dd count=512|mkswap /var/swapfile|swapon /var/swapfile|fstab: 1 /var/swapfile" "$(_swapfile ext4)"
+assert_eq "bez pliku (system z migawki) start idzie dalej: nofail" "sw,nofail" "$(_swapfile btrfs >/dev/null; awk '$3 == "swap" { print $4 }' "${TMP_ROOT}/swapfile/etc/fstab")"
+assert_eq "faza przerwana i powtórzona: jeden subwolumen, jeden wpis w fstab" "1 fstab: 1 /var/swap/swapfile" \
+    "$(_swapfile btrfs 2 | tr '|' '\n' | awk '/subvolume create/ { n++ } END { print n, $0 }')"
+
 echo "=== zram: zstd w konfiguracji zramen ==="
 zroot="${TMP_ROOT}/zram"
 mkdir -p "${zroot}/etc/sv/zramen"

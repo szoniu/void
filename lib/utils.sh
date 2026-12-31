@@ -751,7 +751,11 @@ _infer_from_fstab() {
         fi
 
         # Swap detection by fstype
-        if [[ "${fstype}" == "swap" && -n "${dev}" && ! "${dev}" =~ ^UUID= ]]; then
+        # A file is no partition: taken for one it matched no disk, and --resume stopped
+        if [[ "${fstype}" == "swap" && "${dev}" == /* && "${dev}" != /dev/* ]]; then
+            SWAP_TYPE="file"
+            export SWAP_TYPE
+        elif [[ "${fstype}" == "swap" && -n "${dev}" && ! "${dev}" =~ ^UUID= ]]; then
             SWAP_PARTITION="${dev}"
             SWAP_TYPE="partition"
             export SWAP_PARTITION SWAP_TYPE
@@ -980,7 +984,7 @@ _infer_swap_type() {
     fi
 
     # swap file
-    if [[ -f "${mp}/var/swapfile" ]] || [[ -f "${mp}/swapfile" ]]; then
+    if [[ -f "${mp}/var/swapfile" || -f "${mp}/var/swap/swapfile" || -f "${mp}/swapfile" ]]; then
         SWAP_TYPE="file"
         export SWAP_TYPE
         return 0

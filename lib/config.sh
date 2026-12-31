@@ -474,7 +474,18 @@ validate_config() {
     fi
 
     # --- Cross-field logic ---
-    if [[ "${SWAP_TYPE:-}" == "file" ]] && \
+    # Pages of memory are written to swap, keys and passwords among them. A partition next
+    # to the encrypted root keeps them readable for anybody who has the disk. One that an
+    # installation begun earlier has made already does not stop --resume.
+    if [[ "${LUKS_ENABLED:-no}" == "yes" && "${SWAP_TYPE:-}" == "partition" ]] && \
+       _validate_phase_pending "${mode}" "disks" && \
+       ! { [[ -n "${SWAP_PARTITION:-}" ]] && declare -F resuming_in_wizard >/dev/null && resuming_in_wizard; }; then
+        errors+=("SWAP_TYPE=partition — not encrypted, next to an encrypted root. Use zram or file")
+    fi
+
+    # The size is needed only to make it. Read back from the installed system there is
+    # none, and --resume opened the wizard for nothing.
+    if [[ "${SWAP_TYPE:-}" == "file" ]] && _validate_phase_pending "${mode}" "swap_setup" && \
        [[ ! "${SWAP_SIZE_MIB:-}" =~ ^[1-9][0-9]*$ ]]; then
         errors+=("SWAP_TYPE=file requires SWAP_SIZE_MIB > 0")
     fi
