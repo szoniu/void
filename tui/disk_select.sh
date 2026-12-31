@@ -32,6 +32,15 @@ _systems_on_disk() {
     done < <(lsblk -lnpo PATH,FSTYPE "$1" 2>/dev/null || true)
 }
 
+# _partition_row <line of lsblk -P> — Sets pname, psize, pfstype and plabel of the caller
+#
+# Read as columns, a partition with a label and no filesystem anybody knows had the label
+# for its type: one called "ntfs" was offered for shrinking.
+_partition_row() {
+    pname=$(_lsblk_field NAME "$1"); psize=$(_lsblk_field SIZE "$1")
+    pfstype=$(_lsblk_field FSTYPE "$1"); plabel=$(_lsblk_field LABEL "$1")
+}
+
 # _get_partition_info_for_dialog — Build rich partition list with OS info
 # Args: disk esp_partition
 # Populates: part_items[] (tag, description pairs) and DANGEROUS_PARTITIONS[]
@@ -43,7 +52,8 @@ _get_partition_info_for_dialog() {
     while IFS= read -r line; do
         [[ -z "${line}" ]] && continue
         local pname psize pfstype plabel
-        read -r pname psize pfstype plabel <<< "${line}"
+        _partition_row "${line}"
+        [[ -n "${pname}" ]] || continue
         local pdev="/dev/${pname}"
 
         # Skip the disk device itself and ESP
@@ -66,7 +76,7 @@ _get_partition_info_for_dialog() {
         fi
 
         part_items+=("${pdev}" "${desc}")
-    done < <(lsblk -lno NAME,SIZE,FSTYPE,LABEL "${disk}" 2>/dev/null | tail -n +2)
+    done < <(lsblk -Pno NAME,SIZE,FSTYPE,LABEL "${disk}" 2>/dev/null | tail -n +2)
 }
 
 # _shrink_wizard — Interactive wizard for shrinking a partition to make room for Void
@@ -91,7 +101,8 @@ Make sure you have a full backup before continuing." || true
     while IFS= read -r line; do
         [[ -z "${line}" ]] && continue
         local pname psize pfstype plabel
-        read -r pname psize pfstype plabel <<< "${line}"
+        _partition_row "${line}"
+        [[ -n "${pname}" ]] || continue
         local pdev="/dev/${pname}"
 
         # Skip disk itself, ESP, and unshrinkable filesystems
@@ -131,7 +142,7 @@ Make sure you have a full backup before continuing." || true
         shrink_items+=("${pdev}" "${desc}" "${on_off}")
         shrink_parts+=("${pdev}")
         shrink_fstypes+=("${pfstype}")
-    done < <(lsblk -lno NAME,SIZE,FSTYPE,LABEL "${disk}" 2>/dev/null | tail -n +2)
+    done < <(lsblk -Pno NAME,SIZE,FSTYPE,LABEL "${disk}" 2>/dev/null | tail -n +2)
 
     if [[ ${#shrink_items[@]} -eq 0 ]]; then
         # APFS/HFS+ deserve their own message: no Linux tool can resize an
