@@ -262,14 +262,23 @@ _gum_backtitle() {
     echo ""
 }
 
+# How gum draws. The font of the bare console has no rounded corners, no triangle and no
+# tick (see screen_text).
+_GUM_BORDER="rounded" _GUM_CURSOR="▸ " _GUM_DASH=" — " _GUM_MARKS=()
+if [[ "${TERM:-}" == "linux" ]]; then
+    _GUM_BORDER="normal" _GUM_CURSOR="> " _GUM_DASH=" - "
+    _GUM_MARKS=(--selected-prefix "[x] " --unselected-prefix "[ ] " --cursor-prefix "[ ] ")
+fi
+
 # Styled box with rounded border and cyan header — matches dialogrc theme
 _gum_style_box() {
-    local title="$1" text="$2"
+    local title text
+    title=$(screen_text "$1"); text=$(screen_text "$2")
     local body
     body=$(dialog_text "${text}")
     local content
     content=$(printf '%s\n\n%s' "$(gum style --bold --foreground 6 "${title}")" "${body}")
-    gum style --border rounded --border-foreground 6 \
+    gum style --border "${_GUM_BORDER}" --border-foreground 6 \
         --padding "1 2" --width "${DIALOG_WIDTH}" \
         "${content}"
 }
@@ -278,7 +287,8 @@ _gum_style_box() {
 
 # dialog_infobox — Display a message without waiting for input (returns immediately)
 dialog_infobox() {
-    local title="$1" text="$2"
+    local title text
+    title=$(screen_text "$1"); text=$(screen_text "$2")
     if [[ "${DIALOG_CMD}" == "gum" ]]; then
         printf '\033[H\033[2J' >/dev/tty
         _gum_backtitle
@@ -293,7 +303,8 @@ dialog_infobox() {
 
 # dialog_msgbox — Display a message box
 dialog_msgbox() {
-    local title="$1" text="$2"
+    local title text
+    title=$(screen_text "$1"); text=$(screen_text "$2")
     if [[ "${DIALOG_CMD}" == "gum" ]]; then
         printf '\033[H\033[2J' >/dev/tty
         _gum_backtitle
@@ -332,7 +343,8 @@ dialog_msgbox() {
 # for questions where declining is the safe answer — a security trade-off, a
 # destructive step — so that hitting Enter cannot silently turn something on.
 dialog_yesno() {
-    local title="$1" text="$2" default="${3:-}"
+    local title text default="${3:-}"
+    title=$(screen_text "$1"); text=$(screen_text "$2")
     if [[ "${DIALOG_CMD}" == "gum" ]]; then
         local _gum_rc=0 _choice _gum_order=$'Yes\nNo'
         if [[ "${default}" == "defaultno" ]]; then
@@ -343,7 +355,7 @@ dialog_yesno() {
         _gum_style_box "${title}" "${text}"
         echo ""
         _choice=$(_gum_ask "${_gum_order}" choose \
-            --cursor "▸ " --cursor.foreground 6 \
+            --cursor "${_GUM_CURSOR}" --cursor.foreground 6 \
             --selected.foreground 0 --selected.background 6 \
             --no-show-help) || _gum_rc=$?
         if [[ ${_gum_rc} -eq ${_GUM_NO_ANSWER} ]]; then
@@ -394,7 +406,8 @@ dialog_yesno() {
 
 # dialog_inputbox — Get text input. Prints result to stdout.
 dialog_inputbox() {
-    local title="$1" text="$2" default="${3:-}"
+    local title text default="${3:-}"
+    title=$(screen_text "$1"); text=$(screen_text "$2")
     local result
     if [[ "${DIALOG_CMD}" == "gum" ]]; then
         printf '\033[H\033[2J' >/dev/tty
@@ -439,7 +452,8 @@ dialog_inputbox() {
 
 # dialog_passwordbox — Get password input
 dialog_passwordbox() {
-    local title="$1" text="$2"
+    local title text
+    title=$(screen_text "$1"); text=$(screen_text "$2")
     local result
     if [[ "${DIALOG_CMD}" == "gum" ]]; then
         printf '\033[H\033[2J' >/dev/tty
@@ -476,12 +490,22 @@ dialog_passwordbox() {
     echo "${result}"
 }
 
+# _screen_items <items per row> — Descriptions of the caller's items, in letters the
+# screen has. The tags stay: they are the answer.
+_screen_items() {
+    local i
+    if [[ "${TERM:-}" != "linux" ]]; then return 0; fi
+    for (( i = 1; i < ${#items[@]}; i += $1 )); do items[i]=$(screen_text "${items[i]}"); done
+}
+
 # dialog_menu — Display a menu. Prints selected tag to stdout.
 # Usage: dialog_menu "title" "tag1" "desc1" "tag2" "desc2" ...
 dialog_menu() {
-    local title="$1"
+    local title
+    title=$(screen_text "$1")
     shift
     local -a items=("$@")
+    _screen_items 2
     local result
 
     if [[ "${DIALOG_CMD}" == "gum" ]]; then
@@ -492,7 +516,7 @@ dialog_menu() {
         local i
         for (( i=0; i<${#items[@]}; i+=2 )); do
             gum_tags+=("${items[i]}")
-            gum_lines+=("${items[i]} — ${items[i+1]}")
+            gum_lines+=("${items[i]}${_GUM_DASH}${items[i+1]}")
         done
         local header
         header=$(gum style --foreground 6 --bold "  ${title}")
@@ -501,7 +525,7 @@ dialog_menu() {
             --header "${header}" \
             --height "${DIALOG_LIST_HEIGHT}" \
             --no-show-help \
-            --cursor "▸ " \
+            --cursor "${_GUM_CURSOR}" \
             --cursor.foreground 6 \
             --selected.foreground 0 --selected.background 6) || _gum_rc=$?
         if [[ ${_gum_rc} -eq ${_GUM_NO_ANSWER} ]]; then
@@ -559,9 +583,11 @@ dialog_menu() {
 # dialog_radiolist — Display a radio list. Prints selected tag to stdout.
 # Usage: dialog_radiolist "title" "tag1" "desc1" "on/off" "tag2" "desc2" "on/off" ...
 dialog_radiolist() {
-    local title="$1"
+    local title
+    title=$(screen_text "$1")
     shift
     local -a items=("$@")
+    _screen_items 3
     local result
 
     if [[ "${DIALOG_CMD}" == "gum" ]]; then
@@ -573,9 +599,9 @@ dialog_radiolist() {
         local i
         for (( i=0; i<${#items[@]}; i+=3 )); do
             gum_tags+=("${items[i]}")
-            gum_lines+=("${items[i]} — ${items[i+1]}")
+            gum_lines+=("${items[i]}${_GUM_DASH}${items[i+1]}")
             if [[ "${items[i+2]}" == "on" ]]; then
-                preselected_line="${items[i]} — ${items[i+1]}"
+                preselected_line="${items[i]}${_GUM_DASH}${items[i+1]}"
             fi
         done
         local header
@@ -584,7 +610,7 @@ dialog_radiolist() {
             --header "${header}"
             --height "${DIALOG_LIST_HEIGHT}"
             --no-show-help
-            --cursor "▸ "
+            --cursor "${_GUM_CURSOR}"
             --cursor.foreground 6
             --selected.foreground 0 --selected.background 6
         )
@@ -649,9 +675,11 @@ dialog_radiolist() {
 # dialog_checklist — Display a checklist. Prints selected tags to stdout.
 # Usage: dialog_checklist "title" "tag1" "desc1" "on/off" ...
 dialog_checklist() {
-    local title="$1"
+    local title
+    title=$(screen_text "$1")
     shift
     local -a items=("$@")
+    _screen_items 3
     local result
 
     if [[ "${DIALOG_CMD}" == "gum" ]]; then
@@ -663,19 +691,19 @@ dialog_checklist() {
         local i
         for (( i=0; i<${#items[@]}; i+=3 )); do
             gum_tags+=("${items[i]}")
-            gum_lines+=("${items[i]} — ${items[i+1]}")
+            gum_lines+=("${items[i]}${_GUM_DASH}${items[i+1]}")
             if [[ "${items[i+2]}" == "on" ]]; then
-                preselected_lines+=("${items[i]} — ${items[i+1]}")
+                preselected_lines+=("${items[i]}${_GUM_DASH}${items[i+1]}")
             fi
         done
         local header
         header=$(gum style --foreground 6 --bold "  ${title}")
         local -a gum_args=(
-            --no-limit
+            --no-limit "${_GUM_MARKS[@]}"
             --header "${header}"
             --height "${DIALOG_LIST_HEIGHT}"
             --no-show-help
-            --cursor "▸ "
+            --cursor "${_GUM_CURSOR}"
             --cursor.foreground 6
             --selected.foreground 0 --selected.background 6
         )
@@ -770,7 +798,8 @@ dialog_checklist() {
 # Usage: dialog_gauge "title" "text" <percentage>
 # Reads percentage updates from stdin (echo "50" | dialog_gauge ...)
 dialog_gauge() {
-    local title="$1" text="$2" percent="${3:-0}"
+    local title text percent="${3:-0}"
+    title=$(screen_text "$1"); text=$(screen_text "$2")
     if [[ "${DIALOG_CMD}" == "gum" ]]; then
         # Read percentages from stdin, render progress bar in styled box
         local line pct bar_len filled empty bar
@@ -780,8 +809,8 @@ dialog_gauge() {
             [[ -z "${pct}" ]] && continue
             (( pct > 100 )) && pct=100
             bar_len=$(( width * pct / 100 ))
-            filled=$(printf '%*s' "${bar_len}" '' | tr ' ' '█')
-            empty=$(printf '%*s' $(( width - bar_len )) '' | tr ' ' '░')
+            filled=$(printf '%*s' "${bar_len}" ''); filled="${filled// /█}"
+            empty=$(printf '%*s' $(( width - bar_len )) ''); empty="${empty// /░}"
             bar="${filled}${empty} ${pct}%"
             printf '\033[H\033[2J' >/dev/tty
             _gum_backtitle >/dev/tty
@@ -797,7 +826,8 @@ dialog_gauge() {
 
 # dialog_textbox — Display a text file in a scrollable box
 dialog_textbox() {
-    local title="$1" file="$2"
+    local title file="$2"
+    title=$(screen_text "$1")
     if [[ "${DIALOG_CMD}" == "gum" ]]; then
         printf '\033[H\033[2J' >/dev/tty
         _gum_backtitle >/dev/tty
@@ -815,7 +845,8 @@ dialog_textbox() {
 
 # dialog_prgbox — Run a command and show output in a box
 dialog_prgbox() {
-    local title="$1"
+    local title
+    title=$(screen_text "$1")
     shift
     local cmd
     cmd=$(printf '%q ' "$@")
@@ -998,7 +1029,8 @@ run_wizard() {
 # dialog_nav_menu — Menu with Back/Abort options built-in
 # Returns selection via stdout, handles Cancel=back
 dialog_nav_menu() {
-    local title="$1"
+    local title
+    title=$(screen_text "$1")
     shift
 
     local result

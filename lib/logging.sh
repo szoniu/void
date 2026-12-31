@@ -2,6 +2,22 @@
 # logging.sh — Logging functions with file + stderr output
 source "${LIB_DIR}/protection.sh"
 
+# screen_text <text> — Text for the screen, in letters its font has
+#
+# The font of the bare console has 256 characters: no long dashes, arrows or Polish
+# letters, they come out as squares (void#47). Every other terminal gets the text as it is.
+_SCREEN_ASCII=( '—' '-' '–' '-' '→' '->' '←' '<-' '…' '...' $'\xe2\x80\x9e' '"' $'\xe2\x80\x9d' '"' $'\xe2\x80\x9c' '"' $'\xe2\x80\x99' "'" '×' 'x' '≥' '>=' '≤' '<=' '▸' '>' '✓' 'x'
+    'ą' 'a' 'ć' 'c' 'ę' 'e' 'ł' 'l' 'ń' 'n' 'ó' 'o' 'ś' 's' 'ź' 'z' 'ż' 'z' 'Ą' 'A' 'Ć' 'C' 'Ę' 'E' 'Ł' 'L' 'Ń' 'N' 'Ó' 'O' 'Ś' 'S' 'Ź' 'Z' 'Ż' 'Z' )
+screen_text() {
+    local text="$1" i
+    if [[ "${TERM:-}" == "linux" && "${text}" == *[![:ascii:]]* ]]; then
+        for (( i = 0; i < ${#_SCREEN_ASCII[@]}; i += 2 )); do
+            text="${text//"${_SCREEN_ASCII[i]}"/${_SCREEN_ASCII[i+1]}}"
+        done
+    fi
+    printf '%s' "${text}"
+}
+
 # Core log function
 _log() {
     local level="$1" color="$2"
@@ -13,6 +29,7 @@ _log() {
     # Log to file (no colors)
     echo "[${timestamp}] [${level}] ${msg}" >> "${LOG_FILE}" 2>/dev/null
 
+    msg=$(screen_text "${msg}")
     # Log to stderr (with colors if terminal). Only the colour is an escape
     # sequence: the message may quote a disk label or a network name.
     if [[ -t 2 ]]; then

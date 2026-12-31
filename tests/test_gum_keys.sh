@@ -260,6 +260,54 @@ assert_eq "gum needs 400 ms to start, the answer came 100 ms later: shown again"
 assert_eq "the clock went back an hour: taken" "a 1" "$(_asked "-3600000 a — First" "2000 b — Second")"
 assert_eq "three times in a row: taken, no endless loop" "a 3" "$(_asked "80 b — Second" "80 b — Second" "80 a — First" "80 b — Second")"
 
+echo "=== The bare console: no characters its font does not have (void#47) ==="
+_modules() { local m; for m in constants logging utils dialog; do source "${LIB_DIR}/${m}.sh"; done; }
+# _drawn <TERM> <function and arguments...> — everything gum is told to draw, one argument
+# a line. The answer is the line of the item "b", as gum would give it back.
+_drawn() {
+    ( export TERM="$1"; shift; : > "${T}/gum-args"
+      _modules; DIALOG_CMD=gum
+      gum() { printf '%s\n' "$@" >> "${T}/gum-args"; if [[ "$1" == style ]]; then echo "${@: -1}"; fi; }
+      _gum_drain_tty() { :; }; _gum_read_key() { :; }
+      _gum_ask() { printf '%s\n' "$1" >> "${T}/gum-args"; local in="$1"; shift; printf '%s\n' "$@" >> "${T}/gum-args"; grep '^b ' <<< "${in}" || true; }
+      "$@" 2>/dev/null </dev/null ) > "${T}/gum-out" || true
+}
+_tekst='Zażółć gęślą — jaźń → „tak”…'
+# Left after taking away ASCII and what every console font of the kernel has
+_strange() { cat "${T}/gum-args" "${T}/gum-out" | sed 's/[═║│─█░•]//g' | LC_ALL=C grep -c '[^ -~	]' || true; }
+for _okno in "dialog_msgbox Tytuł—x TEKST" "dialog_infobox Tytuł—x TEKST" "dialog_menu Tytuł—x a TEKST b TEKST" "dialog_radiolist Tytuł—x a TEKST off b TEKST on" "dialog_checklist Tytuł—x a TEKST on b TEKST off"; do
+    read -ra _args <<< "${_okno}"; _args=("${_args[@]//TEKST/${_tekst}}")
+    _drawn linux "${_args[@]}";  assert_eq "${_args[0]}: nothing strange on the console" "0" "$(_strange)"
+    _drawn xterm "${_args[@]}";  assert_eq "${_args[0]}: another terminal gets the text as it is" "yes" "$(grep -qF "${_tekst}" "${T}/gum-args" && echo yes || echo no)"
+done
+# What gum draws by itself: corners, the cursor, ticks (its own are round, a triangle, "✓")
+_look() { _drawn "$1" dialog_checklist T a x on b y off; grep -xE -- '--cursor|--selected-prefix|\[x\] |> |▸ ' "${T}/gum-args" | paste -sd'|' -; }
+assert_eq "cursor and ticks on the console" "--selected-prefix|[x] |--cursor|> " "$(_look linux)"
+assert_eq "…and elsewhere as before" "--cursor|▸ " "$(_look xterm)"
+assert_eq "corners: plain on the console, round elsewhere" "normal rounded" "$(_drawn linux dialog_infobox T x; a=$(grep -xE 'rounded|normal' "${T}/gum-args"); _drawn xterm dialog_infobox T x; echo "${a} $(grep -xE 'rounded|normal' "${T}/gum-args")")"
+# tr works on bytes: the bar was made of the first byte of its character
+# (it is drawn on /dev/tty, so this one needs a terminal)
+cat > "${T}/bar.sh" <<'BAR'
+for m in constants logging utils dialog; do source "${LIB_DIR}/${m}.sh"; done; DIALOG_CMD=gum
+gum() { printf '%s\n' "$@" >> "${T}/bar-args"; }
+dialog_gauge T x <<< 50
+BAR
+export T; TERM=xterm script -qec "bash '${T}/bar.sh'" /dev/null >/dev/null 2>&1 </dev/null || true
+assert_eq "the bar of the countdown is drawn in whole characters" "1" "$(grep -c '█░.* 50%' "${T}/bar-args" || true)"
+_drawn linux dialog_radiolist T a "${_tekst}" on b "${_tekst}, x" off
+assert_eq "the chosen line is still found by its tag" "b" "$(cat "${T}/gum-out")"
+_drawn linux dialog_checklist T a "one, ${_tekst}" on b two off
+assert_eq "…and the ticked one is told to gum as it stands on the list, its comma escaped (void#35)" "1 1" \
+    "$(grep -cF 'a - one, Zazolc' "${T}/gum-args") $(grep -cF 'a - one\, Zazolc' "${T}/gum-args")"
+assert_eq "what is typed in is not touched" "${_tekst}" "$(_drawn linux dialog_inputbox T x "${_tekst}"; grep -xF "${_tekst}" "${T}/gum-args")"
+assert_eq "messages on the console" "[INFO] a - b -> c" "$( ( TERM=linux; _modules; einfo "a — b → c" ) 2>&1)"
+assert_eq "…and as they are in the log" "1" "$(LOG_FILE="${T}/konsola.log"; ( TERM=linux; _modules; einfo "a — b → c" ) 2>/dev/null; grep -c 'a — b → c' "${LOG_FILE}")"
+assert_eq "whiptail and dialog as well" "0" "$(TERM=linux; _modules; DIALOG_CMD=whiptail; whiptail() { printf '%s\n' "$@" > "${T}/gum-args"; }; : > "${T}/gum-out"
+    dialog_msgbox "Tytuł" "${_tekst}"; _strange)"
+
+assert_eq "what goes to the screen past all that (echo -e) has nothing strange in it" "" "$(cd "${SCRIPT_DIR}" &&
+    sed 's/[═║│─█░•]//g' install.sh lib/*.sh tui/*.sh | grep 'echo -e ' | LC_ALL=C grep '[^ -~	]' || true)"
+
 echo "=== The terminal of the trials answers like a real one ==="
 # Unanswered, gum waits 5 s for every box and never gets to the next one while Enter comes
 _asked=$(timeout 20 python3 "${SCRIPT_DIR}/tests/e2e/keys.py" -t 10 -- python3 -c '

@@ -332,7 +332,7 @@ _run_chroot_with_live_output() {
 
     clear 2>/dev/null || true
     echo -e "\033[1;36m══════════════════════════════════════════════════════════════════\033[0m"
-    echo -e "\033[1;37m  Void Linux TUI Installer — Installing system                    \033[0m"
+    echo -e "\033[1;37m  Void Linux TUI Installer - Installing system                    \033[0m"
     echo -e "\033[1;36m══════════════════════════════════════════════════════════════════\033[0m"
     echo -e "\033[0;33m  Live output below. This may take a while.                       \033[0m"
     echo -e "\033[0;33m  Full log: ${LOG_FILE}                    \033[0m"
