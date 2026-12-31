@@ -304,6 +304,9 @@ assert_eq "…and as they are in the log" "1" "$(LOG_FILE="${T}/konsola.log"; ( 
 assert_eq "whiptail and dialog as well" "0" "$(TERM=linux; _modules; DIALOG_CMD=whiptail; whiptail() { printf '%s\n' "$@" > "${T}/gum-args"; }; : > "${T}/gum-out"
     dialog_msgbox "Tytuł" "${_tekst}"; _strange)"
 
+assert_eq "what goes to the screen past all that (echo -e) has nothing strange in it" "" "$(cd "${SCRIPT_DIR}" &&
+    sed 's/[═║│─█░•]//g' install.sh lib/*.sh tui/*.sh | grep 'echo -e ' | LC_ALL=C grep '[^ -~	]' || true)"
+
 echo "=== The terminal of the trials answers like a real one ==="
 # Unanswered, gum waits 5 s for every box and never gets to the next one while Enter comes
 _asked=$(timeout 20 python3 "${SCRIPT_DIR}/tests/e2e/keys.py" -t 10 -- python3 -c '
