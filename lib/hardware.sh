@@ -989,6 +989,25 @@ deserialize_detected_oses() {
 
 # --- Full Detection ---
 
+# settle_hw_tools — Tools for the hardware of this machine
+#
+# Hardware that is here and nobody has said "no" to gets its tool, as the packages screen
+# proposes: jumping to the summary with a preset does not go through that screen. A "yes"
+# for hardware that is not here is dropped. A "no" stays: somebody has said it, and a
+# reader can be plugged in later.
+settle_hw_tools() {
+    local pair detected tool
+    for pair in "${HW_TOOLS[@]}"; do
+        detected="${pair%%:*}" tool="${pair#*:}"
+        if [[ "${!detected:-0}" == "1" ]]; then
+            printf -v "${tool}" '%s' "${!tool:-yes}"
+            export "${tool?}"
+        elif [[ "${!tool:-}" != "no" ]]; then
+            unset "${tool}"
+        fi
+    done
+}
+
 # detect_all_hardware — Run all hardware detection
 detect_all_hardware() {
     einfo "=== Hardware Detection ==="

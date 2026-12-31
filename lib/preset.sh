@@ -97,6 +97,20 @@ preset_import() {
         fi
     done
 
+    # Tools for hardware that the machine of the preset did not have: "no" is there
+    # because nobody was asked, so it does not count (void#47). Written by hand, without
+    # a word about the hardware, it does.
+    local pair tool
+    local -A no_answer=()
+    while IFS= read -r tool; do no_answer["${tool}"]="${!tool:-}"; done < <(
+        for pair in "${HW_TOOLS[@]}"; do unset "${pair%%:*}"; done
+        config_load "${file}" >/dev/null 2>&1 || exit 0
+        for pair in "${HW_TOOLS[@]}"; do
+            hw_var="${pair%%:*}"
+            if [[ "${!hw_var-1}" != "1" ]]; then echo "${pair#*:}"; fi
+        done
+    )
+
     # Passwords go with the user they were given to: loaded over another preset, one
     # without them gave its user the password of the previous one, and nobody was asked.
     local -A before=()
@@ -109,6 +123,9 @@ preset_import() {
         done
         return 1
     fi
+    for tool in "${!no_answer[@]}"; do
+        if [[ -n "${no_answer[${tool}]}" ]]; then printf -v "${tool}" '%s' "${no_answer[${tool}]}"; else unset "${tool}"; fi
+    done
 
     # Restore hardware values (re-detected values take priority)
     for hw_var in "${PRESET_HW_VARS[@]}"; do

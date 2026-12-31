@@ -342,7 +342,7 @@ Gdy brakuje miejsca na dysku, installer oferuje **shrink wizard** — zmniejszen
 
 Przykładowy preset w `presets/example.conf`.
 
-Presety są **przenośne między maszynami** — wartości sprzętowe (CPU, GPU, dysk, peryferiale) są automatycznie re-wykrywane przy imporcie. Konfigurujesz raz, instalujesz na wielu komputerach.
+Presety są **przenośne między maszynami** — wartości sprzętowe (CPU, GPU, dysk, peryferiale) są automatycznie re-wykrywane przy imporcie. Konfigurujesz raz, instalujesz na wielu komputerach. Narzędzia do konkretnego sprzętu (czytnik linii papilarnych, Thunderbolt, czujniki, modem LTE, asusctl, iptsd) są brane z presetu tylko wtedy, gdy komputer, na którym powstał, miał ten sprzęt; inaczej są proponowane tak jak bez presetu.
 
 Możesz wyeksportować własny preset w ekranie 16 wizarda. Haseł w nim nie ma, chyba że na pytanie o nie odpowiesz „Yes”: wtedy plik niesie ich hashe, więc nie oddawaj go nikomu. Bez haseł kreator zapyta o nie po wczytaniu.
 

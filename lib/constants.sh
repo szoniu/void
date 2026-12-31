@@ -96,6 +96,16 @@ readonly -a CHECKPOINTS=(
 # skip cannot jump past something the summary then rejects.
 readonly -a ACCOUNT_VARS=(USERNAME ROOT_PASSWORD_HASH USER_PASSWORD_HASH)
 
+# Tools offered only when their hardware is there: <what was detected>:<what was chosen>
+readonly -a HW_TOOLS=(
+    ASUS_ROG_DETECTED:ENABLE_ASUSCTL
+    FINGERPRINT_DETECTED:ENABLE_FINGERPRINT
+    THUNDERBOLT_DETECTED:ENABLE_THUNDERBOLT
+    SENSORS_DETECTED:ENABLE_SENSORS
+    WWAN_DETECTED:ENABLE_WWAN
+    SURFACE_DETECTED:ENABLE_IPTSD
+)
+
 # Configuration variable names (for save/load)
 readonly -a CONFIG_VARS=(
     TARGET_DISK
