@@ -111,7 +111,6 @@ preset_import() {
         done
     )
 
-
     # Passwords go with the user they were given to: loaded over another preset, one
     # without them gave its user the password of the previous one, and nobody was asked.
     local -A before=()
