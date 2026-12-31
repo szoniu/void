@@ -715,6 +715,9 @@ ASUS ROG detection: `detect_asus_rog()` — DMI sysfs. Sets `ASUS_ROG_DETECTED=0
 
 Opt-in in `tui/extra_packages.sh` checklist (visible only when detected):
 - Fingerprint → fprintd, Thunderbolt → bolt, IIO sensors → iio-sensor-proxy, WWAN → ModemManager
+- Pairs "detected → chosen" are in `HW_TOOLS` (`lib/constants.sh`). A preset's answer counts only when its machine had the
+  hardware (`preset_import`); `settle_hw_tools` after the detection gives the rest what Enter on the screen gives, because
+  the jump to the summary does not show that screen. Not detected = the variable is unset, never "no"
 - Bluetooth → auto-installed with desktop (`_install_bluetooth()` in `lib/desktop.sh`)
 
 ### Partition shrink wizard

@@ -16,6 +16,9 @@ _extra_pkg_state() {
     fi
 }
 
+# _hw_tool_state <answer so far> — Ticked unless somebody has said "no"
+_hw_tool_state() { if [[ "$1" == "no" ]]; then echo "off"; else echo "on"; fi; }
+
 screen_extra_packages() {
     # Step 1: Build checklist — base items + conditional hardware items
     local -a base_packages=(
@@ -49,32 +52,32 @@ screen_extra_packages() {
 
     # Conditional: ASUS ROG tools (only shown when ROG hardware detected)
     if [[ "${ASUS_ROG_DETECTED:-0}" == "1" ]]; then
-        checklist_args+=("asusctl" "ASUS ROG control (fan curves, RGB, performance)" "on")
+        checklist_args+=("asusctl" "ASUS ROG control (fan curves, RGB, performance)" "$(_hw_tool_state "${ENABLE_ASUSCTL:-}")")
     fi
 
     # Conditional: Fingerprint reader (only shown when fingerprint hardware detected)
     if [[ "${FINGERPRINT_DETECTED:-0}" == "1" ]]; then
-        checklist_args+=("fingerprint" "Fingerprint auth (fprintd + libfprint)" "on")
+        checklist_args+=("fingerprint" "Fingerprint auth (fprintd + libfprint)" "$(_hw_tool_state "${ENABLE_FINGERPRINT:-}")")
     fi
 
     # Conditional: Thunderbolt (only shown when Thunderbolt controller detected)
     if [[ "${THUNDERBOLT_DETECTED:-0}" == "1" ]]; then
-        checklist_args+=("thunderbolt" "Thunderbolt device manager (bolt)" "on")
+        checklist_args+=("thunderbolt" "Thunderbolt device manager (bolt)" "$(_hw_tool_state "${ENABLE_THUNDERBOLT:-}")")
     fi
 
     # Conditional: IIO sensors (only shown when sensors detected)
     if [[ "${SENSORS_DETECTED:-0}" == "1" ]]; then
-        checklist_args+=("iio-sensors" "Auto-rotation / ambient light sensor proxy" "on")
+        checklist_args+=("iio-sensors" "Auto-rotation / ambient light sensor proxy" "$(_hw_tool_state "${ENABLE_SENSORS:-}")")
     fi
 
     # Conditional: WWAN LTE modem (only shown when WWAN hardware detected)
     if [[ "${WWAN_DETECTED:-0}" == "1" ]]; then
-        checklist_args+=("wwan-tools" "WWAN LTE modem support (ModemManager)" "on")
+        checklist_args+=("wwan-tools" "WWAN LTE modem support (ModemManager)" "$(_hw_tool_state "${ENABLE_WWAN:-}")")
     fi
 
     # Conditional: Surface touchscreen daemon (only shown when Surface hardware detected)
     if [[ "${SURFACE_DETECTED:-0}" == "1" ]]; then
-        checklist_args+=("surface-tools" "Surface touchscreen daemon (iptsd)" "on")
+        checklist_args+=("surface-tools" "Surface touchscreen daemon (iptsd)" "$(_hw_tool_state "${ENABLE_IPTSD:-}")")
     fi
 
     # niri ecosystem — scrollable-tiling Wayland session (all packages are in
@@ -180,6 +183,7 @@ screen_extra_packages() {
     export ENABLE_NONFREE ENABLE_HYPRLAND ENABLE_NIRI ENABLE_MANGO ENABLE_NOCTALIA ENABLE_GAMING \
            ENABLE_ASUSCTL ENABLE_FINGERPRINT ENABLE_THUNDERBOLT ENABLE_SENSORS ENABLE_WWAN \
            ENABLE_IPTSD
+    settle_hw_tools      # what was not on the list has not been answered
 
     # Step 2: Free-form input for additional packages
     local extra
@@ -203,11 +207,11 @@ Leave empty to skip:" \
     [[ "${ENABLE_MANGO:-no}" == "yes" ]] && einfo "mango ecosystem: enabled"
     [[ "${ENABLE_NOCTALIA}" == "yes" ]] && einfo "Noctalia Shell: enabled (compositor: ${NOCTALIA_COMPOSITOR:-Hyprland})"
     [[ "${ENABLE_GAMING}" == "yes" ]] && einfo "Gaming: enabled (Steam, gamescope, MangoHud)"
-    [[ "${ENABLE_ASUSCTL}" == "yes" ]] && einfo "ASUS ROG tools: enabled"
-    [[ "${ENABLE_FINGERPRINT}" == "yes" ]] && einfo "Fingerprint reader: fprintd enabled"
-    [[ "${ENABLE_THUNDERBOLT}" == "yes" ]] && einfo "Thunderbolt: bolt enabled"
-    [[ "${ENABLE_SENSORS}" == "yes" ]] && einfo "IIO sensors: iio-sensor-proxy enabled"
-    [[ "${ENABLE_WWAN}" == "yes" ]] && einfo "WWAN LTE: ModemManager enabled"
-    [[ "${ENABLE_IPTSD}" == "yes" ]] && einfo "Surface tools: iptsd enabled"
+    [[ "${ENABLE_ASUSCTL:-no}" == "yes" ]] && einfo "ASUS ROG tools: enabled"
+    [[ "${ENABLE_FINGERPRINT:-no}" == "yes" ]] && einfo "Fingerprint reader: fprintd enabled"
+    [[ "${ENABLE_THUNDERBOLT:-no}" == "yes" ]] && einfo "Thunderbolt: bolt enabled"
+    [[ "${ENABLE_SENSORS:-no}" == "yes" ]] && einfo "IIO sensors: iio-sensor-proxy enabled"
+    [[ "${ENABLE_WWAN:-no}" == "yes" ]] && einfo "WWAN LTE: ModemManager enabled"
+    [[ "${ENABLE_IPTSD:-no}" == "yes" ]] && einfo "Surface tools: iptsd enabled"
     return "${TUI_NEXT}"
 }

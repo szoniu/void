@@ -8,6 +8,7 @@ screen_hw_detect() {
 
     # Run detection
     detect_all_hardware
+    settle_hw_tools
 
     # Show summary
     local summary

@@ -35,6 +35,8 @@ source "${LIB_DIR}/bootloader.sh"
 source "${LIB_DIR}/secureboot.sh"
 source "${LIB_DIR}/chroot.sh"
 source "${LIB_DIR}/preset.sh"
+source "${LIB_DIR}/hardware.sh"
+source "${TUI_DIR}/hw_detect.sh"
 source "${TUI_DIR}/preset_load.sh"
 source "${TUI_DIR}/preset_save.sh"
 source "${TUI_DIR}/extra_packages.sh"
@@ -113,6 +115,48 @@ screen_preset_load >/dev/null 2>&1 || true
 assert_eq '„Start fresh” kasuje wcześniejszą zgodę na przeskok' "0" "${_PRESET_SKIP_TO_USER:-0}"
 unset -f dialog_menu
 unset _PRESET_SKIP_TO_USER
+
+# ---------------------------------------------------------------------------
+echo "=== Narzędzia sprzętowe: preset liczy się, gdy powstał na takim sprzęcie (void#47) ==="
+# _tool <wykryte tam> <wybór tam> <wykryte tu> <ekran|skok> [WYKRYTE NARZĘDZIE] — co będzie
+# zainstalowane. Prawdziwy eksport, import i ekrany; „ekran” to sam Enter, „skok” to
+# przeskok do podsumowania, który ekranu pakietów nie pokazuje.
+_tool() {
+    (
+        det="${5:-FINGERPRINT_DETECTED}" tool="${6:-ENABLE_FINGERPRINT}" here="$3"
+        dialog_infobox() { :; }; dialog_yesno() { return 0; }; dialog_inputbox() { echo ""; }
+        dialog_checklist() { shift; while [[ $# -gt 0 ]]; do [[ "$3" != on ]] || echo "$1"; shift 3; done; }
+        get_hardware_summary() { :; }; detect_all_hardware() { printf -v "${det}" '%s' "${here}"; }
+        printf -v "${det}" '%s' "$1"; printf -v "${tool}" '%s' "$2"
+        preset_export "${TEST_TMPDIR}/sprzet.conf" >/dev/null 2>&1
+        if [[ "$1" == "-" ]]; then sed -i "/^${det}=/d" "${TEST_TMPDIR}/sprzet.conf"; fi
+        unset "${det}" "${tool}"; if [[ -n "${BEFORE:-}" ]]; then printf -v "${tool}" '%s' "${BEFORE}"; fi
+        preset_import "${TEST_TMPDIR}/sprzet.conf" >/dev/null 2>&1
+        screen_hw_detect >/dev/null 2>&1
+        if [[ "$4" == ekran ]]; then screen_extra_packages >/dev/null 2>&1; fi
+        echo "${!tool:-no}"
+    )
+}
+for _droga in ekran skok; do
+    assert_eq "${_droga}: tam nie było, tu jest: jak bez presetu" "yes" "$(_tool 0 no 1 "${_droga}")"
+    assert_eq "${_droga}: tam było i odmówiono: zostaje nie"      "no"  "$(_tool 1 no 1 "${_droga}")"
+    assert_eq "${_droga}: tam było i wybrano: zostaje tak"        "yes" "$(_tool 1 yes 1 "${_droga}")"
+    assert_eq "${_droga}: tam wybrano, tu sprzętu nie ma"         "no"  "$(_tool 1 yes 0 "${_droga}")"
+    assert_eq "${_droga}: preset pisany ręcznie, bez słowa o sprzęcie: liczy się" "no" "$(_tool - no 1 "${_droga}")"
+    assert_eq "${_droga}: odmowa z tej sesji nie ginie przez preset, który nic nie wie" "no" "$(BEFORE=no _tool 0 no 1 "${_droga}")"
+done
+for _para in ASUS_ROG_DETECTED:ENABLE_ASUSCTL THUNDERBOLT_DETECTED:ENABLE_THUNDERBOLT SENSORS_DETECTED:ENABLE_SENSORS \
+             WWAN_DETECTED:ENABLE_WWAN SURFACE_DETECTED:ENABLE_IPTSD; do
+    assert_eq "${_para#*:}: to samo" "yes no yes no" "$(for _w in "0 no 1" "1 no 1" "1 yes 1" "1 yes 0"; do
+        # shellcheck disable=SC2086  # trzy wartości
+        _tool ${_w} ekran "${_para%%:*}" "${_para#*:}"; done | paste -sd' ' -)"
+done
+assert_eq "czytnik podłączony później: ekran znów go proponuje" "yes" "$(
+    dialog_infobox() { :; }; dialog_yesno() { return 0; }; dialog_inputbox() { echo ""; }; get_hardware_summary() { :; }
+    dialog_checklist() { shift; while [[ $# -gt 0 ]]; do [[ "$3" != on ]] || echo "$1"; shift 3; done; }
+    unset ENABLE_FINGERPRINT
+    for _tu in 0 1; do detect_all_hardware() { FINGERPRINT_DETECTED="${_tu}"; }; screen_hw_detect; screen_extra_packages; done >/dev/null 2>&1
+    echo "${ENABLE_FINGERPRINT:-no}")"
 
 # ---------------------------------------------------------------------------
 echo '=== Zapis presetu: Esc cofa, „No” idzie dalej ==='
