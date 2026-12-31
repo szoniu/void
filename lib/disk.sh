@@ -1235,6 +1235,11 @@ disk_execute_plan() {
 # anything is mounted below.
 # $1 — "r" when something can be mounted below it already
 _keep_mounts_here() {
+    # Others have a copy of an ESP that is there already. Cut off now, they would keep it for ever.
+    # Taken down first it goes from there too, and mount_filesystems mounts it again.
+    if [[ "${1:-}" == "r" && "$(findmnt -n -o PROPAGATION "${MOUNTPOINT}" 2>/dev/null || true)" == *shared* ]]; then
+        umount "${MOUNTPOINT}/boot/efi" 2>/dev/null || true
+    fi
     mount "--make-${1:-}private" "${MOUNTPOINT}" 2>/dev/null || ewarn "Other programs of the live medium can keep the disk busy"
 }
 
