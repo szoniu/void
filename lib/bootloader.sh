@@ -173,7 +173,16 @@ _configure_grub() {
     # NOT set here — GRUB's 10_linux detects the mounted subvolume and injects
     # it itself, so hardcoding it puts the option on the cmdline twice. The
     # safety net after grub-mkconfig (below) adds it only if 10_linux did not.
-    local extra_params=""
+    #
+    # Hibernation: without resume= dracut takes the first partition with a saved session on
+    # any disk, and the kernel wipes the mark of one it cannot use. Starting Void once then
+    # lost the session of a system hibernated on another disk. So: our own swap partition,
+    # or none at all. By PARTUUID, which stays when the partition is formatted again.
+    local extra_params="noresume" swap_partuuid=""
+    if [[ "${SWAP_TYPE:-}" == "partition" && -n "${SWAP_PARTITION:-}" ]]; then
+        swap_partuuid=$(get_partuuid "${SWAP_PARTITION}") || true
+        if [[ -n "${swap_partuuid}" ]]; then extra_params="resume=PARTUUID=${swap_partuuid}"; fi
+    fi
 
     # Default kernel cmdline (the "quiet" line). UMPC portrait-panel quirk:
     # fbcon for early console + panel_orientation override for KMS so the
@@ -195,6 +204,8 @@ GRUB_TIMEOUT_STYLE=menu
 GRUB_DISTRIBUTOR="Void"
 
 GRUB_CMDLINE_LINUX_DEFAULT="${default_params}"
+# noresume, or resume= with the swap partition of this system: without either of them the
+# start would take, and lose, a session that another system has hibernated on any disk.
 GRUB_CMDLINE_LINUX="${extra_params}${luks_params:+${extra_params:+ }${luks_params}}"
 
 # Console settings

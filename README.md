@@ -335,6 +335,8 @@ Installer automatycznie:
 
 Gdy instalacja obok innego systemu przerwie się po utworzeniu partycji, ponowny `./install.sh --install` użyje tej samej partycji: jej opis dopisuje do pliku konfiguracji (`CREATED_ROOT`). Jeśli jest na niej ukończony system, inne pliki albo szyfrowanie, zatrzyma się przed zmianami i powie, co zrobić.
 
+**Inne systemy wyłącz normalnie, nie usypiaj na dysk, zanim uruchomisz nośnik.** Już sam start nośnika live Voida kasuje sesję zapisaną przez hibernację, na każdym dysku (dopisz `noresume` w menu startowym, jeśli musisz). Zainstalowany system już tego nie robi: szuka sesji tylko na partycji wymiany, której sam używa, a bez niej nigdzie. Partycji wymiany dzielonej z innym systemem to nie dotyczy: ten drugi nie może się na nią uśpić.
+
 Gdy brakuje miejsca na dysku, installer oferuje **shrink wizard** — zmniejszenie istniejącej partycji (NTFS/ext4/btrfs) z marginesem bezpieczeństwa 1 GiB.
 
 ## Presety (konfiguracja wielokrotnego użytku)

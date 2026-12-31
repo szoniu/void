@@ -995,6 +995,11 @@ Nothing to install, no membership in the `kvm` group. `VM_DIR`, `VM_NAME` and `S
   or holds an unfinished installation (`_require_unfinished`); a finished one, other files (btrfs: in any subvolume), a LUKS
   container and whatever cannot be read stop the run before anything is changed, because nobody has typed `ERASE` for them.
   It is noted right after `sfdisk`, before waiting for the kernel, which can end the run.
+- **A start must not look for hibernated sessions of others**: without `resume=` dracut takes the first partition marked
+  `swsuspend` on any disk, and the kernel wipes the mark of an image it cannot use, so one start of Void lost the session
+  of a system on another disk (measured 31.12.2026). `_configure_grub` writes `resume=PARTUUID=` with our own swap partition
+  or `noresume`. Bare `noresume` everywhere would take away the hibernation of Void itself, which works with such a
+  partition. One shared with another system loses its session anyway, `swapon` rewrites the mark. The live medium has neither: starting it is enough to lose the session, the installer cannot help.
 - **"Blank" is an answer, not a missing one**: `_device_content` reads the device and asks `blkid -p`, where 2 means nothing
   found and 8 means unclear. `blkid -s TYPE` alone says nothing for a disk with a partition table, and `mkswap` ruined it.
 - **The new partition takes the whole free area unless `ROOT_SIZE_MIB` says less** (void#30): asked in `_root_size_prompt`, Enter
