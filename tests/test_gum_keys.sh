@@ -304,6 +304,18 @@ assert_eq "…and as they are in the log" "1" "$(LOG_FILE="${T}/konsola.log"; ( 
 assert_eq "whiptail and dialog as well" "0" "$(TERM=linux; _modules; DIALOG_CMD=whiptail; whiptail() { printf '%s\n' "$@" > "${T}/gum-args"; }; : > "${T}/gum-out"
     dialog_msgbox "Tytuł" "${_tekst}"; _strange)"
 
+echo "=== The terminal of the trials answers like a real one ==="
+# Unanswered, gum waits 5 s for every box and never gets to the next one while Enter comes
+_asked=$(timeout 20 python3 "${SCRIPT_DIR}/tests/e2e/keys.py" -t 10 -- python3 -c '
+import os, select, sys, termios, tty
+old = termios.tcgetattr(0); tty.setraw(0)
+for q in ("]11;?\x07", "[6n", "[c"):
+    os.write(1, ("\x1b" + q).encode())
+    got = os.read(0, 99) if select.select([0], [], [], 3)[0] else b"nothing"
+    os.write(1, got.replace(b"\x1b", b"ESC") + b"\n")
+termios.tcsetattr(0, termios.TCSANOW, old)' 2>/dev/null | tr -d '\r' | paste -sd' ' -) || true
+assert_eq "colour of the background, place of the cursor, kind of terminal" 'ESC]11;rgb:0000/0000/0000ESC\ ESC[1;1R ESC[?62c' "${_asked}"
+
 echo ""
 echo "=== Results ==="
 echo "Passed: ${PASS}"
