@@ -441,9 +441,11 @@ install_hyprland_ecosystem() {
         xbps-install -y "${pkg}" 2>/dev/null || ewarn "Package '${pkg}' not available, skipping"
     done
 
-    if ! command -v Hyprland >/dev/null 2>&1 && ! [[ -x /usr/bin/Hyprland ]]; then
+    if [[ ! -x "${SESSION_ROOT:-}/usr/bin/Hyprland" ]]; then
         ewarn "Hyprland itself did not install — the third-party repo may be down."
         ewarn "The rest of the Wayland tools are installed; add a working repo later."
+        { printf '%s\t%s\t%s\n' "$(date '+%F %T')" "Hyprland (its third-party repository was not available)" \
+            "xbps-install -S hyprland" >> "${SKIPPED_LOG}"; } 2>/dev/null || true
     fi
 
     _hyprland_write_session_file
@@ -478,11 +480,9 @@ _setup_hyprland_repo() {
         return 0
     fi
 
-    # Also of an earlier attempt: whatever goes wrong now, no entry is left behind
-    rm -f "${conf}"
     if ! { mkdir -p /var/db/xbps/keys && cp "${DATA_DIR}/hyprland-repo-key.plist" "/var/db/xbps/keys/${_HYPRLAND_REPO_KEY}.plist"; } ||
        ! xbps-install -S -i -R "${repo_url}" </dev/null >> "${LOG_FILE}" 2>&1; then
-        ewarn "${repo_url} does not answer, or is signed with a key this installer does not know. Not added, its packages will be skipped"
+        ewarn "${repo_url} does not answer, or is signed with a key this installer does not know. Not added"
         return 0
     fi
 
