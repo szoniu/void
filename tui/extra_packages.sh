@@ -112,12 +112,10 @@ screen_extra_packages() {
     ENABLE_MANGO="no"
     ENABLE_NOCTALIA="no"
     ENABLE_GAMING="no"
-    ENABLE_ASUSCTL="no"
-    ENABLE_FINGERPRINT="no"
-    ENABLE_THUNDERBOLT="no"
-    ENABLE_SENSORS="no"
-    ENABLE_WWAN="no"
-    ENABLE_IPTSD="no"
+    # Not ticked is "no" only for what was on the list
+    local pair
+    for pair in "${HW_TOOLS[@]}"; do printf -v "${pair#*:}" '%s' "no"; done
+    settle_hw_tools
 
     local item
     for item in ${cleaned}; do
@@ -183,7 +181,6 @@ screen_extra_packages() {
     export ENABLE_NONFREE ENABLE_HYPRLAND ENABLE_NIRI ENABLE_MANGO ENABLE_NOCTALIA ENABLE_GAMING \
            ENABLE_ASUSCTL ENABLE_FINGERPRINT ENABLE_THUNDERBOLT ENABLE_SENSORS ENABLE_WWAN \
            ENABLE_IPTSD
-    settle_hw_tools      # what was not on the list has not been answered
 
     # Step 2: Free-form input for additional packages
     local extra

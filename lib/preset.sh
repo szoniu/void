@@ -112,7 +112,9 @@ preset_import() {
 
     # Load preset (only non-hardware values)
     config_load "${file}" || return 1
-    for tool in "${!no_answer[@]}"; do printf -v "${tool}" '%s' "${no_answer[${tool}]}"; done
+    for tool in "${!no_answer[@]}"; do
+        if [[ -n "${no_answer[${tool}]}" ]]; then printf -v "${tool}" '%s' "${no_answer[${tool}]}"; else unset "${tool}"; fi
+    done
 
     # Restore hardware values (re-detected values take priority)
     for hw_var in "${PRESET_HW_VARS[@]}"; do

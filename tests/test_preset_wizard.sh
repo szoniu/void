@@ -134,23 +134,30 @@ _tool() {
         preset_import "${TEST_TMPDIR}/sprzet.conf" >/dev/null 2>&1
         screen_hw_detect >/dev/null 2>&1
         if [[ "$4" == ekran ]]; then screen_extra_packages >/dev/null 2>&1; fi
-        echo "${!tool:-no}"
+        echo "${!tool-unset}"
     )
 }
 for _droga in ekran skok; do
     assert_eq "${_droga}: tam nie było, tu jest: jak bez presetu" "yes" "$(_tool 0 no 1 "${_droga}")"
     assert_eq "${_droga}: tam było i odmówiono: zostaje nie"      "no"  "$(_tool 1 no 1 "${_droga}")"
     assert_eq "${_droga}: tam było i wybrano: zostaje tak"        "yes" "$(_tool 1 yes 1 "${_droga}")"
-    assert_eq "${_droga}: tam wybrano, tu sprzętu nie ma"         "no"  "$(_tool 1 yes 0 "${_droga}")"
+    assert_eq "${_droga}: tam wybrano, tu sprzętu nie ma"         "unset" "$(_tool 1 yes 0 "${_droga}")"
     assert_eq "${_droga}: preset pisany ręcznie, bez słowa o sprzęcie: liczy się" "no" "$(_tool - no 1 "${_droga}")"
     assert_eq "${_droga}: odmowa z tej sesji nie ginie przez preset, który nic nie wie" "no" "$(BEFORE=no _tool 0 no 1 "${_droga}")"
 done
 for _para in ASUS_ROG_DETECTED:ENABLE_ASUSCTL THUNDERBOLT_DETECTED:ENABLE_THUNDERBOLT SENSORS_DETECTED:ENABLE_SENSORS \
              WWAN_DETECTED:ENABLE_WWAN SURFACE_DETECTED:ENABLE_IPTSD; do
-    assert_eq "${_para#*:}: to samo" "yes no yes no" "$(for _w in "0 no 1" "1 no 1" "1 yes 1" "1 yes 0"; do
+    assert_eq "${_para#*:}: to samo" "yes no yes unset" "$(for _w in "0 no 1" "1 no 1" "1 yes 1" "1 yes 0"; do
         # shellcheck disable=SC2086  # trzy wartości
         _tool ${_w} ekran "${_para%%:*}" "${_para#*:}"; done | paste -sd' ' -)"
 done
+assert_eq "sam import, preset nic nie wie: nie zostaje pusta wartość" "unset" "$(
+    FINGERPRINT_DETECTED=0 ENABLE_FINGERPRINT=no; preset_export "${TEST_TMPDIR}/sprzet.conf" >/dev/null 2>&1
+    unset FINGERPRINT_DETECTED ENABLE_FINGERPRINT; preset_import "${TEST_TMPDIR}/sprzet.conf" >/dev/null 2>&1; echo "${ENABLE_FINGERPRINT-unset}")"
+assert_eq "Wstecz z wyboru kompozytora: sprzęt, którego nie ma, nie dostaje odmowy" "yes unset" "$(
+    dialog_checklist() { echo "fingerprint noctalia-shell"; }; dialog_radiolist() { return 1; }
+    FINGERPRINT_DETECTED=1 WWAN_DETECTED=0; unset ENABLE_FINGERPRINT ENABLE_WWAN
+    screen_extra_packages >/dev/null 2>&1 || true; echo "${ENABLE_FINGERPRINT-unset} ${ENABLE_WWAN-unset}")"
 assert_eq "czytnik podłączony później: ekran znów go proponuje" "yes" "$(
     dialog_infobox() { :; }; dialog_yesno() { return 0; }; dialog_inputbox() { echo ""; }; get_hardware_summary() { :; }
     dialog_checklist() { shift; while [[ $# -gt 0 ]]; do [[ "$3" != on ]] || echo "$1"; shift 3; done; }
