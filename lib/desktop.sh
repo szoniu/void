@@ -477,7 +477,7 @@ hl.env("MOZ_ENABLE_WAYLAND", "1")
 hl.config({
     general = { gaps_in = 5, gaps_out = 10 },
     decoration = {
-        rounding = 20,
+        rounding = 8,      -- with 20 the corner cuts the first letter in foot
         rounding_power = 2,
         shadow = { enabled = true, range = 4, render_power = 3, color = "rgba(1a1a1aee)" },
         blur = { enabled = true, size = 3, passes = 2, vibrancy = 0.1696 },
