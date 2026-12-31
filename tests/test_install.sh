@@ -98,6 +98,10 @@ _copy() {
     if [[ ! -e "${T}/repo/my.conf" ]]; then echo "repository deleted"; fi
 }
 assert_eq "so does the copy it runs from" "SET with copy" "$(_copy "${T}/copy" | paste -sd' ' -)"
+mkdir -p "${T}/copy/.git"
+assert_eq "a repository somebody works in is not that copy" "SET with copy copy left" "$(_copy "${T}/copy" | paste -sd' ' -)"
+rm -rf "${T}/copy"; touch "${T}/target.conf.a1B2c3" "${T}/target.config"; _copy "${T}/copy" >/dev/null
+assert_eq "a config cut off while it was being saved goes as well, nothing else does" "target.config" "$(cd "${T}" && compgen -G 'target.conf*' | paste -sd' ' -)"
 assert_eq "run from anywhere else, it deletes nothing" "SET with copy copy left" "$(_copy "${T}/repo" | paste -sd' ' -)"
 # _inner <reached checkpoints> — the real chroot phases up to the kernel
 _inner() {
