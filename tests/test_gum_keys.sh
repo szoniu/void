@@ -268,7 +268,7 @@ _drawn() {
     ( export TERM="$1"; shift; : > "${T}/gum-args"
       _modules; DIALOG_CMD=gum
       gum() { printf '%s\n' "$@" >> "${T}/gum-args"; if [[ "$1" == style ]]; then echo "${@: -1}"; fi; }
-      _gum_drain_tty() { :; }; _gum_read_key() { :; }
+      _gum_drain_tty() { :; }; _gum_read_key() { :; }; has_terminal() { :; }
       _gum_ask() { printf '%s\n' "$1" >> "${T}/gum-args"; local in="$1"; shift; printf '%s\n' "$@" >> "${T}/gum-args"; grep '^b ' <<< "${in}" || true; }
       "$@" 2>/dev/null </dev/null ) > "${T}/gum-out" || true
 }
@@ -302,7 +302,7 @@ assert_eq "…and the ticked one is told to gum as it stands on the list, its co
 assert_eq "what is typed in is not touched" "${_tekst}" "$(_drawn linux dialog_inputbox T x "${_tekst}"; grep -xF "${_tekst}" "${T}/gum-args")"
 assert_eq "messages on the console" "[INFO] a - b -> c" "$( ( TERM=linux; _modules; einfo "a — b → c" ) 2>&1)"
 assert_eq "…and as they are in the log" "1" "$(LOG_FILE="${T}/konsola.log"; ( TERM=linux; _modules; einfo "a — b → c" ) 2>/dev/null; grep -c 'a — b → c' "${LOG_FILE}")"
-assert_eq "whiptail and dialog as well" "0" "$(TERM=linux; _modules; DIALOG_CMD=whiptail; whiptail() { printf '%s\n' "$@" > "${T}/gum-args"; }; : > "${T}/gum-out"
+assert_eq "whiptail and dialog as well" "0" "$(TERM=linux; _modules; has_terminal() { :; }; DIALOG_CMD=whiptail; whiptail() { printf '%s\n' "$@" > "${T}/gum-args"; }; : > "${T}/gum-out"
     dialog_msgbox "Tytuł" "${_tekst}"; _strange)"
 
 assert_eq "what goes to the screen past all that (echo -e) has nothing strange in it" "" "$(cd "${SCRIPT_DIR}" &&

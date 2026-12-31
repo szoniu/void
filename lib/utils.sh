@@ -405,21 +405,30 @@ is_supported_arch() {
 
 # ensure_dns — Add fallback nameserver if DNS resolution fails
 ensure_dns() {
-    if ! ping -c 1 -W 3 voidlinux.org &>/dev/null && ! ping -c 1 -W 3 google.com &>/dev/null; then
-        # Ping failed — check if it's a DNS issue (raw IP works?)
-        if ping -c 1 -W 3 8.8.8.8 &>/dev/null; then
-            ewarn "DNS resolution failed, adding fallback nameserver 8.8.8.8"
-            if ! grep -q '8.8.8.8' /etc/resolv.conf 2>/dev/null; then
-                echo "nameserver 8.8.8.8" >> /etc/resolv.conf
-            fi
+    local name conf="${RESOLV_CONF:-/etc/resolv.conf}"
+    for name in voidlinux.org google.com; do
+        # Time for the second nameserver too: by default the first gets 5 seconds
+        if RES_OPTIONS="timeout:2 attempts:1" timeout 15 getent hosts "${name}" &>/dev/null; then return 0; fi
+    done
+    # No names. Is it only them, or is there no network?
+    if timeout 3 bash -c 'exec 3<>/dev/tcp/8.8.8.8/53' &>/dev/null || ping -c 1 -W 3 8.8.8.8 &>/dev/null; then
+        ewarn "DNS resolution failed, adding fallback nameserver 8.8.8.8"
+        if ! grep -q '8.8.8.8' "${conf}" 2>/dev/null; then
+            # A last line without an end would become one with this
+            if [[ -n "$(tail -c1 "${conf}" 2>/dev/null)" ]]; then { echo "" >> "${conf}"; } 2>/dev/null || true; fi
+            { echo "nameserver 8.8.8.8" >> "${conf}"; } 2>/dev/null || ewarn "Cannot write ${conf}"
         fi
     fi
 }
 
 # has_network — Check basic network connectivity
+# Ping is dropped in many networks. So port 443 of the repository, which is what the
+# installation needs: without curl, which the live medium may not have, and without TLS,
+# which fails when the clock is wrong, and that is set later.
 has_network() {
-    ping -c 1 -W 3 voidlinux.org &>/dev/null || \
-    ping -c 1 -W 3 google.com &>/dev/null
+    ping -c 1 -W 3 voidlinux.org &>/dev/null && return 0
+    ping -c 1 -W 3 google.com &>/dev/null && return 0
+    timeout 8 bash -c 'exec 3<>/dev/tcp/repo-default.voidlinux.org/443' &>/dev/null
 }
 
 # _sync_esp <directory> <phase> — To the disk with what the phase has written to the ESP
@@ -434,6 +443,9 @@ _sync_esp() {
     if [[ "${why}" != *"nput/output error"* && "${why}" != *"I/O error"* && "${why}" != *"o space left"* && "${why}" != *"ead-only file system"* ]]; then return 0; fi
     die "The EFI partition could not be written in the phase \"$2\" (${why##*: }), so the boot loader on it may be incomplete. What is installed so far is kept. Check the disk, then run ./install.sh --resume: it repeats this phase."
 }
+
+# has_terminal — Is there anybody to ask? The terminal and not stdin: the dialogs read from it
+has_terminal() { { : < /dev/tty; } 2>/dev/null; }
 
 # checkpoint_set — Mark a phase as completed
 # Optional 2nd arg is stored as the checkpoint file's content so a later
