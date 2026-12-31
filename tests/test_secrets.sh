@@ -90,6 +90,8 @@ assert_eq "…a reszta konta zostaje" "USERNAME='maciej'" "$(grep '^USERNAME=' "
 assert_eq "…i plik mówi, że o hasła zapyta kreator" "1" "$(grep -c '^# .*asks for' "${TEST_TMPDIR}/bez.conf" || true)"
 preset_export "${TEST_TMPDIR}/inne.conf" yes >/dev/null 2>&1
 assert_eq "zgodą jest tylko with-passwords, nie byle co" "0" "$(grep -c 'HASHROOTA\|HASHKONTA' "${TEST_TMPDIR}/inne.conf" || true)"
+( IFS=:; preset_export "${TEST_TMPDIR}/ifs.conf" >/dev/null 2>&1 )
+assert_eq "…także gdy wołający zmienił IFS" "0" "$(grep -c 'HASHROOTA\|HASHKONTA' "${TEST_TMPDIR}/ifs.conf" || true)"
 assert_eq "wczytany w nowej sesji: brakuje samych haseł" "ROOT_PASSWORD_HASH USER_PASSWORD_HASH" "$(
     unset "${ACCOUNT_VARS[@]}"; preset_import "${TEST_TMPDIR}/bez.conf" >/dev/null 2>&1
     for v in "${ACCOUNT_VARS[@]}"; do [[ -n "${!v:-}" ]] || echo "${v}"; done | paste -sd' ' -)"

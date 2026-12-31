@@ -33,9 +33,12 @@ readonly -a PRESET_SECRET_VARS=(ROOT_PASSWORD_HASH USER_PASSWORD_HASH)
 # preset_export <file> [with-passwords] — Save configuration as a portable preset
 preset_export() {
     local file="$1"
-    local -a left_out=("${PRESET_HW_VARS[@]}")
-    if [[ "${2:-}" != "with-passwords" ]]; then left_out+=("${PRESET_SECRET_VARS[@]}"); fi
-    local dir
+    local dir var
+    local -A left_out=()
+    for var in "${PRESET_HW_VARS[@]}" "${PRESET_SECRET_VARS[@]}"; do left_out["${var}"]=1; done
+    if [[ "${2:-}" == "with-passwords" ]]; then
+        for var in "${PRESET_SECRET_VARS[@]}"; do unset "left_out[${var}]"; done
+    fi
     dir="$(dirname "${file}")"
     mkdir -p "${dir}" || return 1
 
@@ -64,9 +67,8 @@ preset_export() {
         echo "# --- Portable configuration ---"
         if [[ "${2:-}" != "with-passwords" ]]; then echo "# Passwords are not stored here, the wizard asks for them."; fi
 
-        local var
         for var in "${CONFIG_VARS[@]}"; do
-            if [[ " ${left_out[*]} " == *" ${var} "* ]]; then continue; fi
+            if [[ -n "${left_out[${var}]:-}" ]]; then continue; fi
 
             if [[ -n "${!var+x}" ]]; then
                 echo "${var}=${!var@Q}"

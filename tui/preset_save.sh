@@ -34,7 +34,8 @@ No = continue without saving, ESC = go back." || yn_rc=$?
         dialog_yesno "Passwords in the Preset" \
             "Should the preset contain the passwords (as hashes)?\n\n\
 No = the wizard asks for them on the other machine.\n\n\
-Yes = the other machine gets the same passwords. Whoever gets the file can try to guess them." \
+Yes = the other machine gets the same passwords. Whoever gets the file can try to guess them.\n\n\
+ESC = go back, nothing is saved." \
             defaultno || yn_rc=$?
         case "${yn_rc}" in
             0) passwords=(with-passwords); without="" ;;

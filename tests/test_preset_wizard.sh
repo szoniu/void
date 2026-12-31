@@ -143,6 +143,10 @@ assert_eq "Yes i ścieżka: zapis i dalej, po samym Enter bez haseł" "${TUI_NEX
 assert_eq 'hasła w presecie dopiero po „Yes”'   "${TUI_NEXT}:[/x.conf with-passwords]" "$(_save 0 0 /x.conf 0)"
 assert_eq "Esc w pytaniu o hasła (128): wstecz, bez zapisu" "${TUI_BACK}:" "$(_save 0 0 /x.conf 128)"
 assert_eq "…także w dialog/whiptail (255)"      "${TUI_BACK}:"       "$(_save 0 0 /x.conf 255)"
+assert_eq "jedno z dwóch haseł: też pyta" "${TUI_BACK}:" "$(unset ROOT_PASSWORD_HASH; _save 0 0 /x.conf 128)"
+assert_eq "okno po zapisie mówi, czy hasła są w pliku" "bez, z" "$(
+    dialog_msgbox() { case "$2" in *"Passwords are not in it"*) echo -n bez ;; *) echo -n z ;; esac >&3; }
+    { _save 0 0 /x.conf >/dev/null; echo -n ", " >&3; _save 0 0 /x.conf 0 >/dev/null; } 3>&1)"
 assert_eq "bez haseł w tej sesji nie ma o co pytać" "${TUI_NEXT}:[/x.conf]" "$(unset ROOT_PASSWORD_HASH USER_PASSWORD_HASH; _save 0 0 /x.conf 0)"
 
 # ---------------------------------------------------------------------------
