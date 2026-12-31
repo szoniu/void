@@ -53,6 +53,7 @@ _get_partition_info_for_dialog() {
         [[ -z "${line}" ]] && continue
         local pname psize pfstype plabel
         _partition_row "${line}"
+        [[ -n "${pname}" ]] || continue
         local pdev="/dev/${pname}"
 
         # Skip the disk device itself and ESP
@@ -101,6 +102,7 @@ Make sure you have a full backup before continuing." || true
         [[ -z "${line}" ]] && continue
         local pname psize pfstype plabel
         _partition_row "${line}"
+        [[ -n "${pname}" ]] || continue
         local pdev="/dev/${pname}"
 
         # Skip disk itself, ESP, and unshrinkable filesystems

@@ -302,7 +302,7 @@ LABEL_OUT=$(mktemp)
     lsblk() {
         if [[ "$1" == -*P* ]]; then
             printf '%s\n' 'NAME="vda" SIZE="40G" FSTYPE="" LABEL=""' 'NAME="vda2" SIZE="8G" FSTYPE="ext4" LABEL="obcy"' \
-                'NAME="vda3" SIZE="9G" FSTYPE="" LABEL="ntfs"' 'NAME="vda4" SIZE="2G" FSTYPE="btrfs" LABEL="my old data"' 'NAME="vda5" SIZE="1G" FSTYPE="" LABEL=""'
+                'NAME="vda3" SIZE="9G" FSTYPE="" LABEL="ntfs"' 'NAME="vda4" SIZE="2G" FSTYPE="btrfs" LABEL="my old data"' 'NAME="vda5" SIZE="1G" FSTYPE="" LABEL=""' 'garbled FSTYPE="ntfs"'
         else
             printf '%s\n' 'vda  40G' 'vda2  8G ext4  obcy' 'vda3  9G       ntfs' 'vda4  2G btrfs my old data' 'vda5  1G'
         fi
