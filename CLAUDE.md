@@ -762,6 +762,7 @@ bash tests/test_resume.sh        # Resume: scan, LUKS, device names of this boot
 bash tests/test_progress.sh      # When the disk may be partitioned and when never
 bash tests/test_interrupted.sh    # Packages after a power cut in a later phase (stubs with real xbps messages)
 bash tests/test_install.sh       # install.sh itself: traps, dry run, chroot arguments; void#47
+bash tests/test_second_run.sh    # A second installer next to a running one: refused, --help and --dry-run change nothing
 bash tests/test_multiboot.sh     # Multi-boot OS detection + serialization
 bash tests/test_infer_config.sh  # Config inference from installed system
 bash tests/test_validate.sh      # validate_config() — pre-install safety gate
@@ -953,6 +954,7 @@ Nothing to install, no membership in the `kvm` group. `VM_DIR`, `VM_NAME` and `S
 - **Text in dialogs goes through `dialog_text`**, never `echo -e`: `lsblk` writes control characters of a disk label as `\x1b`, and `echo -e` turned them back into escapes that could clear the screen above the ERASE question.
 - **`die` during the phases restores stderr from fd 4**, otherwise the reason for stopping lands only in the log.
 - **Exit trap cleans up only this process's mounts** (`_CHROOT_MOUNTED`): judging by the mount point, a second `./install.sh --help` took `/proc` and `/dev` away from a running installation.
+- **One installer at a time** (`take_lock` in `install.sh`, gentoo#28): `/run/void-installer.pid` holds the process number and is taken before the log or anything else is touched. A number left by `kill -9` stops nobody: only a living `install.sh` counts. The file is emptied, not removed: `flock` on it decides between two started in the same moment. After `kill -9` of the outer process the chroot phase works on, and `--resume` refuses until that has ended. `--help`, `--dry-run` and the chroot phase, which sees the same `/run`, need no lock; a dry run has a log of its own, `…-dry-run.log`.
 - **A dry run works in a directory of its own** (`_DRY_DIR`: mount point, checkpoints, config) and does not run user hooks.
 - **gum TUI backend**: `data/gum.tar.gz` extracted by `_extract_bundled_gum()`. Opt-out: `GUM_BACKEND=0`. Priority: gum > dialog > whiptail.
 - **Phantom ESC in gum**: gum/termenv sends OSC 11 (background color query) and CPR. `COLORFGBG="15;0"` suppresses OSC 11. `EPOCHREALTIME` with 150ms threshold detects phantom ESC from terminal responses vs real user ESC.
