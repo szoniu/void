@@ -19,6 +19,9 @@ maybe_exec() {
         return 0
     fi
 
+    # A program of its own: what it is to know has to be in the environment
+    export MOUNTPOINT LOG_FILE
+
     # Single file hook
     if [[ -f "${hook_file}" && -x "${hook_file}" ]]; then
         einfo "Running hook: ${hook_name}"
