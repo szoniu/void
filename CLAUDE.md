@@ -455,6 +455,9 @@ cofa dalej, inaczej Wstecz się od niego odbija.
   sprawdzeniu, że repo odpowiada**: martwy wpis w `/etc/xbps.d/` sypie błędem przy każdym
   `xbps-install -S`, a osierocony pakiet blokuje aktualizację całego systemu przy podbiciu
   soname (XBPS jest all-or-nothing).
+- **`-y` nie przyjmuje klucza nowego repozytorium:** xbps i tak pyta, a bez odpowiedzi odrzuca potem każdy pakiet
+  („RSA signature is not valid”). Klucz publiczny jest więc w `data/hyprland-repo-key.plist`, a instalator nigdy nie
+  odpowiada „y”: repozytorium z innym kluczem nie zostaje dodane. Zmiana klucza u źródła = nowy plik i `_HYPRLAND_REPO_KEY`.
 - **Noctalii instalator nie zna** (decyzja z 31.12.2026): wersja 5 to inny program, a 4 nie działa na `quickshell`
   z repo Voida. Opcję ze starego presetu `config_load` pomija z ostrzeżeniem, a kreator mówi o niej w oknie.
 - **niri jest w oficjalnym repo** (razem z `xwayland-satellite`, `fuzzel`, `mako`,

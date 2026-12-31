@@ -270,6 +270,48 @@ assert_true "instalacja Hyprlanda zapisuje hyprland-dbus.desktop" \
     test -f "${hroot}/usr/share/wayland-sessions/hyprland-dbus.desktop"
 rm -rf "${hroot}"
 
+assert_eq "bez Hyprlanda końcowe okno nie mówi, że wszystko się udało" "Hyprland" "$(
+    ENABLE_HYPRLAND=yes SKIPPED_LOG=$(mktemp) SESSION_ROOT=/nonexistent; _setup_hyprland_repo() { :; }; xbps-install() { return 1; }
+    install_hyprland_ecosystem >/dev/null 2>&1; cut -f2 "${SKIPPED_LOG}" | grep -o '^Hyprland'; rm -f "${SKIPPED_LOG}")"
+
+echo "=== Repozytorium Hyprlanda: klucz z instalatora, bez pytania (void#32) ==="
+# Prawdziwa funkcja na podmienionym katalogu. xbps-install odpowiada jak prawdziwy: gdy
+# nie zna klucza, pyta, a bez odpowiedzi kończy się błędem
+_repo_hyprlanda() {
+    (
+        R=$(mktemp -d); trap 'rm -rf "${R}"' EXIT; mkdir -p "${R}/xbps.d"; KEY="$1"
+        eval "$(declare -f _setup_hyprland_repo | sed "s|/var/db/xbps/keys|${R}/keys|g; s|/etc/xbps.d|${R}/xbps.d|g")"
+        DRY_RUN=0; curl() { [[ "${CURL:-ok}" == ok ]]; }; xbps-uhelper() { echo x86_64; }
+        xbps-install() {
+            echo "$*" >> "${R}/slad"
+            if [[ "$*" != *"-R "* || -s "${R}/keys/${KEY}.plist" ]]; then return 0; fi
+            read -r a && echo "odpowiedź:${a}" >> "${R}/slad"; return 1
+        }
+        if [[ -n "${OLD-1}" ]]; then echo "repository=stary" > "${R}/xbps.d/20-blackhole.conf"; fi     # po wcześniejszej próbie
+        [[ -z "${NO_DATA:-}" ]] || DATA_DIR=/nonexistent
+        # „y” na wejściu: nikt nie może go wziąć za zgodę na obcy klucz
+        rc=0; _setup_hyprland_repo >/dev/null 2>&1 <<< "y" || rc=$?
+        cd "${R}"; echo "${rc} $(cat xbps.d/*.conf 2>/dev/null || echo bez-wpisu) $(paste -sd, slad 2>/dev/null)"
+    )
+}
+_url="https://mirror.black-hole.dev/x86_64"
+assert_eq "klucz ten co w instalatorze: wpis i synchronizacja" "0 repository=${_url} -S -i -R ${_url},-Sy" "$(_repo_hyprlanda "${_HYPRLAND_REPO_KEY}")"
+assert_eq "nowe repozytorium podpisane innym kluczem: bez wpisu i bez zgody" "0 bez-wpisu -S -i -R ${_url}" "$(OLD="" _repo_hyprlanda "00:11:22:33")"
+# Wpis powstaje dopiero po udanej próbie, więc był dobry: chwilowa awaria nie może zostawić
+# zainstalowanych pakietów bez ich repozytorium
+assert_eq "wpis z udanego podejścia przeżywa nieudaną próbę" "0 repository=stary -S -i -R ${_url}" "$(_repo_hyprlanda "00:11:22:33")"
+assert_eq "brak pliku z kluczem nie kończy instalacji" "0 bez-wpisu " "$(OLD="" NO_DATA=1 _repo_hyprlanda "${_HYPRLAND_REPO_KEY}")"
+assert_eq "repozytorium nie odpowiada: nic nie dochodzi, stary wpis bez zmian" "0 repository=stary " "$(CURL=nie _repo_hyprlanda "${_HYPRLAND_REPO_KEY}")"
+# xbps szuka klucza po nazwie pliku, a nazwa to MD5 klucza w zapisie ssh
+_plist_key() { sed -n 's|.*<data>\(.*\)</data>.*|\1|p' "${SCRIPT_DIR}/data/hyprland-repo-key.plist" | base64 -d; }
+assert_eq "w pliku jest klucz publiczny, nic więcej" "1 0" "$(_plist_key | grep -c 'BEGIN PUBLIC KEY') $(_plist_key | grep -c PRIVATE || true)"
+if command -v ssh-keygen >/dev/null 2>&1; then
+    _pem=$(mktemp); _plist_key > "${_pem}"
+    assert_eq "odcisk w kodzie jest odciskiem tego klucza" "MD5:${_HYPRLAND_REPO_KEY}" \
+        "$(ssh-keygen -l -E md5 -f <(ssh-keygen -i -m PKCS8 -f "${_pem}") | cut -d' ' -f2)"
+    rm -f "${_pem}"
+fi
+
 echo "=== Katalogi w domu użytkownika: każdy nowy poziom dla użytkownika (void#34) ==="
 uhome=$(mktemp -d)
 chown_log="${uhome}.chown"
