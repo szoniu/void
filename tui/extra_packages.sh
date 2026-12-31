@@ -85,9 +85,6 @@ screen_extra_packages() {
     # Hyprland ecosystem — standalone Wayland desktop (needs a third-party repo)
     checklist_args+=("hyprland-ecosystem" "Hyprland + ekosystem (Waybar, wofi, mako, grim... — repo third-party)" "$( [[ "${ENABLE_HYPRLAND:-no}" == "yes" ]] && echo "on" || echo "off" )")
 
-    # Noctalia Shell — Wayland shell with compositor
-    checklist_args+=("noctalia-shell" "Noctalia Shell (Wayland shell + compositor)" "$( [[ "${ENABLE_NOCTALIA:-no}" == "yes" ]] && echo "on" || echo "off" )")
-
     # Gaming — Steam, gamescope, MangoHud
     checklist_args+=("gaming" "Gaming (Steam, gamescope, MangoHud)" "$( [[ "${ENABLE_GAMING:-no}" == "yes" ]] && echo "on" || echo "off" )")
 
@@ -107,7 +104,6 @@ screen_extra_packages() {
     ENABLE_HYPRLAND="no"
     ENABLE_NIRI="no"
     ENABLE_MANGO="no"
-    ENABLE_NOCTALIA="no"
     ENABLE_GAMING="no"
     ENABLE_ASUSCTL="no"
     ENABLE_FINGERPRINT="no"
@@ -154,30 +150,13 @@ screen_extra_packages() {
                 # Gaming requires nonfree repo (Steam)
                 ENABLE_NONFREE="yes"
                 ;;
-            noctalia-shell)
-                ENABLE_NOCTALIA="yes"
-                # Ask which Wayland compositor to install
-                local compositor on_hyprland="off" on_niri="off" on_sway="off"
-                case "${NOCTALIA_COMPOSITOR:-}" in
-                    niri) on_niri="on" ;;
-                    sway) on_sway="on" ;;
-                    *)    on_hyprland="on" ;;
-                esac
-                compositor=$(dialog_radiolist "Select Wayland Compositor for Noctalia" \
-                    "Hyprland" "Hyprland — dynamic tiling Wayland compositor" "${on_hyprland}" \
-                    "niri"     "Niri — scrollable-tiling Wayland compositor"  "${on_niri}" \
-                    "sway"     "Sway — i3-compatible Wayland compositor"      "${on_sway}" \
-                ) || return "${TUI_BACK}"
-                NOCTALIA_COMPOSITOR=$(echo "${compositor}" | tr -d '"')
-                export NOCTALIA_COMPOSITOR
-                ;;
             *)
                 pkgs+=("${item}")
                 ;;
         esac
     done
 
-    export ENABLE_NONFREE ENABLE_HYPRLAND ENABLE_NIRI ENABLE_MANGO ENABLE_NOCTALIA ENABLE_GAMING \
+    export ENABLE_NONFREE ENABLE_HYPRLAND ENABLE_NIRI ENABLE_MANGO ENABLE_GAMING \
            ENABLE_ASUSCTL ENABLE_FINGERPRINT ENABLE_THUNDERBOLT ENABLE_SENSORS ENABLE_WWAN \
            ENABLE_IPTSD
 
@@ -201,7 +180,6 @@ Leave empty to skip:" \
     [[ "${ENABLE_HYPRLAND}" == "yes" ]] && einfo "Hyprland ecosystem: enabled"
     [[ "${ENABLE_NIRI:-no}" == "yes" ]] && einfo "niri ecosystem: enabled"
     [[ "${ENABLE_MANGO:-no}" == "yes" ]] && einfo "mango ecosystem: enabled"
-    [[ "${ENABLE_NOCTALIA}" == "yes" ]] && einfo "Noctalia Shell: enabled (compositor: ${NOCTALIA_COMPOSITOR:-Hyprland})"
     [[ "${ENABLE_GAMING}" == "yes" ]] && einfo "Gaming: enabled (Steam, gamescope, MangoHud)"
     [[ "${ENABLE_ASUSCTL}" == "yes" ]] && einfo "ASUS ROG tools: enabled"
     [[ "${ENABLE_FINGERPRINT}" == "yes" ]] && einfo "Fingerprint reader: fprintd enabled"
