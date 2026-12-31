@@ -264,10 +264,10 @@ assert_eq "partition recorded" "/dev/nvme0n1p3" "${BITLOCKER_PARTITIONS}"
 # fstype at all, so the partition reads as unused space. Detection has to fall
 # back to the volume header, which is why _partition_has_bitlocker_signature
 # works on a plain file: that is exactly what the test feeds it.
-BL_IMG="${TMPDIR:-/tmp}/void-test-bitlocker.img"
+BL_IMG="$(mktemp)"
 printf '\xeb\x58\x90-FVE-FS-' > "${BL_IMG}"
 dd if=/dev/zero bs=1 count=496 >> "${BL_IMG}" 2>/dev/null
-NTFS_IMG="${TMPDIR:-/tmp}/void-test-ntfs.img"
+NTFS_IMG="$(mktemp)"
 printf '\xeb\x52\x90NTFS    ' > "${NTFS_IMG}"
 dd if=/dev/zero bs=1 count=496 >> "${NTFS_IMG}" 2>/dev/null
 
