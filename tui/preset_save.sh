@@ -17,9 +17,15 @@ No = continue without saving, ESC = go back." || yn_rc=$?
     esac
 
     local file
-    file=$(dialog_inputbox "Preset File" \
-        "Enter the path to save the preset:" \
-        "/root/void-preset-$(date +%Y%m%d).conf") || return "${TUI_BACK}"
+    while true; do
+        file=$(dialog_inputbox "Preset File" \
+            "Enter the path to save the preset:" \
+            "/root/void-preset-$(date +%Y%m%d).conf") || return "${TUI_BACK}"
+        # At the end the wizard writes its own settings there, passwords included
+        if [[ -z "${file}" || "$(realpath -m -- "${file}")" != "$(realpath -m -- "${CONFIG_FILE}")" ]]; then break; fi
+        dialog_msgbox "Another Path, Please" \
+            "${file} is the file of this installation. It gets all of the settings, with the passwords, once the wizard is done." || true
+    done
 
     if [[ -z "${file}" ]]; then
         dialog_msgbox "Save Preset" "No path given — preset not saved."

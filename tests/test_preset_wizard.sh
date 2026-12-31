@@ -147,6 +147,19 @@ assert_eq "jedno z dwóch haseł: też pyta" "${TUI_BACK}:" "$(unset ROOT_PASSWO
 assert_eq "okno po zapisie mówi, czy hasła są w pliku" "bez, z" "$(
     dialog_msgbox() { case "$2" in *"Passwords are not in it"*) echo -n bez ;; *) echo -n z ;; esac >&3; }
     { _save 0 0 /x.conf >/dev/null; echo -n ", " >&3; _save 0 0 /x.conf 0 >/dev/null; } 3>&1)"
+# Na końcu kreatora config_save zapisuje CONFIG_FILE, z hasłami: preset pod tą nazwą
+# byłby po chwili pełną konfiguracją
+_save_paths() {
+    (
+        EXPORTED=(); CONFIG_FILE="${TEST_TMPDIR}/ta.conf"; echo 0 > "${TEST_TMPDIR}/ile"
+        dialog_yesno() { [[ "${3:-}" != "defaultno" ]]; }
+        dialog_msgbox() { echo "$1" >> "${TEST_TMPDIR}/okna2"; }; : > "${TEST_TMPDIR}/okna2"
+        dialog_inputbox() { local n; n=$(<"${TEST_TMPDIR}/ile"); echo $(( n + 1 )) > "${TEST_TMPDIR}/ile"; shift "${n}"; if [[ ${n} -eq 0 ]]; then echo "${P1}"; else echo "${P2}"; fi; }
+        P1="$1" P2="$2"; cd "${TEST_TMPDIR}"; screen_preset_save >/dev/null 2>&1; echo "${EXPORTED[*]:-} $(paste -sd'|' "${TEST_TMPDIR}/okna2")"
+    )
+}
+assert_eq "plik tej instalacji to nie miejsce na preset: pyta o inny" "[/x.conf] Another Path, Please|Preset Saved" "$(_save_paths "${TEST_TMPDIR}/ta.conf" /x.conf)"
+assert_eq "…także pod inną pisownią tej samej ścieżki" "[/x.conf] Another Path, Please|Preset Saved" "$(_save_paths "./../${TEST_TMPDIR##*/}/ta.conf" /x.conf)"
 assert_eq "bez haseł w tej sesji nie ma o co pytać" "${TUI_NEXT}:[/x.conf]" "$(unset ROOT_PASSWORD_HASH USER_PASSWORD_HASH; _save 0 0 /x.conf 0)"
 
 # ---------------------------------------------------------------------------

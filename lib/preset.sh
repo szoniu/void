@@ -97,8 +97,18 @@ preset_import() {
         fi
     done
 
+    # Passwords go with the user they were given to: loaded over another preset, one
+    # without them gave its user the password of the previous one, and nobody was asked.
+    local -A before=()
+    for hw_var in "${PRESET_SECRET_VARS[@]}"; do before["${hw_var}"]="${!hw_var:-}"; unset "${hw_var}"; done
+
     # Load preset (only non-hardware values)
-    config_load "${file}" || return 1
+    if ! config_load "${file}"; then
+        for hw_var in "${PRESET_SECRET_VARS[@]}"; do
+            if [[ -n "${before[${hw_var}]}" ]]; then printf -v "${hw_var}" '%s' "${before[${hw_var}]}"; fi
+        done
+        return 1
+    fi
 
     # Restore hardware values (re-detected values take priority)
     for hw_var in "${PRESET_HW_VARS[@]}"; do

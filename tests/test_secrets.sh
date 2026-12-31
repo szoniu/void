@@ -95,6 +95,13 @@ assert_eq "…także gdy wołający zmienił IFS" "0" "$(grep -c 'HASHROOTA\|HAS
 assert_eq "wczytany w nowej sesji: brakuje samych haseł" "ROOT_PASSWORD_HASH USER_PASSWORD_HASH" "$(
     unset "${ACCOUNT_VARS[@]}"; preset_import "${TEST_TMPDIR}/bez.conf" >/dev/null 2>&1
     for v in "${ACCOUNT_VARS[@]}"; do [[ -n "${!v:-}" ]] || echo "${v}"; done | paste -sd' ' -)"
+assert_eq "wczytany po innym w tej samej sesji: nie dziedziczy cudzych haseł" "maciej brak brak" "$(
+    USERNAME=alice ROOT_PASSWORD_HASH='$6$cudzy$1' USER_PASSWORD_HASH='$6$cudzy$2'
+    preset_import "${TEST_TMPDIR}/bez.conf" >/dev/null 2>&1; echo "${USERNAME} ${ROOT_PASSWORD_HASH:-brak} ${USER_PASSWORD_HASH:-brak}")"
+echo 'HOSTNAME="$(id)"' > "${TEST_TMPDIR}/zly.conf"
+assert_eq "…a gdy się nie wczytał, nic się nie zmienia" '$6$moj$1 $6$moj$2' "$(
+    ROOT_PASSWORD_HASH='$6$moj$1' USER_PASSWORD_HASH='$6$moj$2'
+    preset_import "${TEST_TMPDIR}/zly.conf" >/dev/null 2>&1 || true; echo "${ROOT_PASSWORD_HASH:-brak} ${USER_PASSWORD_HASH:-brak}")"
 
 echo "=== Preset z hashami: tylko dla właściciela ==="
 (
