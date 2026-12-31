@@ -547,6 +547,9 @@ WAYBAREOF
         if [[ -L "${home}/.config" || -L "${home}/.config/${file%/*}" || -L "${home}/.config/${file}" ]]; then continue; fi
         # -L as well: a link that leads nowhere in here can be fine in the running system
         other="hypr/hyprland.conf"; if [[ "${file}" == waybar/* ]]; then other="waybar/config"; fi
+        if [[ "${file}" == hypr/* && -e "${home}/.config/${other}" && ! -s "${home}/.config/${file}" ]]; then
+            ewarn "The .config/${other} of ${USERNAME} stays as it is, but from version 0.57 on Hyprland reads hyprland.lua only. Ours: /etc/skel/.config/${file}"
+        fi
         if [[ -s "${home}/.config/${file}" || -e "${home}/.config/${other}" || -L "${home}/.config/${other}" ]]; then continue; fi
         _user_config_dir "${home}" ".config/${file%/*}"
         # Under its name only when it is whole and the user's: a run after a power cut

@@ -299,6 +299,10 @@ assert_eq "przerwane między zapisem a zmianą właściciela: pod właściwą na
 assert_eq "prawa pliku: do odczytu dla programów, nie 0600 po mktemp" "-rw-r--r--" "$(W=$(mktemp -d); mkdir "${W}/home"; export SKEL_DIR="${W}/skel" USERNAME=jan; getent() { echo "jan:x:1000:1000::${W}/home:/bin/bash"; }
     chown() { :; }; _hyprland_write_default_config >/dev/null 2>&1; command ls -l "${W}/home/.config/hypr/hyprland.lua" | cut -c1-10; rm -rf "${W}")"
 assert_eq "…także w starym pliku: nasz .lua by go przesłonił" "hypr/hyprland.conf=stara waybar/config.jsonc" "$(_hypr_home .config/hypr/hyprland.conf stara)"
+assert_eq "…i słychać, że nowy Hyprland go nie przeczyta; bez niego cisza" "1 0" "$(
+    W=$(mktemp -d); mkdir -p "${W}/home/.config/hypr"; echo stara > "${W}/home/.config/hypr/hyprland.conf"; export SKEL_DIR="${W}/skel" USERNAME=jan
+    getent() { echo "jan:x:1000:1000::${W}/home:/bin/bash"; }; chown() { :; }; _n() { _hyprland_write_default_config 2>&1 | grep -c 'hyprland.conf.*0.57' || true; }
+    a=$(_n); rm "${W}/home/.config/hypr/hyprland.conf"; echo "${a} $(_n)"; rm -rf "${W}")"
 # ~/.config/hypr bywa dowiązaniem do repozytorium z ustawieniami: root pisałby tam
 _hypr_link() {
     ( W=$(mktemp -d); trap 'rm -rf "${W}"' EXIT; mkdir -p "${W}/home" "${W}/repo"; export SKEL_DIR="${W}/skel" USERNAME=jan
