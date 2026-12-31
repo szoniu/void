@@ -930,6 +930,13 @@ Nothing to install, no membership in the `kvm` group. `VM_DIR`, `VM_NAME` and `S
 - **Plain text can still run later**, so `_config_values_fit` looks at the values too: bash works out `a[$(…)]` in
   `[[ x -le 0 ]]`, and `/etc/rc.conf` and `/etc/default/grub` are shell scripts of the installed system. A new numeric
   variable goes on its list of sizes, a new free-text one on the list of exceptions
+- **The config of the fixed name in `/tmp` has to belong to root or to whoever ran `sudo` or `doas`** (`config_is_ours`, decided 30.12.2026)
+  and nobody else may write to it. One named with `--config` is always taken. After `su` nobody knows who asked: name the file.
+- **What the wizard has saved must load again**: `validate_config` runs the same check, so a value that would be refused is
+  said on the summary, not in the chroot phase after the disk has been erased. whiptail puts chosen items in quotes;
+  `dialog_checklist` takes them off.
+- **Never print values and read them back by lines** (`preset_compare`): the second line of a value was taken for a name, and
+  `${!name}` runs a command standing in an index.
 - **`[[:space:]]` is not what bash splits words on**: a CR, VT or FF before `#` starts no comment, so a pattern that treats
   it as blank lets `X='a'<CR>#$(…)` through. Use space and tab, and do not pass comments on
 - Dialog: `2>&1 >/dev/tty` (dialog) vs `3>&1 1>&2 2>&3` (whiptail) — both handled in `lib/dialog.sh`

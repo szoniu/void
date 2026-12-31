@@ -52,6 +52,7 @@ _config_plain_lines() {
     value="([[:alnum:]_@%+=:,./^-]|\\\\${q}|${q}[^${q}]*${q}|[\$]${q}([^${q}\\\\]|\\\\.)*${q}|\"[^\"\$\`\\\\]*\")*"
     assignment="^[ "$'\t'"]*(export[ "$'\t'"]+)?([A-Z_][A-Z0-9_]*)=(${value})([ "$'\t'"]+#.*)?[ "$'\t'"]*\$"
 
+    [[ -r "${file}" ]] || return 1
     while IFS= read -r line || [[ -n "${line}" ]]; do
         (( line_num++ )) || true
         line="${line%$'\r'}"     # a file saved on Windows
@@ -86,6 +87,12 @@ _config_values_fit() (
     source "$1"
     while IFS='=' read -r name _; do
         value="${!name}"
+        # A word starting with "-" is an option to the package manager, another
+        # repository for instance
+        if [[ "${name}" =~ ^(EXTRA_PACKAGES|DESKTOP_EXTRAS)$ && ( " ${value}" == *[[:space:]]-* || "${value}" == *[*?[]* ) ]]; then
+            eerror "${name} must not contain options or patterns, only names"
+            bad=1; continue
+        fi
         case "${name}" in
             SWAP_SIZE_MIB|SHRINK_NEW_SIZE_MIB)
                 if [[ "${value}" =~ ^(0|[1-9][0-9]*)?$ ]]; then continue; fi
@@ -96,6 +103,12 @@ _config_values_fit() (
             UMPC_PANEL_ORIENTATION|UMPC_VIDEO_CONNECTOR|UMPC_FBCON_ROTATE)
                 if [[ "${value}" =~ ^[A-Za-z0-9_.-]*$ ]]; then continue; fi
                 eerror "${name} has to be one plain word" ;;
+            KEYMAP|LOCALE|CONSOLE_FONT)     # sed puts them in place, and "e" in sed runs a command
+                if [[ "${value}" =~ ^[A-Za-z0-9_.-]*$ || ( "${name}" == "LOCALE" && "${value}" =~ ^[A-Za-z0-9_.@-]*$ ) ]]; then continue; fi
+                eerror "${name} has to be one plain word" ;;
+            TARGET_DISK|*_PARTITION)
+                if [[ "${value}" =~ ^(/[A-Za-z0-9_./:@+=,-]+)?$ ]]; then continue; fi
+                eerror "${name} has to be the path of a device" ;;
             USER_FULLNAME|DETECTED_OSES_SERIALIZED|*_DEVICE_NAME|*_MODEL|UMPC_VENDOR)
                 continue ;;
             *)  if [[ "${value}" != *[\$\`\"\\\'[:cntrl:]]* ]]; then continue; fi
@@ -105,6 +118,40 @@ _config_values_fit() (
     done < "$1"
     exit "${bad}"
 )
+
+# config_is_safe <file> — Would config_load take it?
+config_is_safe() {
+    local plain rc=0
+    plain=$(mktemp "${TMPDIR:-/tmp}/void-config-check.XXXXXX") || return 1
+    _config_plain_lines "$1" > "${plain}" && _config_values_fit "${plain}" || rc=1
+    rm -f "${plain}"
+    return "${rc}"
+}
+
+# config_is_ours <file> — Was it put there by root, or by whoever runs this?
+#
+# The file of a fixed name in /tmp can be anybody's, and plain values are enough for harm:
+# another disk, the hash of somebody else's password. sudo and doas say who has asked, so
+# --configure as a user and then "sudo ./install.sh --install" works. ls, because every
+# system has its own stat.
+config_is_ours() {
+    local mode owner asked="${SUDO_UID:-}"
+    [[ -f "$1" && ! -L "$1" ]] || return 1
+    read -r mode _ owner _ <<< "$(command ls -ldn "$1" 2>/dev/null)" || return 1
+    if [[ "${mode:5:1}" == "w" || "${mode:8:1}" == "w" ]]; then return 1; fi     # others can write to it
+    if [[ -z "${asked}" && -n "${DOAS_USER:-}" ]]; then asked=$(id -u "${DOAS_USER}" 2>/dev/null) || asked=""; fi
+    [[ "${owner}" == "0" || "${owner}" == "${EUID}" ]] || [[ "${EUID}" == "0" && -n "${asked}" && "${owner}" == "${asked}" ]]
+}
+
+# require_own_config — Stop at a config nobody has named and somebody else has written
+#
+# One that is not there stops it as well: let through, it could be put there by somebody
+# else before config_load reads it.
+require_own_config() {
+    if [[ ! -e "${CONFIG_FILE}" && ! -L "${CONFIG_FILE}" ]]; then die "Configuration file not found: ${CONFIG_FILE}. Make one with ./install.sh --configure, or name yours with --config"; fi
+    if config_is_ours "${CONFIG_FILE}"; then return 0; fi
+    die "${CONFIG_FILE} was not written by root or by you, or others can change it. Nothing was changed. If it is the one you want, look into it and name it: ./install.sh --install --config ${CONFIG_FILE}"
+}
 
 # config_load — Load configuration from file
 config_load() {
@@ -118,7 +165,7 @@ config_load() {
     # Only what has passed the check is sourced, and nothing of the file is taken when
     # a single line has not: half a configuration is worse than none.
     local safe_file
-    safe_file=$(mktemp "${TMPDIR:-/tmp}/void-config-safe.XXXXXX")
+    safe_file=$(mktemp "${TMPDIR:-/tmp}/void-config-safe.XXXXXX") || return 1
     if ! _config_plain_lines "${file}" > "${safe_file}" || ! _config_values_fit "${safe_file}"; then
         rm -f "${safe_file}"
         eerror "Nothing was loaded from ${file}"
@@ -450,6 +497,19 @@ validate_config() {
         if [[ ! "${SHRINK_NEW_SIZE_MIB:-}" =~ ^[1-9][0-9]*$ ]]; then
             errors+=("SHRINK_PARTITION set requires SHRINK_NEW_SIZE_MIB > 0")
         fi
+    fi
+
+    # --- Can it be read back? ---
+    # The chroot phase, --install and --resume take the saved file only when every value
+    # fits. Found out there, it is after the disk has been erased, or too late to go back
+    # to the screen where it was typed.
+    local plain line
+    if plain=$(mktemp "${TMPDIR:-/tmp}/void-config-check.XXXXXX"); then
+        config_dump > "${plain}"
+        while IFS= read -r line; do
+            if [[ "${line}" == *"[ERROR]"* ]]; then errors+=("${line#*"[ERROR] "}"); fi
+        done < <(_config_values_fit "${plain}" 2>&1 || true)
+        rm -f "${plain}"
     fi
 
     # --- Output ---

@@ -285,6 +285,8 @@ assert_eq "half a config (a crash while it was written) is no config" "1 /dev/sd
 _reset; _disk sda sda2:ext4:R1; _install sda2 "" 1
 printf "TARGET_DISK='/dev/sda'\nHOSTNAME='cut of" > "${DEV}/sda2${CONFIG_ON_TARGET}"
 assert_eq "…also when it is cut off further on" "1 /dev/sda2 no" "$(_resume) $([[ -e "${CONFIG_FILE}" ]] && echo yes || echo no)"
+_reset; _disk sda sda2:ext4:R1; _install sda2 "" 1; echo "LOCALE=\$(touch ${T}/ran)" >> "${DEV}/sda2${CONFIG_ON_TARGET}"
+assert_eq "one line config_load would refuse: damaged as well, not the end of --resume" "1 /dev/sda2 no no" "$(_resume) $([[ -e "${CONFIG_FILE}" ]] && echo yes || echo no) $([[ -e "${T}/ran" ]] && echo ran || echo no)"
 
 # It is read as root before anybody has said that this is the right disk (void#40)
 _reset; _disk sda sda2:ext4:R1; _install sda2 "" 1; printf 'LOCALE=$(touch %s)\nKEYMAP="`touch %s`"\n' "${T}/ran" "${T}/ran" >> "${DEV}/sda2${CONFIG_ON_TARGET}"
