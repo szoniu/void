@@ -528,6 +528,7 @@ preflight_checks() {
     if [[ "${DRY_RUN}" != "1" ]]; then
         is_root || die "Must run as root"
         is_efi || die "UEFI boot mode required"
+        ! is_efi_32bit || die "This machine has 32-bit UEFI firmware. The installed system would never start. Nothing was changed."
         ensure_dns
         has_network || die "Network connectivity required"
     fi

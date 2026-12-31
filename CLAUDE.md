@@ -966,6 +966,10 @@ Nothing to install, no membership in the `kvm` group. `VM_DIR`, `VM_NAME` and `S
 - **A dry run works in a directory of its own** (`_DRY_DIR`: mount point, checkpoints, config) and does not run user hooks.
 - **gum TUI backend**: `data/gum.tar.gz` extracted by `_extract_bundled_gum()`. Opt-out: `GUM_BACKEND=0`. Priority: gum > dialog > whiptail.
 - **Phantom ESC in gum**: gum/termenv sends OSC 11 (background color query) and CPR. `COLORFGBG="15;0"` suppresses OSC 11. `EPOCHREALTIME` with 150ms threshold detects phantom ESC from terminal responses vs real user ESC.
+- **32-bit UEFI firmware on a 64-bit CPU is refused up front** (`is_efi_32bit`, void#39), in the welcome screen (also with
+  `--force`) and in preflight: `grub-install --target=x86_64-efi` succeeds there and the machine never boots.
+- **`lsblk` columns next to a free-text one (`MODEL`, `LABEL`) are read with `-P`** (`_lsblk_field`): a model has spaces in
+  it and may be missing, so the fields after it moved.
 - **ESP mount path**: ESP is mounted at `/boot/efi` consistently (disk.sh, bootloader.sh, system.sh fstab).
 - **`ROOTFS_FILE` unbound on resume**: When the `rootfs_download` checkpoint survived but the phase is skipped, `ROOTFS_FILE` is not set. `rootfs_verify()`/`rootfs_extract()` use `_find_rootfs_file()` for fallback — searches for `void-x86_64-ROOTFS-*.tar.xz` on `MOUNTPOINT`.
 - **Passwords/hashes NEVER in command arguments**: `openssl passwd -6 "${password}"` and `usermod -p "${hash}"` are visible in `ps aux`. Use: `openssl passwd -6 -stdin <<< "${password}"` and `_set_password_hash` (`lib/system.sh`), which passes the hash through the environment. A positional argument is not enough: `ps` shows it, and `try()` writes the whole command to `/var/log/void-installer.log` (real leak, 30.10.2026). The log and exported presets are 0600.

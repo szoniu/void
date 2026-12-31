@@ -331,8 +331,19 @@ check_dependencies() {
 }
 
 # is_efi — Check if booted in EFI mode
+# EFI_SYSFS is overridable so the checks can be tested off a UEFI machine.
 is_efi() {
-    [[ -d /sys/firmware/efi ]]
+    [[ -d "${EFI_SYSFS:-/sys/firmware/efi}" ]]
+}
+
+# is_efi_32bit — 64-bit CPU with 32-bit UEFI firmware (many Atom tablets, early Intel
+# Macs). grub-install --target=x86_64-efi succeeds there and the machine then never
+# boots, so it has to be refused up front (void#39). Kernels without fw_platform_size
+# say nothing; that is not a "yes".
+is_efi_32bit() {
+    local size=""
+    read -r size 2>/dev/null < "${EFI_SYSFS:-/sys/firmware/efi}/fw_platform_size" || true
+    [[ "${size}" == "32" ]]
 }
 
 # is_root — Check if running as root
