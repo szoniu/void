@@ -285,11 +285,6 @@ validate_config() {
     local -a errors=()
 
     # --- Required variables (must be non-empty) ---
-    # NOTE: HOSTNAME is also a variable bash sets itself, so its emptiness
-    # check can never fire. Left in place deliberately — removing it would
-    # imply the field is optional; the real bug is that _infer_from_hostname()
-    # bails on the same shell variable and never reads the target's
-    # /etc/hostname. Tracked separately.
     local -a required=(TARGET_DISK FILESYSTEM)
     _validate_phase_pending "${mode}" "system_config" && required+=(HOSTNAME TIMEZONE LOCALE)
     _validate_phase_pending "${mode}" "kernel"        && required+=(KERNEL_TYPE)
