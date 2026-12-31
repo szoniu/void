@@ -232,6 +232,8 @@ assert_eq "mango wyłączone: brak instalacji" "" "$(_run_mango no 2>&1)"
 
 echo "=== Ekosystem niri: sesja SDDM ==="
 nroot=$(mktemp -d)
+mkdir -p "${nroot}/usr/share/wayland-sessions"
+printf '[Desktop Entry]\nExec=/usr/bin/niri --session\n' > "${nroot}/usr/share/wayland-sessions/niri.desktop"
 (
     ENABLE_NIRI=yes
     SESSION_ROOT="${nroot}"
@@ -242,6 +244,8 @@ nroot=$(mktemp -d)
 ) > /dev/null 2>&1
 assert_true "instalacja niri zapisuje niri-dbus.desktop" \
     test -f "${nroot}/usr/share/wayland-sessions/niri-dbus.desktop"
+assert_false "…a pakietowe niri.desktop, które zawiesza logowanie, znika" \
+    test -e "${nroot}/usr/share/wayland-sessions/niri.desktop"
 rm -rf "${nroot}"
 
 echo "=== Ekosystem Hyprland: nazwa pakietu i sesja (void#32) ==="
@@ -265,27 +269,6 @@ assert_false "Hyprland: bez nazwy 'Hyprland' (w repo to tylko cmd:Hyprland)" \
 assert_true "instalacja Hyprlanda zapisuje hyprland-dbus.desktop" \
     test -f "${hroot}/usr/share/wayland-sessions/hyprland-dbus.desktop"
 rm -rf "${hroot}"
-
-nroot=$(mktemp -d)
-mkdir -p "${nroot}/usr/bin" && printf '#!/bin/sh\n' > "${nroot}/usr/bin/start-hyprland" && chmod 755 "${nroot}/usr/bin/start-hyprland"
-noct_out=$(
-    SESSION_ROOT="${nroot}"
-    _setup_hyprland_repo() { echo "repo-blackhole"; }
-    _install_noctalia_compositor Hyprland 2>&1
-)
-assert_true "Noctalia + Hyprland: repo blackhole zapewnione" \
-    grep -qx 'repo-blackhole' <<< "${noct_out}"
-assert_true "Noctalia + Hyprland: pakiet hyprland" \
-    grep -q 'Would execute: xbps-install -y hyprland$' <<< "${noct_out}"
-assert_true "Noctalia + Hyprland: sesja hyprland-dbus.desktop" \
-    test -f "${nroot}/usr/share/wayland-sessions/hyprland-dbus.desktop"
-printf '[Desktop Entry]\nExec=/usr/bin/niri --session\n' > "${nroot}/usr/share/wayland-sessions/niri.desktop"
-SESSION_ROOT="${nroot}" _install_noctalia_compositor niri > /dev/null 2>&1
-assert_true "Noctalia + niri: sesja niri-dbus.desktop" \
-    test -f "${nroot}/usr/share/wayland-sessions/niri-dbus.desktop"
-assert_false "Noctalia + niri: pakietowe niri.desktop ukryte" \
-    test -e "${nroot}/usr/share/wayland-sessions/niri.desktop"
-rm -rf "${nroot}"
 
 echo "=== Katalogi w domu użytkownika: każdy nowy poziom dla użytkownika (void#34) ==="
 uhome=$(mktemp -d)
