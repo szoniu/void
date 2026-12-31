@@ -260,6 +260,54 @@ assert_eq "gum needs 400 ms to start, the answer came 100 ms later: shown again"
 assert_eq "the clock went back an hour: taken" "a 1" "$(_asked "-3600000 a — First" "2000 b — Second")"
 assert_eq "three times in a row: taken, no endless loop" "a 3" "$(_asked "80 b — Second" "80 b — Second" "80 a — First" "80 b — Second")"
 
+echo "=== The terminal of the trials answers like a real one ==="
+# Unanswered, gum waits 5 s for every box and never gets to the next one while Enter comes
+_asked=$(timeout 20 python3 "${SCRIPT_DIR}/tests/e2e/keys.py" -t 10 -- python3 -c '
+import os, select, sys, termios, tty
+old = termios.tcgetattr(0); tty.setraw(0)
+for q in ("]11;?\x07", "[6n", "[c"):
+    os.write(1, ("\x1b" + q).encode())
+    got = os.read(0, 99) if select.select([0], [], [], 3)[0] else b"nothing"
+    os.write(1, got.replace(b"\x1b", b"ESC") + b"\n")
+termios.tcsetattr(0, termios.TCSANOW, old)' 2>/dev/null | tr -d '\r' | paste -sd' ' -) || true
+assert_eq "colour of the background, place of the cursor, kind of terminal" 'ESC]11;rgb:0000/0000/0000ESC\ ESC[1;1R ESC[?62c' "${_asked}"
+# _burst <pieces, written 0.2 s apart>... — what comes back for all of them
+_burst() {
+    timeout 20 python3 "${SCRIPT_DIR}/tests/e2e/keys.py" -t 10 -- python3 -c '
+import os, select, sys, termios, time, tty
+old = termios.tcgetattr(0); tty.setraw(0)
+for piece in sys.argv[1:]:
+    os.write(1, piece.encode().decode("unicode_escape").encode("latin-1")); time.sleep(0.2)
+got = b""
+while select.select([0], [], [], 1)[0]: got += os.read(0, 99)
+os.write(1, b"GOT " + got.replace(b"\x1b", b"ESC") + b"\n")
+termios.tcsetattr(0, termios.TCSANOW, old)' "$@" 2>/dev/null | tr -d '\r' | grep -o 'GOT.*' || true
+}
+assert_eq "a question cut in two on the way (ssh)" 'GOT ESC]11;rgb:0000/0000/0000ESC\ESC[1;1R' "$(_burst '\x1b]11' ';?\x07\x1b[' '6n')"
+assert_eq "answered in the order they were asked" 'GOT ESC[?62cESC[1;1RESC]10;rgb:ffff/ffff/ffffESC\' "$(_burst '\x1b[0c\x1b[6n\x1b]10;?\x1b\\')"
+
+echo "=== An answer of the terminal that comes late is not a key ==="
+# 24 characters after the ESC. The box read 20 of them, and the rest closed it unread.
+_late=$(cd "${SCRIPT_DIR}" && timeout 30 python3 - <<'PY'
+import os, pty, select, time
+pid, fd = pty.fork()
+if pid == 0:
+    os.execvp("bash", ["bash", "-c", """export _VOID_INSTALLER=1 LIB_DIR=$PWD/lib DATA_DIR=$PWD/data LOG_FILE=/dev/null
+for m in constants logging utils dialog; do source lib/$m.sh; done; DIALOG_CMD=gum; gum() { :; }; _gum_style_box() { :; }; _gum_backtitle() { :; }
+stty -echo; _gum_drain_tty() { echo READY; }; dialog_msgbox T text; echo CLOSED"""])
+out, sent, end = b"", 0, time.time() + 15
+while time.time() < end and b"CLOSED" not in out:
+    if select.select([fd], [], [], 0.5)[0]:
+        try: out += os.read(fd, 4096)
+        except OSError: break
+    elif b"READY" in out:
+        sent += 1
+        os.write(fd, b"\x1b]11;rgb:ffff/ffff/ffff\x1b\\" if sent == 1 else b"x")
+print(sent)
+PY
+) || true
+assert_eq "the message is still there, a real key closes it" "2" "${_late}"
+
 echo ""
 echo "=== Results ==="
 echo "Passed: ${PASS}"
