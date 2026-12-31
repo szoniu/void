@@ -22,6 +22,12 @@ import time
 import fcntl
 import termios
 
+# What a terminal is asked before a window is drawn, and what a real one answers: the
+# colours, the place of the cursor, what it is. Without an answer gum waits 5 s for every
+# box, and starts waiting again with every key: the last window of an installation, with
+# Enter sent again and again, never came.
+ANSWERS = ((b"\x1b]10;?", b"\x1b]10;rgb:ffff/ffff/ffff\x1b\\"), (b"\x1b]11;?", b"\x1b]11;rgb:0000/0000/0000\x1b\\"),
+           (b"\x1b[6n", b"\x1b[1;1R"), (b"\x1b[c", b"\x1b[?62c"))
 ESCAPES = re.compile(rb"\x1b(\[[0-9;?<>=]*[ -/]*[@-~]|\][^\x07\x1b]*(\x07|\x1b\\)|[@-_=>])|\r")
 
 
@@ -65,6 +71,9 @@ def main():
             if not data:
                 code = os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
                 break
+            for question, reply in ANSWERS:
+                for _ in range(data.count(question)):
+                    os.write(fd, reply)
             text = ESCAPES.sub(b"", data)
             sys.stdout.buffer.write(text)
             sys.stdout.flush()

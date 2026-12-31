@@ -260,6 +260,18 @@ assert_eq "gum needs 400 ms to start, the answer came 100 ms later: shown again"
 assert_eq "the clock went back an hour: taken" "a 1" "$(_asked "-3600000 a — First" "2000 b — Second")"
 assert_eq "three times in a row: taken, no endless loop" "a 3" "$(_asked "80 b — Second" "80 b — Second" "80 a — First" "80 b — Second")"
 
+echo "=== The terminal of the trials answers like a real one ==="
+# Unanswered, gum waits 5 s for every box and never gets to the next one while Enter comes
+_asked=$(timeout 20 python3 "${SCRIPT_DIR}/tests/e2e/keys.py" -t 10 -- python3 -c '
+import os, select, sys, termios, tty
+old = termios.tcgetattr(0); tty.setraw(0)
+for q in ("]11;?\x07", "[6n", "[c"):
+    os.write(1, ("\x1b" + q).encode())
+    got = os.read(0, 99) if select.select([0], [], [], 3)[0] else b"nothing"
+    os.write(1, got.replace(b"\x1b", b"ESC") + b"\n")
+termios.tcsetattr(0, termios.TCSANOW, old)' 2>/dev/null | tr -d '\r' | paste -sd' ' -) || true
+assert_eq "colour of the background, place of the cursor, kind of terminal" 'ESC]11;rgb:0000/0000/0000ESC\ ESC[1;1R ESC[?62c' "${_asked}"
+
 echo ""
 echo "=== Results ==="
 echo "Passed: ${PASS}"
