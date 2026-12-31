@@ -26,14 +26,20 @@ readonly -a PRESET_HW_VARS=(
     BITLOCKER_PARTITIONS
 )
 
-# preset_export — Save configuration as a portable preset
+# Left out of a preset unless asked for: it goes to other machines and other people, and
+# a hash can be tried at leisure by whoever has the file. Without them the wizard asks.
+readonly -a PRESET_SECRET_VARS=(ROOT_PASSWORD_HASH USER_PASSWORD_HASH)
+
+# preset_export <file> [with-passwords] — Save configuration as a portable preset
 preset_export() {
     local file="$1"
+    local -a left_out=("${PRESET_HW_VARS[@]}")
+    if [[ "${2:-}" != "with-passwords" ]]; then left_out+=("${PRESET_SECRET_VARS[@]}"); fi
     local dir
     dir="$(dirname "${file}")"
     mkdir -p "${dir}" || return 1
 
-    # It carries password hashes: a new file (mktemp makes it 0600) in place of the old
+    # It can carry password hashes: a new file (mktemp makes it 0600) in place of the old
     # one, which may belong to somebody else and stay readable for them.
     # A directory is no place for it: mv would put it inside, under a random name.
     local new
@@ -56,18 +62,11 @@ preset_export() {
         done
         echo ""
         echo "# --- Portable configuration ---"
+        if [[ "${2:-}" != "with-passwords" ]]; then echo "# Passwords are not stored here, the wizard asks for them."; fi
 
         local var
         for var in "${CONFIG_VARS[@]}"; do
-            # Skip hardware-specific vars
-            local is_hw=0
-            for hw_var in "${PRESET_HW_VARS[@]}"; do
-                if [[ "${var}" == "${hw_var}" ]]; then
-                    is_hw=1
-                    break
-                fi
-            done
-            [[ ${is_hw} -eq 1 ]] && continue
+            if [[ " ${left_out[*]} " == *" ${var} "* ]]; then continue; fi
 
             if [[ -n "${!var+x}" ]]; then
                 echo "${var}=${!var@Q}"

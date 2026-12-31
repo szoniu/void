@@ -26,7 +26,24 @@ No = continue without saving, ESC = go back." || yn_rc=$?
         return "${TUI_NEXT}"
     fi
 
-    if ! preset_export "${file}"; then
+    # The same three answers. The cursor stands on "No": Enter must not put them in.
+    local -a passwords=()
+    local without="\n\nPasswords are not in it: the wizard asks for them after loading."
+    if [[ -n "${ROOT_PASSWORD_HASH:-}${USER_PASSWORD_HASH:-}" ]]; then
+        yn_rc=0
+        dialog_yesno "Passwords in the Preset" \
+            "Should the preset contain the passwords (as hashes)?\n\n\
+No = the wizard asks for them on the other machine.\n\n\
+Yes = the other machine gets the same passwords. Whoever gets the file can try to guess them." \
+            defaultno || yn_rc=$?
+        case "${yn_rc}" in
+            0) passwords=(with-passwords); without="" ;;
+            1) ;;
+            *) return "${TUI_BACK}" ;;
+        esac
+    fi
+
+    if ! preset_export "${file}" "${passwords[@]}"; then
         dialog_msgbox "Preset Not Saved" \
             "Could not write ${file}.\n\nThe installation goes on without a preset." || true
         return "${TUI_NEXT}"
@@ -35,7 +52,7 @@ No = continue without saving, ESC = go back." || yn_rc=$?
     dialog_msgbox "Preset Saved" \
         "Configuration preset saved to:\n  ${file}\n\n\
 You can load this preset on another machine using:\n\
-  ./install.sh --configure  (then select 'Load preset')"
+  ./install.sh --configure  (then select 'Load preset')${without}"
 
     return "${TUI_NEXT}"
 }

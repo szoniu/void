@@ -344,7 +344,7 @@ Przykładowy preset w `presets/example.conf`.
 
 Presety są **przenośne między maszynami** — wartości sprzętowe (CPU, GPU, dysk, peryferiale) są automatycznie re-wykrywane przy imporcie. Konfigurujesz raz, instalujesz na wielu komputerach.
 
-Możesz wyeksportować własny preset w ekranie 16 wizarda.
+Możesz wyeksportować własny preset w ekranie 16 wizarda. Haseł w nim nie ma, chyba że na pytanie o nie odpowiesz „Yes”: wtedy plik niesie ich hashe, więc nie oddawaj go nikomu. Bez haseł kreator zapyta o nie po wczytaniu, także przy `--install --config <preset>`; z `--non-interactive` instalacja zatrzyma się przed zmianami na dysku.
 
 Po wczytaniu presetu installer proponuje przeskok do podsumowania. Gdy w presecie nie ma użytkownika albo haseł (tak jest w `presets/example.conf`), po wyborze dysku zapyta najpierw o nie.
 
