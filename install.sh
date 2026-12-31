@@ -637,6 +637,7 @@ main() {
             config_load "${CONFIG_FILE}"
             deserialize_detected_oses
             init_dialog
+            say_dropped_options "${CONFIG_FILE}"
             offer_network
             screen_progress
             run_post_install
@@ -656,6 +657,7 @@ main() {
                 0)
                     # Config + checkpoints recovered
                     config_load "${CONFIG_FILE}"
+                    say_dropped_options "The configuration of the interrupted installation"
                     _adopt_found_installation
 
                     # Show recovered checkpoints

@@ -206,13 +206,15 @@ _old_preset() {
     (
         printf '%s\n' "KEYMAP='de'" "$@" > "${TEST_TMPDIR}/stary-preset.conf"; : > "${TEST_TMPDIR}/okna"
         dialog_menu() { echo file; }; dialog_inputbox() { echo "${TEST_TMPDIR}/stary-preset.conf"; }; dialog_yesno() { return 1; }
-        dialog_msgbox() { local t="${2##*\\n\\n}"; echo "$1:${t//$'\n'/,}" >> "${TEST_TMPDIR}/okna"; }
-        KEYMAP=us rc=0; screen_preset_load >/dev/null 2>&1 || rc=$?; echo "${rc} ${KEYMAP} $(paste -sd'|' "${TEST_TMPDIR}/okna")"
+        dialog_msgbox() { local t="${2##*\\n\\n}"; echo "$1:${t//\\n/,}" >> "${TEST_TMPDIR}/okna"; }
+        KEYMAP=us rc=0 NON_INTERACTIVE="${UNATTENDED:-0}"; screen_preset_load >/dev/null 2>&1 || rc=$?; echo "${rc} ${KEYMAP} $(paste -sd'|' "${TEST_TMPDIR}/okna")"
     )
 }
 assert_eq "wczytuje się, a okno mówi, co pominięto" "0 de Not in This Installer:  ENABLE_NOCTALIA,  NOCTALIA_COMPOSITOR" \
     "$(_old_preset "ENABLE_NOCTALIA='yes'" "NOCTALIA_COMPOSITOR='niri'")"
-assert_eq "wyłączona opcja nie jest warta okna" "0 de " "$(_old_preset "ENABLE_NOCTALIA='no'" "NOCTALIA_COMPOSITOR=''" "export INNA_OPCJA=no" 'STARA_OPCJA=""' "TEZ_STARA='no'   # off" "=yes")"
+assert_eq "bez nikogo przy klawiaturze okno nie zatrzymuje" "0 de " "$(UNATTENDED=1 _old_preset "ENABLE_NOCTALIA='yes'")"
+assert_eq "okno jest też przy --install i --resume" "2" "$(grep -A4 'config_load "${CONFIG_FILE}"' "${SCRIPT_DIR}/install.sh" | grep -c say_dropped_options)"
+assert_eq "wyłączona opcja nie jest warta okna" "0 de " "$(_old_preset "ENABLE_NOCTALIA='no'" "NOCTALIA_COMPOSITOR=''" "export INNA_OPCJA=no" 'STARA_OPCJA=""' "TEZ_STARA='no'   # off")"
 
 # ---------------------------------------------------------------------------
 echo "=== Język, klawiatura, serwer, programy: sam Enter zostawia wartości z presetu (void#47) ==="
