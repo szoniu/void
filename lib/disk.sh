@@ -465,6 +465,13 @@ disk_plan_shrink() {
         return 1
     fi
 
+    # What has no entry in the partition table: the digits at the end of its name would be taken
+    # for the number of another partition, and that one would be cut off
+    if [[ "${part}" == /dev/mapper/* || "${part}" == /dev/dm-* ]]; then
+        eerror "Refusing to shrink ${part}: it is not a partition"
+        return 1
+    fi
+
     # Hard safety gate #1: never resize an encrypted volume. BitLocker can look
     # like plain ntfs to lsblk, so the fstype check below would let it through and
     # ntfsresize would operate on ciphertext. Same reasoning as the used-space
