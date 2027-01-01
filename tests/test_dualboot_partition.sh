@@ -63,6 +63,7 @@ done
 printf '[ -z "$RESIZE_FAILS" ] || exit 1\n' >> "${STUBS}/resize2fs"
 printf 'case "$ADDKEY_FAILS $*" in "1 luksAddKey"*) exit 1 ;; esac\n' >> "${STUBS}/cryptsetup"
 printf 'exit "${E2FSCK_SAYS:-0}"\n' >> "${STUBS}/e2fsck"
+printf '[ -z "$MKFS_FAILS" ] || exit 1\n' >> "${STUBS}/mkfs.ext4"
 # Smaller after resize2fs, unless a scenario says that it did less than it was asked for
 printf '#!/bin/sh\necho "Block count:              ${EXT4_BLOCKS:-7680000}"\necho "Block size:               4096"\n' > "${STUBS}/dumpe2fs"
 # A btrfs on two disks, this partition being the second device of it
@@ -663,6 +664,15 @@ _no_key() {
 }
 assert_eq "a step nothing counts on can be skipped" "yes 1 1" \
     "$([[ "$(_no_key)" == *"ROOT=/dev/mapper/test-container LUKS=dysk3" ]] && echo yes || echo no) $(wc -l < "${TEST_TMPDIR}/menu") $(grep -c continue "${TEST_TMPDIR}/menu" || true)"
+# Anything else may have been done by hand in the shell of the same menu
+_by_hand() {
+    MENU="${TEST_TMPDIR}/menu"; : > "${MENU}"
+    dialog_menu() { shift; printf '%s ' "$@" >> "${MENU}"; echo >> "${MENU}"; if [[ $(wc -l < "${MENU}") -lt 2 ]]; then echo continue; else echo abort; fi; }
+    DIALOG_CMD=true NON_INTERACTIVE=0; export MKFS_FAILS=1
+    _run full
+}
+assert_eq "a step after the shrinking can be skipped as before" "ROOT=dysk2 LUKS= 1" \
+    "$(_by_hand | sed 's/.*|//') $(grep -c continue "${TEST_TMPDIR}/menu" || true)"
 # A program that ends with 0 and has done less than it was asked for is believed by nobody
 _disk full
 assert_eq "ext4 is still too big: stops" "ABORTED" "$(export EXT4_BLOCKS=9000000 NON_INTERACTIVE=1; _run full)"

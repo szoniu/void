@@ -9,8 +9,8 @@ declare -ga DISK_STDIN=()
 # Parallel to DISK_STDIN: 1 marks a payload that must never be logged or
 # placed on a command line (LUKS passphrase).
 declare -ga DISK_SECRET=()
-# Set for an action nothing later counts on: when it fails, the user may skip it
-declare -ga DISK_OPTIONAL=()
+# Set for an action that must not be skipped when it fails: the next one would cut off data
+declare -ga DISK_CRITICAL=()
 
 # --- Phase 1: Planning ---
 
@@ -24,7 +24,7 @@ disk_plan_reset() {
     DISK_ACTIONS=()
     DISK_STDIN=()
     DISK_SECRET=()
-    DISK_OPTIONAL=()
+    DISK_CRITICAL=()
     _DUALBOOT_RESOLVE_ROOT=0
     _DUALBOOT_PARTS_BEFORE=""
 }
@@ -259,8 +259,6 @@ _plan_luks_setup() {
         "${passphrase}" \
         bash -c 'umask 077 && rm -f "$2" && dd if=/dev/urandom of="$2" bs=512 count=8 status=none && chmod 000 "$2" && cryptsetup luksAddKey --key-file - "$1" "$2" || { rm -f "$2"; exit 1; }' \
         -- "${part}" "${LUKS_KEYFILE_STAGE:-/tmp/void-installer-luks.key}"
-    # Without the file lib/luks.sh sets up a system that asks twice
-    DISK_OPTIONAL[${#DISK_ACTIONS[@]}-1]=1
 }
 
 # luks_open_for_resume — Open the LUKS container outside the planning path.
@@ -474,6 +472,7 @@ disk_plan_shrink() {
     local fstype="${SHRINK_PARTITION_FSTYPE:-}"
     local new_size="${SHRINK_NEW_SIZE_MIB}"
     local disk="${TARGET_DISK}"
+    local i first=${#DISK_ACTIONS[@]}
 
     # Anything else would resize the wrong entry of the table: that of the number its name ends in
     local part_num
@@ -577,6 +576,7 @@ umount "${tmp}"; rmdir "${tmp}"
     disk_plan_add_stdin "Resize partition table entry ${part_num} on ${disk}" \
         ",${new_size}MiB"$'\n' \
         sfdisk --force --no-reread -N "${part_num}" "${disk}"
+    for (( i = first; i < ${#DISK_ACTIONS[@]}; i++ )); do DISK_CRITICAL[i]=1; done
 
     # Re-reading the table is not planned here: disk_execute_plan does it after
     # every sfdisk and checks the result.
@@ -1209,21 +1209,19 @@ disk_execute_plan() {
             fi
         fi
 
-        # An action counts on the ones before it, so what failed cannot be skipped
-        local needed=1
-        if [[ "${DISK_OPTIONAL[$i]:-0}" == "1" ]]; then needed=0; fi
+        local critical="${DISK_CRITICAL[$i]:-0}"
         if [[ -n "${stdin_data}" ]]; then
             if [[ "${DISK_SECRET[$i]:-0}" == "1" ]]; then
                 # Secret payload (LUKS passphrase): goes through the
                 # environment, never the command line — `ps` shows argv to
                 # every user, /proc/PID/environ only to root.
                 _VOID_SECRET_STDIN="${stdin_data}" \
-                    TRY_NO_CONTINUE="${needed}" try "${desc}" bash -c 'printf "%s" "${_VOID_SECRET_STDIN}" | '"${cmd}"
+                    TRY_NO_CONTINUE="${critical}" try "${desc}" bash -c 'printf "%s" "${_VOID_SECRET_STDIN}" | '"${cmd}"
             else
-                TRY_NO_CONTINUE="${needed}" try "${desc}" bash -c "printf '%s' $(printf '%q' "${stdin_data}") | ${cmd}"
+                TRY_NO_CONTINUE="${critical}" try "${desc}" bash -c "printf '%s' $(printf '%q' "${stdin_data}") | ${cmd}"
             fi
         else
-            TRY_NO_CONTINUE="${needed}" try "${desc}" bash -c "${cmd}"
+            TRY_NO_CONTINUE="${critical}" try "${desc}" bash -c "${cmd}"
         fi
 
         # The race is HERE, not after the loop. sfdisk writes the table and the
