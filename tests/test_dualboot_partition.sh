@@ -62,6 +62,17 @@ for _cmd in mkfs.ext4 mkfs.btrfs mkfs.xfs mkfs.vfat mkswap cryptsetup partprobe 
 done
 printf '[ -z "$RESIZE_FAILS" ] || exit 1\n' >> "${STUBS}/resize2fs"
 printf 'exit "${E2FSCK_SAYS:-0}"\n' >> "${STUBS}/e2fsck"
+# Smaller after resize2fs, unless a scenario says that it did less than it was asked for
+printf '#!/bin/sh\necho "Block count:              ${EXT4_BLOCKS:-7680000}"\necho "Block size:               4096"\n' > "${STUBS}/dumpe2fs"
+# A btrfs on two disks, this partition being the second device of it
+cat > "${STUBS}/btrfs" <<STUB
+#!/bin/sh
+case "\$*" in
+    "filesystem show"*) printf 'Label: none  uuid: 1\n\tTotal devices 2 FS bytes used 1\n\tdevid    1 size 99999997952 used 1 path /dev/elsewhere1\n\tdevid    2 size %s used 1 path %s\n' "\${BTRFS_BYTES:-31457280000}" "${TEST_TMPDIR}/dysk3" ;;
+    "filesystem resize"*) echo "btrfs \$3" >> "${DONE}" ;;
+esac
+STUB
+printf '#!/bin/sh\nexit 0\n' | tee "${STUBS}/mount" > "${STUBS}/umount"
 printf '#!/bin/sh\necho 512\n' > "${STUBS}/blockdev"   # sector size
 # sfdisk is real unless a scenario asks for a failure
 cat > "${STUBS}/sfdisk" <<STUB
@@ -172,7 +183,7 @@ _run() {
         PARTITION_SCHEME=dual-boot ESP_PARTITION="${TARGET_DISK}1" ESP_REUSE=yes
         FILESYSTEM="${FS:-ext4}" SWAP_TYPE=none DISK_ACTIONS=() DISK_STDIN=() DRY_RUN=0
         if [[ "$1" == full ]]; then
-            SHRINK_PARTITION="${TARGET_DISK}3" SHRINK_PARTITION_FSTYPE=ext4 SHRINK_NEW_SIZE_MIB=30000
+            SHRINK_PARTITION="${TARGET_DISK}3" SHRINK_PARTITION_FSTYPE="${SHRINK_FS:-ext4}" SHRINK_NEW_SIZE_MIB=30000
         fi
         if [[ -n "${SHRINK:-}" ]]; then
             SHRINK_PARTITION="${TARGET_DISK}${SHRINK}" SHRINK_PARTITION_FSTYPE=ext4 SHRINK_NEW_SIZE_MIB=5000
@@ -642,6 +653,16 @@ _out=$( _failing )
 assert_eq "nothing is formatted, the run ends" "ABORTED" "${_out}"
 assert_eq "the table is as it was" "${_before}" "$(_sizes)"
 assert_eq "the menu has no such choice, and asks again" "2 0" "$(wc -l < "${TEST_TMPDIR}/menu") $(grep -c 'continue' "${TEST_TMPDIR}/menu" || true)"
+# A program that ends with 0 and has done less than it was asked for is believed by nobody
+_disk full
+assert_eq "ext4 is still too big: stops" "ABORTED" "$(export EXT4_BLOCKS=9000000 NON_INTERACTIVE=1; _run full)"
+assert_eq "the table is as it was" "${_before}" "$(_sizes)"
+assert_eq "btrfs is still too big: stops" "ABORTED" "$(export SHRINK_FS=btrfs BTRFS_BYTES=63000000000 NON_INTERACTIVE=1; _run full)"
+assert_eq "the table is as it was" "${_before}" "$(_sizes)"
+# Without a number btrfs resizes its first device, which here is on another disk
+_out=$(export SHRINK_FS=btrfs NON_INTERACTIVE=1; _run full)
+assert_eq "btrfs on two disks: the device that is in this partition" "btrfs 2:30000M" "$(grep '^btrfs' "${DONE}" || true)"
+assert_eq "and it goes on" "mkfs.ext4 dysk2|ROOT=dysk2 LUKS=" "${_out}"
 # After a power cut e2fsck finds something to mend, and its 1 means "mended"
 assert_eq "e2fsck has mended something: goes on" "mkfs.ext4 dysk2|ROOT=dysk2 LUKS=" "$(export E2FSCK_SAYS=1 NON_INTERACTIVE=1; _run full | sed "s|${TEST_TMPDIR}/||g")"
 assert_eq "e2fsck could not mend it: stops" "ABORTED" "$(export E2FSCK_SAYS=4 NON_INTERACTIVE=1; _run full)"

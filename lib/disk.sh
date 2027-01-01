@@ -505,6 +505,13 @@ disk_plan_shrink() {
 
     einfo "Planning shrink: ${part} (${fstype}) -> ${new_size} MiB"
 
+    # The size is read back after every resize. The next action cuts the entry in the table, so
+    # a filesystem that is still bigger, whatever the program has said, would lose its end.
+    # shellcheck disable=SC2016  # expanded by the bash that runs the action
+    local read_back='[ -n "${size}" ] && [ "${size}" -gt 0 ] || { echo "cannot read back the size of ${part}" >&2; exit 1; }
+size=$(( (size + 1048575) / 1048576 ))
+[ "${size}" -le "${new}" ] || { echo "${part} still has ${size} MiB, not ${new} MiB" >&2; exit 1; }'
+
     case "${fstype}" in
         ntfs)
             # Dry-run first: ntfsresize --no-action validates the target size
@@ -512,20 +519,47 @@ disk_plan_shrink() {
             # truncate data, before the destructive resize runs.
             disk_plan_add "Validate NTFS shrink on ${part} (dry-run)" \
                 ntfsresize --no-action --force --size "${new_size}M" "${part}"
+            # shellcheck disable=SC2016
             disk_plan_add "Shrink NTFS filesystem on ${part}" \
-                ntfsresize --force --size "${new_size}M" "${part}"
+                bash -c 'set -eu; part="$1" new="$2"
+ntfsresize --force --size "${new}M" "${part}"
+size=$(ntfsresize --info --force --no-action "${part}" 2>/dev/null | sed -n "s/.*urrent volume size: *\([0-9]*\) bytes.*/\1/p" | head -1)
+'"${read_back}" _ "${part}" "${new_size}"
             ;;
         ext4)
-            # 1 means "errors corrected", as after a power cut in the middle of this
+            # 1 means "errors corrected", as after a power cut in the middle of this, and 2
+            # that besides a reboot is advised, which is for a mounted one
+            # shellcheck disable=SC2016
             disk_plan_add "Check ext4 filesystem on ${part}" \
-                bash -c 'rc=0; e2fsck -f -y "$1" || rc=$?; [ "${rc}" -le 1 ]' _ "${part}"
+                bash -c 'rc=0; e2fsck -f -y "$1" || rc=$?; [ "${rc}" -le 2 ]' _ "${part}"
+            # shellcheck disable=SC2016
             disk_plan_add "Shrink ext4 filesystem on ${part}" \
-                resize2fs "${part}" "${new_size}M"
+                bash -c 'set -eu; part="$1" new="$2"
+resize2fs "${part}" "${new}M"
+count=$(dumpe2fs -h "${part}" 2>/dev/null | sed -n "s/^Block count: *\([0-9]*\).*/\1/p" | head -1)
+block=$(dumpe2fs -h "${part}" 2>/dev/null | sed -n "s/^Block size: *\([0-9]*\).*/\1/p" | head -1)
+size=$(( ${count:-0} * ${block:-0} ))
+'"${read_back}" _ "${part}" "${new_size}"
             ;;
         btrfs)
+            # A size alone is for the first device of a btrfs, and on two disks that can be the
+            # other one: its end would be freed and the end of this partition cut off.
+            # shellcheck disable=SC2016
             disk_plan_add "Shrink btrfs filesystem on ${part}" \
-                bash -c 'tmp=$(mktemp -d /tmp/void-shrink-XXXXXX) && mount "$1" "${tmp}" && { btrfs filesystem resize "$2M" "${tmp}"; rc=$?; umount "${tmp}"; rmdir "${tmp}"; exit "${rc}"; }' \
-                _ "${part}" "${new_size}"
+                bash -c 'set -eu; part=$(readlink -f "$1") new="$2"
+tmp=$(mktemp -d /tmp/void-shrink-XXXXXX)
+mount "${part}" "${tmp}" || { rmdir "${tmp}"; exit 1; }
+device() { btrfs filesystem show --raw "${tmp}" 2>/dev/null | sed -n "s|^[[:space:]]*devid[[:space:]]*\([0-9]*\)[[:space:]]*size[[:space:]]*\([0-9]*\).*path ${part}\$|\\$1|p" | head -1; }
+id=$(device 1); rc=1; size=""
+if [ -n "${id}" ]; then
+    rc=0; btrfs filesystem resize "${id}:${new}M" "${tmp}" || rc=$?
+    size=$(device 2)
+else
+    echo "btrfs does not say which of its devices ${part} is" >&2
+fi
+umount "${tmp}"; rmdir "${tmp}"
+[ "${rc}" -eq 0 ] || exit "${rc}"
+'"${read_back}" _ "${part}" "${new_size}"
             ;;
         *)
             # Its entry in the table would be cut, and what is in it would not be smaller
