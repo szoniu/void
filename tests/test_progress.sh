@@ -295,6 +295,26 @@ assert_contains "…with the list on separate lines" '  - Installing GRUB\n  - U
 assert_eq "…and no word of success" "0" "$(grep -c "successfully" <<< "${out}" || true)"
 assert_contains "dry run" "no disk was changed" "$(_last "" 1)"
 
+echo "=== Hooks (void#47) ==="
+# The user's own scripts. In void and gentoo a dry run left them alone, elsewhere it ran them
+mkdir -p "${T}/hooks"
+for _h in {before,after}_{install,disks}; do
+    printf '#!/bin/sh\necho "%s" >> "%s/trace"\n' "${_h}" "${T}" > "${T}/hooks/${_h}.sh"; chmod +x "${T}/hooks/${_h}.sh"
+done
+_H="HOOKS_DIR=${T}/hooks"
+assert_contains "around the phase" "before_disks FORMAT mount after_disks" "$(_go full "" "" root yes "${_H}")"
+assert_eq "the whole installation has them too, as README says" "before_install after_install" \
+    "$(_go full "" "" root yes "${_H}" | grep -oE '(before|after)_install' | paste -sd' ')"
+assert_eq "…outside everything else" "before_install after_install" "$(_go full "" "" root yes "${_H}" | awk '{ print $1, $NF }')"
+# What such a hook prepares a disk for does not happen: the installation is on it
+assert_eq "--resume partitions nothing: no before_disks" "after_disks" "$(_go resume users "${R}" root yes "${_H}" | grep -oE '(before|after)_disks' | paste -sd' ')"
+assert_eq "a dry run runs none" "0" "$(_go full "" "" root yes "${_H}" DRY_RUN=1 | grep -cE '(before|after)_' || true)"
+# In a config file there is no "export", and a hook is a program of its own
+printf '#!/bin/sh\necho "at ${MOUNTPOINT:-none} ${TARGET_DISK:-none} ${ROOT_PASSWORD_HASH:-no-hash}" >> "%s/trace"\n' "${T}" > "${T}/hooks/before_disks.sh"
+assert_contains "it knows the settings and where the new system is, and no password hash" "at ${MOUNTPOINT} /dev/x no-hash" \
+    "$(export -n MOUNTPOINT TARGET_DISK; export ROOT_PASSWORD_HASH='$6$secret'; _go full "" "" root yes "${_H}")"
+assert_eq "…in the chroot that is /" "at /" "$( : > "${T}/trace"; ( HOOKS_DIR="${T}/hooks" _IN_CHROOT=1; maybe_exec before_disks ) >/dev/null 2>&1; cut -d' ' -f1,2 "${T}/trace" )"
+
 echo ""
 echo "=== Results ==="
 echo "Passed: ${PASS}"

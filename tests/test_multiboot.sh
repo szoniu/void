@@ -7,7 +7,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 export _VOID_INSTALLER=1
 export LIB_DIR="${SCRIPT_DIR}/lib"
 export DATA_DIR="${SCRIPT_DIR}/data"
-export LOG_FILE="/tmp/void-test-multiboot.log"
+TEST_LOG_DIR="$(mktemp -d)"; trap 'rm -rf "${TEST_LOG_DIR}"' EXIT
+export LOG_FILE="${TEST_LOG_DIR}/test.log"
 export DRY_RUN=1
 export NON_INTERACTIVE=1
 : > "${LOG_FILE}"
@@ -133,7 +134,7 @@ PARTITION_SCHEME="dual-boot"
 FILESYSTEM="ext4"
 export TARGET_DISK PARTITION_SCHEME FILESYSTEM DETECTED_OSES_SERIALIZED WINDOWS_DETECTED LINUX_DETECTED
 
-TMPFILE="/tmp/void-test-multiboot-$$.conf"
+TMPFILE="${TEST_LOG_DIR}/multiboot.conf"
 config_save "${TMPFILE}"
 
 # Clear and reload
@@ -263,10 +264,10 @@ assert_eq "partition recorded" "/dev/nvme0n1p3" "${BITLOCKER_PARTITIONS}"
 # fstype at all, so the partition reads as unused space. Detection has to fall
 # back to the volume header, which is why _partition_has_bitlocker_signature
 # works on a plain file: that is exactly what the test feeds it.
-BL_IMG="${TMPDIR:-/tmp}/void-test-bitlocker.img"
+BL_IMG="$(mktemp)"
 printf '\xeb\x58\x90-FVE-FS-' > "${BL_IMG}"
 dd if=/dev/zero bs=1 count=496 >> "${BL_IMG}" 2>/dev/null
-NTFS_IMG="${TMPDIR:-/tmp}/void-test-ntfs.img"
+NTFS_IMG="$(mktemp)"
 printf '\xeb\x52\x90NTFS    ' > "${NTFS_IMG}"
 dd if=/dev/zero bs=1 count=496 >> "${NTFS_IMG}" 2>/dev/null
 

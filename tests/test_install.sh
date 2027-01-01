@@ -132,7 +132,7 @@ _main() {
             printf '%s\\n' TARGET_DISK=/dev/sda ROOT_PARTITION=/dev/sda2 ESP_PARTITION=/dev/sda1 SWAP_TYPE=zram > \"\${CONFIG_FILE}\"; return $1; }
         infer_config_from_partition() { [[ -z \"\${INFER_FAILS:-}\" ]] || return 1; ROOT_PARTITION=/dev/sda2 ESP_PARTITION=/dev/sda1 TARGET_DISK=/dev/sda SWAP_TYPE=zram; }
         lsblk() { [[ \"\$1\" != -nsrpo ]] || echo \"\$(_partition_to_disk \"\${*: -1}\") disk\"; }; cryptsetup() { return 4; }
-        dialog_msgbox() { return 1; }; run_wizard() { echo WIZARD; TARGET_DISK=\${WIZARD_DISK:-/dev/sdc}; ROOT_PARTITION=\${WIZARD_ROOT:-}; }; release_mountpoint() { :; }
+        dialog_msgbox() { return 1; }; has_terminal() { :; }; run_wizard() { echo WIZARD; TARGET_DISK=\${WIZARD_DISK:-/dev/sdc}; ROOT_PARTITION=\${WIZARD_ROOT:-}; }; release_mountpoint() { :; }
         screen_progress() { echo \"SCHEME \${PARTITION_SCHEME:-} reuse=\${ESP_REUSE:-} windows=\${WINDOWS_DETECTED:-0} swap=\${SWAP_TYPE:-}\"; echo \"PROGRESS \${MODE} root=\${ROOT_PARTITION:-} esp=\${ESP_PARTITION:-} disk=\${TARGET_DISK} \$(command ls \"\${CHECKPOINT_DIR}\" 2>/dev/null) config=\$(grep -c ESP_PARTITION=./dev/sdb1 \"\${CONFIG_FILE}\")\"; }
         run_post_install() { :; }; ${3:-} main" --resume || echo "CODE $?"
 }

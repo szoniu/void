@@ -209,6 +209,21 @@ for var in BLUETOOTH_DETECTED FINGERPRINT_DETECTED THUNDERBOLT_DETECTED \
 done
 
 echo ""
+echo "=== A fingerprint reader without lsusb (void#47) ==="
+# usbutils may be missing on the live medium; the kernel says the same in /sys
+_reader() {
+    ( SYSFS_ROOT=$(mktemp -d); trap 'rm -rf "${SYSFS_ROOT}"' EXIT; local n=0 dev
+      for dev in "$@"; do (( n++ )) || true; mkdir -p "${SYSFS_ROOT}/bus/usb/devices/1-${n}"; echo "${dev%% *}" > "${SYSFS_ROOT}/bus/usb/devices/1-${n}/idVendor"
+          if [[ "${dev}" == *" "* ]]; then echo "${dev#* }" > "${SYSFS_ROOT}/bus/usb/devices/1-${n}/product"; fi; done
+      command() { [[ "$*" != "-v lsusb" ]] && builtin command "$@"; }; lsusb() { return 127; }
+      set -e; detect_fingerprint >/dev/null 2>&1; echo "${FINGERPRINT_DETECTED}" )
+}
+assert_eq "Synaptics" "1" "$(_reader '8087 Bluetooth' 06cb)"
+assert_eq "Elan makes touchpads as well: by the name of the device" "1 0" "$(_reader '04f3 ELAN:Fingerprint') $(_reader '04f3 Touchpad')"
+assert_eq "none" "0" "$(_reader '046d USB Receiver')"
+assert_eq "no USB at all" "0" "$(_reader)"
+
+echo ""
 echo "=== Flatpak: the remote is what makes it usable ==="
 
 source "${LIB_DIR}/desktop.sh"
