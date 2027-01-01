@@ -527,7 +527,7 @@ size=$(( (size + 1048575) / 1048576 ))
             disk_plan_add "Shrink NTFS filesystem on ${part}" \
                 bash -c 'set -eu; part="$1" new="$2"
 ntfsresize --force --size "${new}M" "${part}"
-size=$(ntfsresize --info --force --no-action "${part}" 2>/dev/null | sed -n "s/.*urrent volume size: *\([0-9]*\) bytes.*/\1/p" | head -1)
+size=$(LC_ALL=C ntfsresize --info --force --no-action "${part}" 2>/dev/null | sed -n "s/.*urrent volume size: *\([0-9]*\) bytes.*/\1/p" | head -1)
 '"${read_back}" _ "${part}" "${new_size}"
             ;;
         ext4)
@@ -540,8 +540,8 @@ size=$(ntfsresize --info --force --no-action "${part}" 2>/dev/null | sed -n "s/.
             disk_plan_add "Shrink ext4 filesystem on ${part}" \
                 bash -c 'set -eu; part="$1" new="$2"
 resize2fs "${part}" "${new}M"
-count=$(dumpe2fs -h "${part}" 2>/dev/null | sed -n "s/^Block count: *\([0-9]*\).*/\1/p" | head -1)
-block=$(dumpe2fs -h "${part}" 2>/dev/null | sed -n "s/^Block size: *\([0-9]*\).*/\1/p" | head -1)
+count=$(LC_ALL=C dumpe2fs -h "${part}" 2>/dev/null | sed -n "s/^Block count: *\([0-9]*\).*/\1/p" | head -1)
+block=$(LC_ALL=C dumpe2fs -h "${part}" 2>/dev/null | sed -n "s/^Block size: *\([0-9]*\).*/\1/p" | head -1)
 size=$(( ${count:-0} * ${block:-0} ))
 '"${read_back}" _ "${part}" "${new_size}"
             ;;
@@ -553,7 +553,7 @@ size=$(( ${count:-0} * ${block:-0} ))
                 bash -c 'set -eu; part=$(readlink -f "$1") new="$2"
 tmp=$(mktemp -d /tmp/void-shrink-XXXXXX)
 mount "${part}" "${tmp}" || { rmdir "${tmp}"; exit 1; }
-device() { btrfs filesystem show --raw "${tmp}" 2>/dev/null | sed -n "s|^[[:space:]]*devid[[:space:]]*\([0-9]*\)[[:space:]]*size[[:space:]]*\([0-9]*\).*path ${part}\$|\\$1|p" | head -1; }
+device() { LC_ALL=C btrfs filesystem show --raw "${tmp}" 2>/dev/null | sed -n "s|^[[:space:]]*devid[[:space:]]*\([0-9]*\)[[:space:]]*size[[:space:]]*\([0-9]*\).*path ${part}\$|\\$1|p" | head -1; }
 id=$(device 1); rc=1; size=""
 if [ -n "${id}" ]; then
     rc=0; btrfs filesystem resize "${id}:${new}M" "${tmp}" || rc=$?
@@ -1171,6 +1171,12 @@ disk_execute_plan() {
     # Clean up any leftover mounts from previous installation attempts
     cleanup_target_disk
     _refuse_busy_mapping
+
+    # The filesystem is found under the name the kernel has for it, the entry to cut by its number
+    # in the table on the disk. After a change made while the disk was in use these can be two places.
+    if [[ "${DRY_RUN:-0}" != "1" && "${PARTITION_SCHEME:-auto}" == "dual-boot" && -n "${SHRINK_PARTITION:-}" ]] && ! _kernel_sees_table; then
+        die "The kernel still uses an older partition table of ${TARGET_DISK} than the one on the disk, so ${SHRINK_PARTITION} may be another place. Nothing has been changed. Reboot the live medium and start again."
+    fi
 
     disk_plan_show
 

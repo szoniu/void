@@ -180,6 +180,7 @@ _run() {
     : > "${DONE}"
     (
         _disk "$1"
+        if [[ -n "${KERNEL_STALE:-}" ]]; then echo 4096 > "${SYSFS_BLOCK}/dysk3/start"; fi
         unset ROOT_PARTITION LUKS_PARTITION SWAP_PARTITION BOOT_PARTITION SHRINK_PARTITION ROOT_SIZE_MIB
         if [[ -n "${SIZE:-}" ]]; then ROOT_SIZE_MIB="${SIZE}"; fi
         PARTITION_SCHEME=dual-boot ESP_PARTITION="${TARGET_DISK}1" ESP_REUSE=yes
@@ -664,6 +665,11 @@ _no_key() {
 }
 assert_eq "a step nothing counts on can be skipped" "yes 1 1" \
     "$([[ "$(_no_key)" == *"ROOT=/dev/mapper/test-container LUKS=dysk3" ]] && echo yes || echo no) $(wc -l < "${TEST_TMPDIR}/menu") $(grep -c continue "${TEST_TMPDIR}/menu" || true)"
+# The program works on what the kernel calls dysk3, sfdisk on entry 3 of the table. Changed by
+# hand while the disk was busy, these are two places.
+assert_eq "the kernel has an older table: stops" "ABORTED" "$(export KERNEL_STALE=1; _run full)"
+assert_eq "nothing was run" "0" "$(grep -cE '^(resize2fs|e2fsck)' "${DONE}" || true)"
+assert_eq "the table is as it was, and it says why" "${_before} 1" "$(_sizes) $(grep -c "older partition table.*Nothing has been changed" "${TEST_TMPDIR}/out" || true)"
 # Anything else may have been done by hand in the shell of the same menu
 _by_hand() {
     MENU="${TEST_TMPDIR}/menu"; : > "${MENU}"
