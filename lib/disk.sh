@@ -448,6 +448,18 @@ disk_can_shrink_fstype() {
     esac
 }
 
+# _partition_number <device> <disk> — Its number in the partition table of this disk; 1 when it
+# is none of its partitions. An open container (vg-root2) and a RAID (/dev/md2) end in a digit
+# too, and lie on the disk as well.
+_partition_number() {
+    local part disk
+    part=$(readlink -f "$1" 2>/dev/null) || return 1
+    disk=$(readlink -f "$2" 2>/dev/null) || return 1
+    if [[ "${disk}" =~ [0-9]$ ]]; then disk+="p"; fi
+    [[ "${part}" == "${disk}"* && "${part#"${disk}"}" =~ ^[1-9][0-9]*$ ]] || return 1
+    echo "${part#"${disk}"}"
+}
+
 # disk_plan_shrink — Add shrink actions to DISK_ACTIONS[]
 # Requires: SHRINK_PARTITION, SHRINK_PARTITION_FSTYPE, SHRINK_NEW_SIZE_MIB
 disk_plan_shrink() {
@@ -456,19 +468,10 @@ disk_plan_shrink() {
     local new_size="${SHRINK_NEW_SIZE_MIB}"
     local disk="${TARGET_DISK}"
 
-    # Determine partition number from device path
+    # Anything else would resize the wrong entry of the table: that of the number its name ends in
     local part_num
-    part_num=$(echo "${part}" | sed 's/.*[^0-9]\([0-9]*\)$/\1/') || true
-
-    if [[ -z "${part_num}" ]]; then
-        eerror "Cannot determine partition number from ${part}"
-        return 1
-    fi
-
-    # What has no entry in the partition table: the digits at the end of its name would be taken
-    # for the number of another partition, and that one would be cut off
-    if [[ "${part}" == /dev/mapper/* || "${part}" == /dev/dm-* ]]; then
-        eerror "Refusing to shrink ${part}: it is not a partition"
+    if ! part_num=$(_partition_number "${part}" "${disk}"); then
+        eerror "Refusing to shrink ${part}: it is not a partition of ${disk}"
         return 1
     fi
 

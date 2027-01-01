@@ -103,12 +103,11 @@ Make sure you have a full backup before continuing." || true
         [[ -z "${line}" ]] && continue
         local pname psize pfstype plabel
         _partition_row "${line}"
-        # An open container or a logical volume is not a partition: no /dev/<name>, no number
-        [[ -n "${pname}" && "$(_lsblk_field PATH "${line}")" != /dev/mapper/* ]] || continue
+        [[ -n "${pname}" ]] || continue
         local pdev="/dev/${pname}"
 
-        # Skip disk itself, ESP, and unshrinkable filesystems
-        [[ "${pdev}" == "${disk}" ]] && continue
+        # Skip what is not a partition (the disk, an open container, a RAID), ESP, and unshrinkable filesystems
+        _partition_number "${pdev}" "${disk}" >/dev/null || continue
         [[ "${pdev}" == "${esp_partition}" ]] && continue
         [[ -z "${pfstype}" ]] && continue
 
@@ -144,7 +143,7 @@ Make sure you have a full backup before continuing." || true
         shrink_items+=("${pdev}" "${desc}" "${on_off}")
         shrink_parts+=("${pdev}")
         shrink_fstypes+=("${pfstype}")
-    done < <(lsblk -Pno NAME,PATH,SIZE,FSTYPE,LABEL "${disk}" 2>/dev/null | tail -n +2)
+    done < <(lsblk -Pno NAME,SIZE,FSTYPE,LABEL "${disk}" 2>/dev/null | tail -n +2)
 
     if [[ ${#shrink_items[@]} -eq 0 ]]; then
         # APFS/HFS+ deserve their own message: no Linux tool can resize an

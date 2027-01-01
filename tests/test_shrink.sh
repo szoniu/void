@@ -334,14 +334,25 @@ _lists() { (
     resize2fs() { :; }; dialog_msgbox() { :; }; OUT=$(mktemp); dialog_radiolist() { shift; printf '%s|' "$@" > "${OUT}"; return 1; }
     _shrink_wizard /dev/vda /dev/vda1 >/dev/null 2>&1 || true; echo "shrink: $(cat "${OUT}")"; rm -f "${OUT}"
     _get_partition_info_for_dialog /dev/vda /dev/vda1; echo "list: $(printf '%s|' "${part_items[@]}")" ) 2>/dev/null; }
-assert_eq "not offered for shrinking, what is next to it is" "shrink: /dev/vda3|9G ext4|on|/dev/md0|9G ext4|off|" "$(_lists | grep '^shrink:' || true)"
+assert_eq "not offered for shrinking, nor is a RAID; the partition next to them is" "shrink: /dev/vda3|9G ext4|on|" "$(_lists | grep '^shrink:' || true)"
 assert_eq "nor to install on; a RAID, which is /dev/md0, is" "list: /dev/vda2|20G crypto_LUKS|/dev/vda3|9G ext4|/dev/md0|9G ext4|" "$(_lists | grep '^list:' || true)"
-for _part in /dev/mapper/vg-root2 /dev/dm-2; do
-    assert_eq "${_part} written into the config by hand: refused, nothing planned" "refused 0" "$(
-        source "${SCRIPT_DIR}/lib/disk.sh" 2>/dev/null; disk_plan_reset 2>/dev/null || DISK_ACTIONS=(); disk_get_partition_used_mib() { echo 100; }
-        SHRINK_PARTITION="${_part}" SHRINK_PARTITION_FSTYPE=ext4 SHRINK_NEW_SIZE_MIB=20000 TARGET_DISK=/dev/vda
-        if disk_plan_shrink >/dev/null 2>&1; then echo -n planned; else echo -n refused; fi; echo " ${#DISK_ACTIONS[@]}")"
+# _shrink_number <partition> <disk> — What of the table would be changed, or "refused" and how much is planned
+_shrink_number() {
+    source "${SCRIPT_DIR}/lib/disk.sh" 2>/dev/null; DISK_ACTIONS=() DISK_STDIN=(); disk_get_partition_used_mib() { echo 100; }
+    SHRINK_PARTITION="$1" TARGET_DISK="$2" SHRINK_PARTITION_FSTYPE=ext4 SHRINK_NEW_SIZE_MIB=20000
+    if disk_plan_shrink >/dev/null 2>&1; then printf '%s\n' "${DISK_ACTIONS[@]}" | sed -n 's/.*sfdisk .*-N \([0-9]*\) .*/entry \1/p'; else echo "refused ${#DISK_ACTIONS[@]}"; fi
+}
+for _part in /dev/mapper/vg-root2 /dev/dm-2 /dev/md2 /dev/md/2 /dev/vdb2 /dev/vda /dev/vda0; do
+    assert_eq "${_part} written into the config by hand: refused, nothing planned" "refused 0" "$(_shrink_number "${_part}" /dev/vda)"
 done
+assert_eq "a partition of the disk: its own number" "entry 3" "$(_shrink_number /dev/vda3 /dev/vda)"
+assert_eq "the same where the disk ends in a digit" "entry 12" "$(_shrink_number /dev/nvme0n1p12 /dev/nvme0n1)"
+assert_eq "there another disk is not a partition" "refused 0" "$(_shrink_number /dev/nvme0n12 /dev/nvme0n1)"
+assert_eq "nor the array of a RAID on a partitioned array" "refused 0" "$(_shrink_number /dev/md1262 /dev/md126)"
+LINKS=$(mktemp -d); ln -s /dev/vda "${LINKS}/disk"; ln -s /dev/vda3 "${LINKS}/disk-part3"; ln -s /dev/md3 "${LINKS}/array-part3"
+assert_eq "named by a link (/dev/disk/by-id): what it leads to counts" "entry 3" "$(_shrink_number "${LINKS}/disk-part3" "${LINKS}/disk")"
+assert_eq "also when that is no partition" "refused 0" "$(_shrink_number "${LINKS}/array-part3" "${LINKS}/disk")"
+rm -f "${LINKS}/disk" "${LINKS}/disk-part3" "${LINKS}/array-part3"; rmdir "${LINKS}"
 
 echo ""
 echo "=== Results ==="
