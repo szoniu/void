@@ -462,16 +462,18 @@ _partition_number() {
 
 # disk_plan_shrink — Add shrink actions to DISK_ACTIONS[]
 # Requires: SHRINK_PARTITION, SHRINK_PARTITION_FSTYPE, SHRINK_NEW_SIZE_MIB
+# 1 when it must not be done, the reason in _SHRINK_REFUSED: during the phases an eerror goes
+# to the log only, and the run ended with "exited with code 1" and nothing else.
 disk_plan_shrink() {
     local part="${SHRINK_PARTITION}"
-    local fstype="${SHRINK_PARTITION_FSTYPE}"
+    local fstype="${SHRINK_PARTITION_FSTYPE:-}"
     local new_size="${SHRINK_NEW_SIZE_MIB}"
     local disk="${TARGET_DISK}"
 
     # Anything else would resize the wrong entry of the table: that of the number its name ends in
     local part_num
     if ! part_num=$(_partition_number "${part}" "${disk}"); then
-        eerror "Refusing to shrink ${part}: it is not a partition of ${disk}"
+        _SHRINK_REFUSED="it is not a partition of ${disk}"
         return 1
     fi
 
@@ -483,8 +485,7 @@ disk_plan_shrink() {
     local _blp
     for _blp in ${BITLOCKER_PARTITIONS:-}; do
         if [[ "${part}" == "${_blp}" ]]; then
-            eerror "Refusing to shrink ${part}: BitLocker-encrypted volume"
-            eerror "No Linux tool can resize it — shrink it from Windows instead"
+            _SHRINK_REFUSED="it is a BitLocker-encrypted volume, which no Linux tool can resize. Shrink it from Windows instead"
             return 1
         fi
     done
@@ -498,8 +499,7 @@ disk_plan_shrink() {
     used_mib=$(disk_get_partition_used_mib "${part}" "${fstype}")
     if [[ "${used_mib}" =~ ^[0-9]+$ && "${used_mib}" -gt 0 ]] && \
        [[ "${new_size}" -lt $(( used_mib + margin )) ]]; then
-        eerror "Refusing to shrink ${part}: requested ${new_size} MiB is below"
-        eerror "used space ${used_mib} MiB + ${margin} MiB safety margin"
+        _SHRINK_REFUSED="the requested ${new_size} MiB is below the used space ${used_mib} MiB + ${margin} MiB safety margin"
         return 1
     fi
 
@@ -516,8 +516,9 @@ disk_plan_shrink() {
                 ntfsresize --force --size "${new_size}M" "${part}"
             ;;
         ext4)
+            # 1 means "errors corrected", as after a power cut in the middle of this
             disk_plan_add "Check ext4 filesystem on ${part}" \
-                e2fsck -f -y "${part}"
+                bash -c 'rc=0; e2fsck -f -y "$1" || rc=$?; [ "${rc}" -le 1 ]' _ "${part}"
             disk_plan_add "Shrink ext4 filesystem on ${part}" \
                 resize2fs "${part}" "${new_size}M"
             ;;
@@ -525,6 +526,11 @@ disk_plan_shrink() {
             disk_plan_add "Shrink btrfs filesystem on ${part}" \
                 bash -c 'tmp=$(mktemp -d /tmp/void-shrink-XXXXXX) && mount "$1" "${tmp}" && { btrfs filesystem resize "$2M" "${tmp}"; rc=$?; umount "${tmp}"; rmdir "${tmp}"; exit "${rc}"; }' \
                 _ "${part}" "${new_size}"
+            ;;
+        *)
+            # Its entry in the table would be cut, and what is in it would not be smaller
+            _SHRINK_REFUSED="the filesystem to shrink has to be ntfs, ext4 or btrfs, not '${fstype}'"
+            return 1
             ;;
     esac
 
@@ -628,7 +634,7 @@ disk_plan_dualboot() {
 
     # Shrink existing partition first if requested
     if [[ -n "${SHRINK_PARTITION:-}" ]]; then
-        disk_plan_shrink
+        disk_plan_shrink || die "Refusing to shrink ${SHRINK_PARTITION}: ${_SHRINK_REFUSED}. Nothing has been changed"
     fi
 
     # ESP is reused, never formatted
@@ -1164,18 +1170,19 @@ disk_execute_plan() {
             fi
         fi
 
+        # Every action of the plan counts on the one before it, so none can be skipped
         if [[ -n "${stdin_data}" ]]; then
             if [[ "${DISK_SECRET[$i]:-0}" == "1" ]]; then
                 # Secret payload (LUKS passphrase): goes through the
                 # environment, never the command line — `ps` shows argv to
                 # every user, /proc/PID/environ only to root.
                 _VOID_SECRET_STDIN="${stdin_data}" \
-                    try "${desc}" bash -c 'printf "%s" "${_VOID_SECRET_STDIN}" | '"${cmd}"
+                    TRY_NO_CONTINUE=1 try "${desc}" bash -c 'printf "%s" "${_VOID_SECRET_STDIN}" | '"${cmd}"
             else
-                try "${desc}" bash -c "printf '%s' $(printf '%q' "${stdin_data}") | ${cmd}"
+                TRY_NO_CONTINUE=1 try "${desc}" bash -c "printf '%s' $(printf '%q' "${stdin_data}") | ${cmd}"
             fi
         else
-            try "${desc}" bash -c "${cmd}"
+            TRY_NO_CONTINUE=1 try "${desc}" bash -c "${cmd}"
         fi
 
         # The race is HERE, not after the loop. sfdisk writes the table and the

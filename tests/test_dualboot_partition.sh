@@ -60,6 +60,8 @@ mkdir -p "${STUBS}"
 for _cmd in mkfs.ext4 mkfs.btrfs mkfs.xfs mkfs.vfat mkswap cryptsetup partprobe udevadm e2fsck resize2fs; do
     printf '#!/bin/sh\necho "%s $*" >> "%s"\n' "${_cmd}" "${DONE}" > "${STUBS}/${_cmd}"
 done
+printf '[ -z "$RESIZE_FAILS" ] || exit 1\n' >> "${STUBS}/resize2fs"
+printf 'exit "${E2FSCK_SAYS:-0}"\n' >> "${STUBS}/e2fsck"
 printf '#!/bin/sh\necho 512\n' > "${STUBS}/blockdev"   # sector size
 # sfdisk is real unless a scenario asks for a failure
 cat > "${STUBS}/sfdisk" <<STUB
@@ -623,6 +625,27 @@ assert_eq "another disk chosen, Windows ESP on the old one: asks which" "1" "$(g
 assert_eq "... and says what would happen" "1" "$(grep -c 'INTERRUPTED installation will be replaced' "${TEST_TMPDIR}/esps" || true)"
 assert_eq "Windows ESP elsewhere is still taken without a question" "0" \
     "$(grep -c 'menu:Select ESP' <<< "$(WINDOWS_ESP=/dev/dysk1 ESPS=/dev/dysk1 _screen /dev/dysk dual-boot new)" || true)"
+
+echo ""
+echo "=== Shrinking that did not work is not skipped ==="
+# The entry in the table is cut after the filesystem. Cut alone, it ends in the middle of
+# somebody else's data, so "continue" is not offered and typed all the same it is no answer.
+_sizes() { "${SFDISK}" --dump "${TEST_TMPDIR}/dysk" | sed -n 's/.*size= *\([0-9]*\),.*/\1/p' | paste -sd' ' -; }
+_failing() {
+    MENU="${TEST_TMPDIR}/menu"; : > "${MENU}"
+    dialog_menu() { shift; printf '%s ' "$@" >> "${MENU}"; echo >> "${MENU}"; if [[ $(wc -l < "${MENU}") -lt 2 ]]; then echo continue; else echo abort; fi; }
+    DIALOG_CMD=true NON_INTERACTIVE=0 RESIZE_FAILS=1; export RESIZE_FAILS
+    _run full
+}
+_disk full; _before=$(_sizes)
+_out=$( _failing )
+assert_eq "nothing is formatted, the run ends" "ABORTED" "${_out}"
+assert_eq "the table is as it was" "${_before}" "$(_sizes)"
+assert_eq "the menu has no such choice, and asks again" "2 0" "$(wc -l < "${TEST_TMPDIR}/menu") $(grep -c 'continue' "${TEST_TMPDIR}/menu" || true)"
+# After a power cut e2fsck finds something to mend, and its 1 means "mended"
+assert_eq "e2fsck has mended something: goes on" "mkfs.ext4 dysk2|ROOT=dysk2 LUKS=" "$(export E2FSCK_SAYS=1 NON_INTERACTIVE=1; _run full | sed "s|${TEST_TMPDIR}/||g")"
+assert_eq "e2fsck could not mend it: stops" "ABORTED" "$(export E2FSCK_SAYS=4 NON_INTERACTIVE=1; _run full)"
+assert_eq "and the table is as it was" "${_before}" "$(_sizes)"
 
 echo ""
 echo "=== Results ==="

@@ -354,6 +354,22 @@ assert_eq "named by a link (/dev/disk/by-id): what it leads to counts" "entry 3"
 assert_eq "also when that is no partition" "refused 0" "$(_shrink_number "${LINKS}/array-part3" "${LINKS}/disk")"
 rm -f "${LINKS}/disk" "${LINKS}/disk-part3" "${LINKS}/array-part3"; rmdir "${LINKS}"
 
+echo "=== Why it is refused is said on the screen, not only in the log ==="
+# During the phases stderr is the log file and the screen is fd 4 (tui/progress.sh)
+_refused_on_screen() { (
+    source "${SCRIPT_DIR}/lib/disk.sh"; SCREEN=$(mktemp) LOG=$(mktemp)
+    whole_disk_of() { echo /dev/vda; }; _mbr_room() { echo any; }; disk_get_partition_used_mib() { echo 9000; }
+    TARGET_DISK=/dev/vda ESP_PARTITION=/dev/vda1 FILESYSTEM=ext4 ROOT_PARTITION="" LUKS_PARTITION="" CREATED_ROOT="" ROOT_SIZE_MIB="" LUKS_ENABLED=no DRY_RUN=0
+    SHRINK_PARTITION="$1" SHRINK_PARTITION_FSTYPE="$2" SHRINK_NEW_SIZE_MIB="$3" BITLOCKER_PARTITIONS="${4:-}"
+    set +e; ( set -e; exec 4>"${SCREEN}" 2>"${LOG}" >/dev/null; disk_plan_dualboot; echo "went on" >&4 ); rc=$?   # "|| rc=" would switch set -e off
+    echo "${rc} $(cat "${SCREEN}")"; rm -f "${SCREEN}" "${LOG}" ) 2>/dev/null; }
+for _case in "/dev/vda2||20000||filesystem" "/dev/vda2|xfs|20000||filesystem" "/dev/md2|ext4|20000||is not a partition of /dev/vda" "/dev/vda2|ext4|9500||used space 9000 MiB" "/dev/vda2|ntfs|20000|/dev/vda2|BitLocker"; do
+    IFS='|' read -r _p _f _s _b _why <<< "${_case}"
+    _said=$(_refused_on_screen "${_p}" "${_f}" "${_s}" "${_b}")
+    assert_eq "${_p} (${_why}): stops and says why" "1 yes yes" \
+        "${_said%% *} $([[ "${_said}" == *"${_why}"* ]] && echo yes || echo no) $([[ "${_said}" == *"othing has been changed"* ]] && echo yes || echo no)"
+done
+
 echo ""
 echo "=== Results ==="
 echo "Passed: ${PASS}"

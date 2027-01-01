@@ -514,9 +514,9 @@ validate_config() {
     fi
 
     if [[ -n "${SHRINK_PARTITION:-}" ]]; then
-        if [[ -n "${SHRINK_PARTITION_FSTYPE:-}" ]] && \
-           [[ "${SHRINK_PARTITION_FSTYPE}" != "ntfs" && "${SHRINK_PARTITION_FSTYPE}" != "ext4" && "${SHRINK_PARTITION_FSTYPE}" != "btrfs" ]]; then
-            errors+=("SHRINK_PARTITION_FSTYPE='${SHRINK_PARTITION_FSTYPE}' — must be ntfs, ext4, or btrfs")
+        # Empty as well: only the entry in the partition table would be made smaller then
+        if [[ "${SHRINK_PARTITION_FSTYPE:-}" != "ntfs" && "${SHRINK_PARTITION_FSTYPE:-}" != "ext4" && "${SHRINK_PARTITION_FSTYPE:-}" != "btrfs" ]]; then
+            errors+=("SHRINK_PARTITION_FSTYPE='${SHRINK_PARTITION_FSTYPE:-}' — must be ntfs, ext4, or btrfs")
         fi
         if [[ ! "${SHRINK_NEW_SIZE_MIB:-}" =~ ^[1-9][0-9]*$ ]]; then
             errors+=("SHRINK_PARTITION set requires SHRINK_NEW_SIZE_MIB > 0")

@@ -318,6 +318,14 @@ assert_contains "Multi: mentions HOSTNAME" "HOSTNAME" "${output}"
 
 # ============================
 echo ""
+echo "=== Test: what is to be shrunk has to be named ==="
+# Without the type only the entry in the partition table would be cut, and the data with it
+for _type in "" xfs ext4; do
+    out=$( SHRINK_PARTITION=/dev/x1 SHRINK_PARTITION_FSTYPE="${_type}" SHRINK_NEW_SIZE_MIB=100 DRY_RUN=1; validate_config 2>/dev/null || true )
+    assert_eq "filesystem to shrink '${_type}'" "$([[ "${_type}" == ext4 ]] && echo 0 || echo 1)" "$(grep -c "SHRINK_PARTITION_FSTYPE=" <<< "${out}" || true)"
+done
+
+echo ""
 echo "=== Test: a size is a number, not something to work out (void#40) ==="
 # bash evaluates text in [[ -le ]] as arithmetic, commands in an index included
 _ran="$(mktemp -u)"
