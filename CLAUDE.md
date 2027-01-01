@@ -1049,6 +1049,12 @@ Nothing to install, no membership in the `kvm` group. `VM_DIR`, `VM_NAME` and `S
 - **A user name is judged before the disk is erased** (`SYSTEM_ACCOUNTS`, `validate_config`): the users phase cannot ask again.
 - **The mounted root is made private** (`_keep_mounts_here`) before anything is mounted below it: under systemd some twenty
   services of the live medium get copies of all mounts and keep the disk, and the LUKS container, busy.
+  One mounted before the start: its ESP is unmounted first. Cut off with it, the services keep that copy for ever
+  (measured with two namespaces).
+- **A write error on the ESP stops the installation** (`_sync_esp`). It went on to the end and wrote `finalize`, after which
+  `--resume` refuses, and the system did not start.
+- **`before_disks` never runs with `--resume`**, and hooks get the settings in their environment without the password hashes
+  (`_run_hook`): a config file has no `export` in it.
 - **Esc on a question goes back** (exit code over 1), it is never "no": on the encryption screen it left the disk
   unencrypted. The plain question without gum follows the same rule, Enter is the default there, and no terminal is no consent.
 - **os-prober mount/unmount cycle**: For accurate GRUB dual-boot detection, other OS partitions must be mounted before `grub-mkconfig`. The installer mounts detected OS partitions read-only in `/mnt/osprober-*`, runs grub-mkconfig, then unmounts them. Missing this step causes os-prober to miss Windows/Linux entries.

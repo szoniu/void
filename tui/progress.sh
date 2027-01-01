@@ -241,6 +241,8 @@ screen_progress() {
     exec 4>&2
     exec 2>>"${LOG_FILE}"
 
+    maybe_exec 'before_install'
+
     for entry in "${INSTALL_PHASES[@]}"; do
         local phase_name phase_desc
         IFS='|' read -r phase_name phase_desc <<< "${entry}"
@@ -279,6 +281,9 @@ screen_progress() {
 
     # Restore stderr
     exec 2>&4
+
+    # The new system is still mounted
+    maybe_exec 'after_install'
     exec 4>&-
 
     return "${TUI_NEXT}"
@@ -410,7 +415,9 @@ _execute_phase() {
 
     einfo "=== Phase: ${phase_desc} ==="
 
-    maybe_exec "before_${phase_name}"
+    # Nothing is partitioned on a disk that is kept, and what a hook does to get one ready
+    # for that would be done to the installation on it
+    if [[ "${phase_name}" != "disks" || "${_KEEP_DISK}" != "1" ]]; then maybe_exec "before_${phase_name}"; fi
 
     case "${phase_name}" in
         preflight)

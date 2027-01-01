@@ -581,7 +581,9 @@ chmod +x hooks/before_install.sh
 # Edytuj hook...
 ```
 
-Dostępne hooki: `before_install`, `after_install`, `before_preflight`, `after_preflight`, `before_disks`, `after_disks`, `before_rootfs`, `after_rootfs`, `before_xbps_preconfig`, `after_xbps_preconfig`, `before_xbps_update`, `after_xbps_update`, `before_system_config`, `after_system_config`, `before_kernel`, `after_kernel`, `before_fstab`, `after_fstab`, `before_networking`, `after_networking`, `before_bootloader`, `after_bootloader`, `before_secureboot`, `after_secureboot`, `before_swap`, `after_swap`, `before_desktop`, `after_desktop`, `before_users`, `after_users`, `before_extras`, `after_extras`, `before_finalize`, `after_finalize`.
+Dostępne hooki: `before_install`, `after_install`, `before_preflight`, `after_preflight`, `before_disks`, `after_disks`, `before_rootfs_download`, `after_rootfs_download`, `before_rootfs_verify`, `after_rootfs_verify`, `before_rootfs_extract`, `after_rootfs_extract`, `before_xbps_preconfig`, `after_xbps_preconfig`, `before_xbps_update`, `after_xbps_update`, `before_system_config`, `after_system_config`, `before_kernel`, `after_kernel`, `before_fstab`, `after_fstab`, `before_networking`, `after_networking`, `before_bootloader`, `after_bootloader`, `before_secureboot`, `after_secureboot`, `before_swap`, `after_swap`, `before_desktop`, `after_desktop`, `before_users`, `after_users`, `before_extras`, `after_extras`, `before_finalize`, `after_finalize`.
+
+`before_disks` nie rusza przy `--resume`: dysk ma już instalację. Przy `--dry-run` żaden hook nie jest uruchamiany, tylko wymieniony. Dysk przygotowuj w `before_disks`, nie w `before_install`: tylko ten pierwszy czeka, aż padnie zgoda na skasowanie dysku. Hook zna ustawienia instalacji i `MOUNTPOINT` (w chroocie to `/`), hashy haseł nie dostaje.
 
 ## Opcje CLI
 

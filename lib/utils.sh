@@ -431,6 +431,19 @@ has_network() {
     timeout 8 bash -c 'exec 3<>/dev/tcp/repo-default.voidlinux.org/443' &>/dev/null
 }
 
+# _sync_esp <directory> <phase> — To the disk with what the phase has written to the ESP
+#
+# Stops when the device refuses: the boot loader may be incomplete. Going on ended with a system
+# that does not start and with the checkpoint `finalize`, after which --resume does nothing.
+# "I/O error" is what musl calls it. A sync that knows no -f is no error.
+_sync_esp() {
+    local why
+    if why=$(LC_ALL=C sync -f "$1" 2>&1); then return 0; fi
+    sync
+    if [[ "${why}" != *"nput/output error"* && "${why}" != *"I/O error"* && "${why}" != *"o space left"* && "${why}" != *"ead-only file system"* ]]; then return 0; fi
+    die "The EFI partition could not be written in the phase \"$2\" (${why##*: }), so the boot loader on it may be incomplete. What is installed so far is kept. Check the disk, then run ./install.sh --resume: it repeats this phase."
+}
+
 # has_terminal — Is there anybody to ask? The terminal and not stdin: the dialogs read from it
 has_terminal() { { : < /dev/tty; } 2>/dev/null; }
 
@@ -447,24 +460,13 @@ checkpoint_set() {
     # among them, and --resume had no shell to go on with.
     # The ESP is a filesystem of its own, with the boot loader on it.
     sync -f "${CHECKPOINT_DIR}" 2>/dev/null || sync
-    local esp why esp_failed=0
+    local esp
     for esp in "${MOUNTPOINT}/boot/efi" /boot/efi; do
         [[ -d "${esp}" ]] || continue
-        if ! why=$(sync -f "${esp}" 2>&1); then
-            sync
-            # An error of the device, not a sync that knows no -f
-            # and ours, not that of the system the installer was started from
-            [[ "${esp}" == "${MOUNTPOINT}"/* || "${_IN_CHROOT:-0}" == "1" ]] || continue
-            if [[ "${why}" == *"nput/output error"* || "${why}" == *"o space left"* || "${why}" == *"ead-only file system"* ]]; then
-                ewarn "The EFI partition could not be written (${why##*: }). The boot loader on it may be incomplete — check the disk before rebooting"
-                { printf '%s\t%s\tcmd: %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || echo '?')" \
-                    "Writing the EFI partition (phase ${name})" "sync -f ${esp}" >> "${SKIPPED_LOG}"; } 2>/dev/null || true
-                esp_failed=1
-            fi
-        fi
+        # /boot/efi outside the chroot is that of the system the installer was started from
+        if [[ "${esp}" == /boot/efi && "${_IN_CHROOT:-0}" != "1" ]]; then sync -f "${esp}" 2>/dev/null || true; continue; fi
+        _sync_esp "${esp}" "${name}"
     done
-    # The phases that write there are not done: --resume has to repeat them
-    if [[ ${esp_failed} -eq 1 && ( "${name}" == "bootloader" || "${name}" == "secureboot" ) ]]; then return 0; fi
     if [[ -n "${meta}" ]]; then
         printf '%s\n' "${meta}" > "${CHECKPOINT_DIR}/${name}"
     else
