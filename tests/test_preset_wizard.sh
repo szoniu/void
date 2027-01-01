@@ -716,7 +716,9 @@ printf 'GRUB_TIMEOUT=5\n' > "${_gd}"
 _grub_add_btrfs_rootflags "${_gd}"
 assert_eq "plik bez GRUB_CMDLINE_LINUX" "rootflags=subvol=@" "$(_cmdline "${_gd}")"
 
-echo "=== GRUB: sesja uśpiona przez inny system zostaje na swoim dysku ==="
+echo "=== GRUB: sesja uśpiona przez inny system zostaje na swoim dysku, a własna nie ginie ==="
+# Samo noresume to za mało: elogind 252 go nie czyta i z plikiem wymiany proponował hibernację,
+# po której komputer startował od zera (zmierzone 01.01.2027). Przy nohibernate odmawia jądro.
 # _grub_params — GRUB_CMDLINE_LINUX zapisany prawdziwą funkcją
 _grub_params() {
     (
@@ -727,14 +729,14 @@ _grub_params() {
     )
 }
 for _s in zram file none ""; do
-    assert_eq "wymiana '${_s}': start nie szuka żadnej uśpionej sesji" "noresume" "$(SWAP_TYPE="${_s}" SWAP_PARTITION="" LUKS_ENABLED=no _grub_params)"
+    assert_eq "wymiana '${_s}': start nie szuka żadnej uśpionej sesji, a jądro żadnej nie zapisze" "noresume nohibernate" "$(SWAP_TYPE="${_s}" SWAP_PARTITION="" LUKS_ENABLED=no _grub_params)"
 done
 assert_eq "własna partycja wymiany: szuka tylko na niej" "resume=PARTUUID=cccc-03" "$(SWAP_TYPE=partition SWAP_PARTITION=/dev/x3 LUKS_ENABLED=no _grub_params)"
-assert_eq "partycja bez PARTUUID: lepiej nie szukać wcale" "noresume" "$(SWAP_TYPE=partition SWAP_PARTITION=/dev/x9 LUKS_ENABLED=no _grub_params)"
-assert_eq "partycja z wcześniejszego wyboru, wymiana już inna" "noresume" "$(SWAP_TYPE=zram SWAP_PARTITION=/dev/x3 LUKS_ENABLED=no _grub_params)"
-assert_eq "partycja nieznana" "noresume" "$(SWAP_TYPE=partition SWAP_PARTITION="" LUKS_ENABLED=no _grub_params)"
+assert_eq "partycja bez PARTUUID: lepiej nie szukać wcale" "noresume nohibernate" "$(SWAP_TYPE=partition SWAP_PARTITION=/dev/x9 LUKS_ENABLED=no _grub_params)"
+assert_eq "partycja z wcześniejszego wyboru, wymiana już inna" "noresume nohibernate" "$(SWAP_TYPE=zram SWAP_PARTITION=/dev/x3 LUKS_ENABLED=no _grub_params)"
+assert_eq "partycja nieznana" "noresume nohibernate" "$(SWAP_TYPE=partition SWAP_PARTITION="" LUKS_ENABLED=no _grub_params)"
 assert_eq "własna partycja obok LUKS (instalacja sprzed zakazu)" "resume=PARTUUID=cccc-03 rd.luks.uuid=bbbb" "$(SWAP_TYPE=partition SWAP_PARTITION=/dev/x3 LUKS_ENABLED=yes _grub_params)"
-assert_eq "obok parametrów LUKS" "noresume rd.luks.uuid=bbbb" "$(SWAP_TYPE=zram LUKS_ENABLED=yes _grub_params)"
+assert_eq "obok parametrów LUKS" "noresume nohibernate rd.luks.uuid=bbbb" "$(SWAP_TYPE=zram LUKS_ENABLED=yes _grub_params)"
 
 echo ""
 echo "=== Results ==="
