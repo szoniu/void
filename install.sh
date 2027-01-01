@@ -266,6 +266,8 @@ fi
 
 # run_configuration_wizard — Launch all TUI screens
 run_configuration_wizard() {
+    # Without one every window answers itself: the wizard went round for ever
+    has_terminal || die "The wizard needs a terminal. Over ssh: ssh -t. To install from a file: ./install.sh --install --config FILE"
     init_dialog
     if [[ "${MODE}" == "resume" ]]; then resume_remember; fi
 
@@ -572,7 +574,7 @@ run_post_install() {
     show_installation_result "${skipped_report}"
     [[ "${DRY_RUN:-0}" != "1" ]] || return 0
 
-    if dialog_yesno "Reboot" "Would you like to reboot now?"; then
+    if [[ "${NON_INTERACTIVE:-0}" != "1" ]] && has_terminal && dialog_yesno "Reboot" "Would you like to reboot now?"; then
         einfo "Rebooting..."
         reboot
     else

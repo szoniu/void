@@ -376,7 +376,7 @@ _with_mounted() {
     (
         DRY_RUN=0 MOUNTPOINT=/nonexistent-target ROOT_PARTITION=/dev/new2 ESP_PARTITION=/dev/new1 FILESYSTEM=ext4 SWAP_TYPE=zram
         LUKS_ENABLED=no FOUND="$1"
-        mkdir() { :; }; mountpoint() { [[ -n "${FOUND}" ]]; }; findmnt() { [[ -n "${FOUND}" ]] && echo "${FOUND}"; }
+        mkdir() { :; }; mountpoint() { [[ -n "${FOUND}" ]]; }; findmnt() { if [[ "$*" == *PROPAGATION* ]]; then echo "${SHARED:-private}"; return; fi; [[ -n "${FOUND}" ]] && echo "${FOUND}"; }
         try() { echo "RAN: ${*:2}"; }; cryptsetup() { return 4; }
         unmount_filesystems() { echo "RAN: unmount"; FOUND="${STAYS:-}"; }
         "$2"
@@ -386,6 +386,10 @@ assert_eq "it is not taken for the new root" "STOPPED" "$(_with_mounted '/dev/ol
 assert_eq "our own is fine" "" "$(_with_mounted '/dev/new2[/@]' mount_filesystems)"
 assert_eq "…and kept out of other namespaces, with what is below it" "--make-rprivate /nonexistent-target" \
     "$(mount() { echo "$*" >&3; }; { _with_mounted '/dev/new2[/@]' mount_filesystems; } 3>&1 | head -1)"
+# Cut off with the ESP mounted, services of the live medium would keep a copy of that for ever:
+# measured with two namespaces
+assert_eq "…and so is an ESP that was there" "umount /nonexistent-target/boot/efi" \
+    "$(mount() { echo "$*" >&3; }; umount() { echo "umount $*" >&3; }; { SHARED=shared _with_mounted '/dev/new2[/@]' mount_filesystems; } 3>&1 | head -1)"
 assert_eq "before partitioning it is unmounted" "RAN: unmount" "$(_with_mounted /dev/old2 release_mountpoint)"
 assert_eq "…or the installation stops" "RAN: unmount STOPPED" "$(STAYS=/dev/old2 _with_mounted /dev/old2 release_mountpoint | paste -sd' ' -)"
 assert_eq "nothing mounted: nothing to do" "" "$(_with_mounted '' release_mountpoint)"

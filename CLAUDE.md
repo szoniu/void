@@ -695,7 +695,7 @@ ASUS ROG detection: `detect_asus_rog()` — DMI sysfs. Sets `ASUS_ROG_DETECTED=0
 
 6 detection functions in `lib/hardware.sh`, called from `detect_all_hardware()`:
 - `detect_bluetooth()` — `/sys/class/bluetooth/hci*`
-- `detect_fingerprint()` — USB vendor IDs (06cb, 27c6, 147e, 138a, 04f3)
+- `detect_fingerprint()` — USB vendor IDs (06cb, 27c6, 147e, 138a, 04f3) from `/sys/bus/usb`, not `lsusb`, which the live medium may lack
 - `detect_thunderbolt()` — sysfs + lspci
 - `detect_sensors()` — IIO sysfs
 - `detect_webcam()` — `/sys/class/video4linux/video*/name`
@@ -779,13 +779,14 @@ bash tests/test_system.sh        # Service enablement, sudo drop-in, chroot left
 bash tests/test_live_iso.sh       # Live ISO xbps/tools, gum preselection (real gum in a pty)
 bash tests/test_gum_keys.sh       # Enter pressed before a gum window is there; terminal restored on every way out
 bash tests/test_secrets.sh        # Password hashes: not in the log, not in argv; log and preset 0600
+bash tests/test_preflight.sh     # A network that drops ping, nameservers, windows without a terminal
 bash tests/test_wifi.sh          # Wi-Fi screen: passphrase from a terminal, whose card, profile without WPA3
 bash tests/test_efi_entry.sh     # The firmware entry points to this partition
 bash tests/test_preset_wizard.sh  # Preset skip, way back, package list, GECOS, btrfs layouts, GRUB rootflags
 bash tests/shellcheck.sh         # Static analysis / lint (needs shellcheck)
 ```
 
-All tests are standalone — they do not require root or hardware. They use `DRY_RUN=1` and `NON_INTERACTIVE=1`. The full suite is 28 functional files (1709 assertions) + `shellcheck.sh` (lints all 84 `.sh` files; needs `shellcheck` installed).
+All tests are standalone — they do not require root or hardware. They use `DRY_RUN=1` and `NON_INTERACTIVE=1`. The full suite is 30 functional files (2100 assertions) + `shellcheck.sh` (lints all 86 `.sh` files; needs `shellcheck` installed).
 
 Real disks only in a virtual machine: `tests/e2e/vm.sh` (QEMU, live ISO, any number of disks; their order decides who is `/dev/vda`).
 
@@ -960,6 +961,8 @@ Nothing to install, no membership in the `kvm` group. `VM_DIR`, `VM_NAME` and `S
 - **`eval` on external data**: Do not use `eval "${line}"` on `blkid` output or config files. A malicious partition label can contain code. Parse via `case`/`read` or `declare`.
 - **`try_resume_from_disk()` returns 0/1/2/3, not boolean** (see "Checkpoints"). Do not use `if try_resume_from_disk` — always `rc=0; try_resume_from_disk || rc=$?; case ${rc}`.
 - **DNS on Live ISO**: Live ISO may not have DNS configured. `ensure_dns()` in preflight automatically adds `8.8.8.8` if ping by IP works but by name does not.
+- **`cmd </dev/tty 2>/dev/null` still complains when there is no terminal**: bash opens the files from left to right. Write `2>/dev/null </dev/tty`. `dialog_msgbox` and `dialog_infobox` print their text then (`_nobody_to_see`), under `set -e` drawing on `/dev/tty` ended the installation.
+- **`has_network` is a ping or a connection to port 443 of the repository**, never curl over HTTPS: the live medium may not have it, and TLS fails before the clock is set.
 - **Dialog theme**: `data/dialogrc` loaded by `export DIALOGRC=` in `init_dialog()`. Whiptail ignores DIALOGRC. Gum uses `GUM_CHOOSE_*`/`GUM_INPUT_*` env vars.
 - **The bare console (`TERM=linux`) gets ASCII**: its font has no long dash, arrow, tick, rounded corner or Polish letter.
   `screen_text` (`lib/logging.sh`) is called by every dialog and by `_log` for the screen, and changes nothing on any other
@@ -1049,6 +1052,12 @@ Nothing to install, no membership in the `kvm` group. `VM_DIR`, `VM_NAME` and `S
 - **A user name is judged before the disk is erased** (`SYSTEM_ACCOUNTS`, `validate_config`): the users phase cannot ask again.
 - **The mounted root is made private** (`_keep_mounts_here`) before anything is mounted below it: under systemd some twenty
   services of the live medium get copies of all mounts and keep the disk, and the LUKS container, busy.
+  One mounted before the start: its ESP is unmounted first. Cut off with it, the services keep that copy for ever
+  (measured with two namespaces).
+- **A write error on the ESP stops the installation** (`_sync_esp`). It went on to the end and wrote `finalize`, after which
+  `--resume` refuses, and the system did not start.
+- **`before_disks` never runs with `--resume`**, and hooks get the settings in their environment without the password hashes
+  (`_run_hook`): a config file has no `export` in it.
 - **Esc on a question goes back** (exit code over 1), it is never "no": on the encryption screen it left the disk
   unencrypted. The plain question without gum follows the same rule, Enter is the default there, and no terminal is no consent.
 - **os-prober mount/unmount cycle**: For accurate GRUB dual-boot detection, other OS partitions must be mounted before `grub-mkconfig`. The installer mounts detected OS partitions read-only in `/mnt/osprober-*`, runs grub-mkconfig, then unmounts them. Missing this step causes os-prober to miss Windows/Linux entries.

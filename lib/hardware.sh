@@ -458,11 +458,13 @@ detect_bluetooth() {
 # detect_fingerprint — Detect fingerprint readers via USB vendor IDs
 detect_fingerprint() {
     FINGERPRINT_DETECTED=0
-    if ! command -v lsusb &>/dev/null; then
-        export FINGERPRINT_DETECTED; return 0
-    fi
-    local lsusb_out
-    lsusb_out=$(lsusb 2>/dev/null) || true
+    # "vendor:product name" of every device, from the kernel: lsusb may be missing on the live
+    # medium, and then no reader was ever found
+    local lsusb_out="" dev
+    for dev in "${SYSFS_ROOT:-/sys}"/bus/usb/devices/*/idVendor; do
+        [[ -r "${dev}" ]] || continue
+        lsusb_out+="$(cat "${dev}" 2>/dev/null): $(cat "${dev%/*}/manufacturer" "${dev%/*}/product" 2>/dev/null | paste -sd' ' - || true)"$'\n'
+    done
     # 06cb=Synaptics, 27c6=Goodix, 147e=AuthenTec, 138a=Validity
     if echo "${lsusb_out}" | grep -qiE '06cb:|27c6:|147e:|138a:'; then
         FINGERPRINT_DETECTED=1
@@ -813,10 +815,12 @@ _os_releases() {
 # _os_releases stops at four directories, and a subvolume can be anywhere. Asked only when
 # that has found nothing: snapshots are subvolumes too, and their systems are old copies.
 _os_releases_in_subvolumes() {
-    local path
+    local path list
+    # Not read is not the same as empty
+    list=$(btrfs subvolume list "$1" 2>/dev/null) || return 1
     while IFS= read -r path; do
         if [[ -n "${path}" && ( -e "$1/${path}/etc/os-release" || -L "$1/${path}/etc/os-release" ) ]]; then echo "./${path}/etc/os-release"; fi
-    done < <(btrfs subvolume list "$1" 2>/dev/null | sed -n 's/^ID [0-9]* gen [0-9]* top level [0-9]* path //p')
+    done < <(sed -n 's/^ID [0-9]* gen [0-9]* top level [0-9]* path //p' <<< "${list}")
 }
 
 # _os_name <directory> <file> — PRETTY_NAME from the os-release found there, or nothing
@@ -865,7 +869,7 @@ _detect_linux_on_partition() {
 
     names="${DETECTED_OSES[${part}]:-}"    # from the first look at a btrfs
     files=$(_os_releases "${tmp_mount}" "${depth}") || unclear=1
-    if [[ -z "${files}" && "${option}" == "subvolid=5" ]]; then files=$(_os_releases_in_subvolumes "${tmp_mount}"); fi
+    if [[ -z "${files}" && "${option}" == "subvolid=5" ]]; then files=$(_os_releases_in_subvolumes "${tmp_mount}") || unclear=1; fi
     while IFS= read -r file; do
         [[ -n "${file}" ]] || continue
         name=$(_os_name "${tmp_mount}" "${file}")

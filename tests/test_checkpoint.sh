@@ -42,11 +42,13 @@ _esp_sync() {
     (
         w=$(mktemp -d); MOUNTPOINT="${w}/mnt" CHECKPOINT_DIR="${w}/cp" SKIPPED_LOG="${w}/skipped"; mkdir -p "${MOUNTPOINT}/boot/efi"
         said="$1"; sync() { if [[ "${*: -1}" == "${MOUNTPOINT}/boot/efi" && -n "${said}" ]]; then echo "${said}" >&2; return 1; fi; }
-        out=$(checkpoint_set bootloader 2>&1)
-        echo "$(grep -c 'could not be written' <<< "${out}" || true) $(grep -c 'phase bootloader' "${SKIPPED_LOG}" 2>/dev/null || true) $(command ls "${CHECKPOINT_DIR}")"; rm -rf "${w}"
+        stop=""; out=$(checkpoint_set bootloader 2>&1) || stop="STOP "
+        echo "${stop}$(grep -c 'could not be written' <<< "${out}" || true) $(grep -c . "${SKIPPED_LOG}" 2>/dev/null || true) $(command ls "${CHECKPOINT_DIR}")"; rm -rf "${w}"
     )
 }
-assert_eq "an error of the device: said at once and at the end, and --resume repeats the phase" "1 1 " "$(_esp_sync "sync: error syncing '/boot/efi': Input/output error")"
+# Going on ended with a system that does not start and with `finalize`, after which --resume refuses
+assert_eq "an error of the device: the run stops there, and --resume repeats the phase" "STOP 1  " "$(_esp_sync "sync: error syncing '/boot/efi': Input/output error")"
+assert_eq "…as musl says it" "STOP 1  " "$(_esp_sync "sync: syncfs: I/O error")"
 assert_eq "a sync that knows no -f is no error" "0  bootloader" "$(_esp_sync "sync: unrecognized option: f")"
 assert_eq "nothing wrong: nothing said" "0  bootloader" "$(_esp_sync "")"
 
