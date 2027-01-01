@@ -9,6 +9,8 @@ declare -ga DISK_STDIN=()
 # Parallel to DISK_STDIN: 1 marks a payload that must never be logged or
 # placed on a command line (LUKS passphrase).
 declare -ga DISK_SECRET=()
+# Set for an action nothing later counts on: when it fails, the user may skip it
+declare -ga DISK_OPTIONAL=()
 
 # --- Phase 1: Planning ---
 
@@ -22,6 +24,7 @@ disk_plan_reset() {
     DISK_ACTIONS=()
     DISK_STDIN=()
     DISK_SECRET=()
+    DISK_OPTIONAL=()
     _DUALBOOT_RESOLVE_ROOT=0
     _DUALBOOT_PARTS_BEFORE=""
 }
@@ -254,8 +257,10 @@ _plan_luks_setup() {
     # for the passphrase once (GRUB) instead of twice (GRUB + initramfs).
     disk_plan_add_secret_stdin "Add initramfs keyfile to the LUKS container" \
         "${passphrase}" \
-        bash -c 'umask 077 && rm -f "$2" && dd if=/dev/urandom of="$2" bs=512 count=8 status=none && chmod 000 "$2" && cryptsetup luksAddKey --key-file - "$1" "$2"' \
+        bash -c 'umask 077 && rm -f "$2" && dd if=/dev/urandom of="$2" bs=512 count=8 status=none && chmod 000 "$2" && cryptsetup luksAddKey --key-file - "$1" "$2" || { rm -f "$2"; exit 1; }' \
         -- "${part}" "${LUKS_KEYFILE_STAGE:-/tmp/void-installer-luks.key}"
+    # Without the file lib/luks.sh sets up a system that asks twice
+    DISK_OPTIONAL[${#DISK_ACTIONS[@]}-1]=1
 }
 
 # luks_open_for_resume — Open the LUKS container outside the planning path.
@@ -1204,19 +1209,21 @@ disk_execute_plan() {
             fi
         fi
 
-        # Every action of the plan counts on the one before it, so none can be skipped
+        # An action counts on the ones before it, so what failed cannot be skipped
+        local needed=1
+        if [[ "${DISK_OPTIONAL[$i]:-0}" == "1" ]]; then needed=0; fi
         if [[ -n "${stdin_data}" ]]; then
             if [[ "${DISK_SECRET[$i]:-0}" == "1" ]]; then
                 # Secret payload (LUKS passphrase): goes through the
                 # environment, never the command line — `ps` shows argv to
                 # every user, /proc/PID/environ only to root.
                 _VOID_SECRET_STDIN="${stdin_data}" \
-                    TRY_NO_CONTINUE=1 try "${desc}" bash -c 'printf "%s" "${_VOID_SECRET_STDIN}" | '"${cmd}"
+                    TRY_NO_CONTINUE="${needed}" try "${desc}" bash -c 'printf "%s" "${_VOID_SECRET_STDIN}" | '"${cmd}"
             else
-                TRY_NO_CONTINUE=1 try "${desc}" bash -c "printf '%s' $(printf '%q' "${stdin_data}") | ${cmd}"
+                TRY_NO_CONTINUE="${needed}" try "${desc}" bash -c "printf '%s' $(printf '%q' "${stdin_data}") | ${cmd}"
             fi
         else
-            TRY_NO_CONTINUE=1 try "${desc}" bash -c "${cmd}"
+            TRY_NO_CONTINUE="${needed}" try "${desc}" bash -c "${cmd}"
         fi
 
         # The race is HERE, not after the loop. sfdisk writes the table and the

@@ -61,6 +61,7 @@ for _cmd in mkfs.ext4 mkfs.btrfs mkfs.xfs mkfs.vfat mkswap cryptsetup partprobe 
     printf '#!/bin/sh\necho "%s $*" >> "%s"\n' "${_cmd}" "${DONE}" > "${STUBS}/${_cmd}"
 done
 printf '[ -z "$RESIZE_FAILS" ] || exit 1\n' >> "${STUBS}/resize2fs"
+printf 'case "$ADDKEY_FAILS $*" in "1 luksAddKey"*) exit 1 ;; esac\n' >> "${STUBS}/cryptsetup"
 printf 'exit "${E2FSCK_SAYS:-0}"\n' >> "${STUBS}/e2fsck"
 # Smaller after resize2fs, unless a scenario says that it did less than it was asked for
 printf '#!/bin/sh\necho "Block count:              ${EXT4_BLOCKS:-7680000}"\necho "Block size:               4096"\n' > "${STUBS}/dumpe2fs"
@@ -653,6 +654,15 @@ _out=$( _failing )
 assert_eq "nothing is formatted, the run ends" "ABORTED" "${_out}"
 assert_eq "the table is as it was" "${_before}" "$(_sizes)"
 assert_eq "the menu has no such choice, and asks again" "2 0" "$(wc -l < "${TEST_TMPDIR}/menu") $(grep -c 'continue' "${TEST_TMPDIR}/menu" || true)"
+# The key in the initramfs saves one question for the passphrase, nothing counts on it
+_no_key() {
+    MENU="${TEST_TMPDIR}/menu"; : > "${MENU}"
+    dialog_menu() { shift; printf '%s ' "$@" >> "${MENU}"; echo >> "${MENU}"; if [[ $(wc -l < "${MENU}") -lt 2 ]]; then echo continue; else echo abort; fi; }
+    DIALOG_CMD=true NON_INTERACTIVE=0 LUKS=1; export ADDKEY_FAILS=1
+    _run dense
+}
+assert_eq "a step nothing counts on can be skipped" "yes 1 1" \
+    "$([[ "$(_no_key)" == *"ROOT=/dev/mapper/test-container LUKS=dysk3" ]] && echo yes || echo no) $(wc -l < "${TEST_TMPDIR}/menu") $(grep -c continue "${TEST_TMPDIR}/menu" || true)"
 # A program that ends with 0 and has done less than it was asked for is believed by nobody
 _disk full
 assert_eq "ext4 is still too big: stops" "ABORTED" "$(export EXT4_BLOCKS=9000000 NON_INTERACTIVE=1; _run full)"
