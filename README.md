@@ -338,7 +338,7 @@ Gdy instalacja obok innego systemu przerwie się po utworzeniu partycji, ponowny
 
 **Inne systemy wyłącz normalnie, nie usypiaj na dysk, zanim uruchomisz nośnik.** Już sam start nośnika live Voida kasuje sesję zapisaną przez hibernację, na każdym dysku (dopisz `noresume` w menu startowym, jeśli musisz). Zainstalowany system już tego nie robi: szuka sesji tylko na partycji wymiany, której sam używa, a bez niej nigdzie. Partycji wymiany dzielonej z innym systemem to nie dotyczy: ten drugi nie może się na nią uśpić.
 
-Gdy brakuje miejsca na dysku, installer oferuje **shrink wizard** — zmniejszenie istniejącej partycji (NTFS/ext4/btrfs) z marginesem bezpieczeństwa 1 GiB.
+Gdy brakuje miejsca na dysku, installer oferuje **shrink wizard** — zmniejszenie istniejącej partycji (NTFS/ext4/btrfs) z marginesem bezpieczeństwa 1 GiB. **Przed zmniejszaniem zrób kopię danych.** Zmniejszanie przenosi pliki, a przerwane w trakcie (brak prądu) może je uszkodzić, przede wszystkim na NTFS. Windowsa bezpieczniej zmniejszyć w nim samym (Zarządzanie dyskami) i dać instalatorowi wolne miejsce; partycji z BitLockerem inaczej się nie da.
 
 ## Hibernacja (uśpienie na dysk)
 
