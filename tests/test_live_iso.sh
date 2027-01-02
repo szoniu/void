@@ -74,6 +74,16 @@ _live_run 1
 assert_eq "błąd xbps nie jest połykany" "nonzero" \
     "$([[ "${LIVE_RC}" -ne 0 ]] && echo nonzero || echo zero)"
 
+# --install z plikiem: program do zmniejszenia partycji też trzeba mieć, zanim ruszy plan dysku
+export SHRINK_PARTITION=/dev/vda2 SHRINK_PARTITION_FSTYPE=ntfs
+_live_run 0 curl xz
+assert_eq "do zmniejszenia jest NTFS: ntfs-3g" "-Syu xbps|-Sy ntfs-3g" "${LIVE_CALLS}"
+_live_run 0 curl xz ntfsresize
+assert_eq "…program już jest: nic" "" "${LIVE_CALLS}"
+SHRINK_PARTITION_FSTYPE=btrfs; _live_run 0 curl xz
+assert_eq "…btrfs" "-Syu xbps|-Sy btrfs-progs" "${LIVE_CALLS}"
+unset SHRINK_PARTITION SHRINK_PARTITION_FSTYPE
+
 assert_eq "preflight woła ensure_live_tools" "1" \
     "$(sed -n '/^preflight_checks()/,/^}/p' "${SCRIPT_DIR}/install.sh" | grep -c '^ *ensure_live_tools$')"
 

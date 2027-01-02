@@ -32,6 +32,31 @@ xbps_configure_nonfree() {
     einfo "Nonfree repository enabled"
 }
 
+# shrink_tool <filesystem> — The program that makes such a filesystem smaller, and its package
+shrink_tool() {
+    case "$1" in
+        ntfs)  echo "ntfsresize ntfs-3g" ;;
+        ext4)  echo "resize2fs e2fsprogs" ;;
+        btrfs) echo "btrfs btrfs-progs" ;;
+    esac
+}
+
+# get_shrink_tool <filesystem> — Is that program here? If not, install it; 1 when that fails.
+# For the wizard, so without the menu of try: no network there only means a shorter list. Tried once
+# for every filesystem (_NO_SHRINK_TOOL): a Windows has several NTFS partitions.
+_NO_SHRINK_TOOL=""
+get_shrink_tool() {
+    local tool package
+    read -r tool package <<< "$(shrink_tool "$1")"
+    if command -v "${tool}" &>/dev/null; then return 0; fi
+    if [[ "${DRY_RUN:-0}" == "1" || " ${_NO_SHRINK_TOOL} " == *" $1 "* ]]; then return 1; fi
+    dialog_infobox "Shrink a Partition" "Installing ${package}, which the live medium does not have..." || true
+    { xbps-install -Syu xbps && xbps-install -Sy "${package}"; } < /dev/null >> "${LOG_FILE}" 2>&1 || true
+    if command -v "${tool}" &>/dev/null; then return 0; fi
+    _NO_SHRINK_TOOL+=" $1"
+    return 1
+}
+
 # ensure_live_tools — Narzędzia instalatora na live medium (proces zewnętrzny)
 #
 # Live ISO z 02.02.2025 ma xbps starszy niż repo i odmawia KAŻDEJ instalacji
@@ -42,6 +67,12 @@ ensure_live_tools() {
     for tool in curl xz; do
         command -v "${tool}" &>/dev/null || missing+=("${tool}")
     done
+    # Zmniejszanie z pliku ustawień; kreator dobiera program sam (get_shrink_tool)
+    if [[ -n "${SHRINK_PARTITION:-}" ]]; then
+        local package
+        read -r tool package <<< "$(shrink_tool "${SHRINK_PARTITION_FSTYPE:-}")"
+        if [[ -n "${tool}" ]] && ! command -v "${tool}" &>/dev/null; then missing+=("${package}"); fi
+    fi
     (( ${#missing[@]} > 0 )) || return 0
 
     try "Updating xbps on the live medium" xbps-install -Syu xbps

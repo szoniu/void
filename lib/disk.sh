@@ -518,17 +518,20 @@ size=$(( (size + 1048575) / 1048576 ))
 
     case "${fstype}" in
         ntfs)
+            # In bytes: M is a million here. 1 MiB less than the partition, which has a copy of the
+            # boot sector behind the filesystem.
+            local ntfs_size=$(( (new_size - 1) * 1048576 ))
             # Dry-run first: ntfsresize --no-action validates the target size
             # against the actual NTFS layout and fails harmlessly if it would
             # truncate data, before the destructive resize runs.
             disk_plan_add "Validate NTFS shrink on ${part} (dry-run)" \
-                ntfsresize --no-action --force --size "${new_size}M" "${part}"
+                ntfsresize --no-action --force --size "${ntfs_size}" "${part}"
             # shellcheck disable=SC2016
             disk_plan_add "Shrink NTFS filesystem on ${part}" \
-                bash -c 'set -eu; part="$1" new="$2"
-ntfsresize --force --size "${new}M" "${part}"
+                bash -c 'set -eu; part="$1" new=$(( $2 - 1 ))
+ntfsresize --force --size "$3" "${part}"
 size=$(LC_ALL=C ntfsresize --info --force --no-action "${part}" 2>/dev/null | sed -n "s/.*urrent volume size: *\([0-9]*\) bytes.*/\1/p" | head -1)
-'"${read_back}" _ "${part}" "${new_size}"
+'"${read_back}" _ "${part}" "${new_size}" "${ntfs_size}"
             ;;
         ext4)
             # 1 means "errors corrected", as after a power cut in the middle of this, and 2
@@ -888,18 +891,21 @@ wait_for_block_device() {
 _kernel_sees_table() {
     local sys="${SYSFS_BLOCK:-/sys/class/block}" dump part start size k_start k_size line
     local factor=1 seen=0 re='^(/[^ ]+) *: *start= *([0-9]+), *size= *([0-9]+)'
-    dump=$(sfdisk --dump "${TARGET_DISK}" 2>/dev/null) || return 1
+    dump=$(sfdisk --dump "$(readlink -f "${TARGET_DISK}")" 2>/dev/null) || return 1    # the kernel knows no links
 
     while IFS= read -r line; do
         # sysfs counts in 512-byte units, sfdisk in sectors of the disk
         if [[ "${line}" =~ ^sector-size:\ *([0-9]+) ]]; then factor=$(( BASH_REMATCH[1] / 512 )); fi
-        # MBR extended partition: the kernel shows only its first sectors
-        if [[ "${line}" =~ type=\ *0?(5|f|85)(,|$) ]]; then continue; fi
         [[ "${line}" =~ ${re} ]] || continue
         part="${BASH_REMATCH[1]##*/}" start="${BASH_REMATCH[2]}" size="${BASH_REMATCH[3]}"
         seen=1
         read -r k_start 2>/dev/null < "${sys}/${part}/start" || return 1
         read -r k_size 2>/dev/null < "${sys}/${part}/size" || return 1
+        # MBR extended partition: the kernel shows only its first sectors. Nothing in it can be shrunk.
+        if [[ "${line}" =~ type=\ *0?(5|f|F|85)(,|$) ]]; then
+            [[ "/dev/${part}" != "$(readlink -f "${SHRINK_PARTITION:-/}")" ]] || return 1
+            k_size=$(( size * factor ))
+        fi
         [[ "${k_start}" -eq $(( start * factor )) && "${k_size}" -eq $(( size * factor )) ]] || return 1
     done <<< "${dump}"
     [[ ${seen} -eq 1 ]]
@@ -1168,15 +1174,16 @@ disk_execute_plan() {
         esac
     fi
 
-    # Clean up any leftover mounts from previous installation attempts
-    cleanup_target_disk
-    _refuse_busy_mapping
-
     # The filesystem is found under the name the kernel has for it, the entry to cut by its number
     # in the table on the disk. After a change made while the disk was in use these can be two places.
+    # Before anything is unmounted.
     if [[ "${DRY_RUN:-0}" != "1" && "${PARTITION_SCHEME:-auto}" == "dual-boot" && -n "${SHRINK_PARTITION:-}" ]] && ! _kernel_sees_table; then
         die "The kernel still uses an older partition table of ${TARGET_DISK} than the one on the disk, so ${SHRINK_PARTITION} may be another place. Nothing has been changed. Reboot the live medium and start again."
     fi
+
+    # Clean up any leftover mounts from previous installation attempts
+    cleanup_target_disk
+    _refuse_busy_mapping
 
     disk_plan_show
 
@@ -1282,6 +1289,9 @@ disk_execute_plan() {
             export BITLOCKER_DETECTED BITLOCKER_PARTITIONS
         fi
     fi
+
+    # mount asks udev what is on a partition (util-linux 2.42), and right after mkfs udev does not know
+    if [[ "${DRY_RUN:-0}" != "1" ]]; then udevadm settle --timeout=10 >/dev/null 2>&1 || true; fi
 
     einfo "All disk operations completed"
 }

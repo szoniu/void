@@ -66,6 +66,12 @@ printf 'exit "${E2FSCK_SAYS:-0}"\n' >> "${STUBS}/e2fsck"
 printf '[ -z "$MKFS_FAILS" ] || exit 1\n' >> "${STUBS}/mkfs.ext4"
 # Smaller after resize2fs, unless a scenario says that it did less than it was asked for
 printf '#!/bin/sh\necho "Block count:              ${EXT4_BLOCKS:-7680000}"\necho "Block size:               4096"\n' > "${STUBS}/dumpe2fs"
+cat > "${STUBS}/ntfsresize" <<STUB
+#!/bin/sh
+echo "ntfsresize \$*" >> "${DONE}"
+case "\$*" in *--info*) echo "Current volume size: \${NTFS_BYTES:-30000000000} bytes (30000 MB)" ;; esac
+STUB
+chmod +x "${STUBS}/ntfsresize"
 # A btrfs on two disks, this partition being the second device of it
 cat > "${STUBS}/btrfs" <<STUB
 #!/bin/sh
@@ -109,7 +115,7 @@ sed 's|^\[\[ -z.*|[[ -z "\${KERNEL_BUSY:-}" ]] \|\| exit 1|' "${STUBS}/partprobe
 sed -i 's|^\[\[ -z.*|[[ -z "\${KERNEL_BUSY:-}\${ESP_MOUNTED:-}" ]] \|\| exit 1|' "${STUBS}/partprobe"
 printf '#!/bin/sh\n[ "$1" = --getss ] && { echo 512; exit 0; }\ncase "$1" in --getro) echo 0; exit 0 ;; --setro|--setrw) exit 0 ;; esac\n[ -z "${KERNEL_BUSY:-}${ESP_MOUNTED:-}" ] || { echo "blockdev: ioctl error on BLKRRPART: Device or resource busy" >&2; exit 1; }\n' > "${STUBS}/blockdev"
 chmod +x "${STUBS}"/*
-cleanup_target_disk() { :; }
+cleanup_target_disk() { : > "${TEST_TMPDIR}/let-go"; }
 wait_for_block_device() { return 0; }
 sleep() { :; }
 disk_get_partition_used_mib() { echo 1000; }
@@ -177,7 +183,7 @@ _layout() {
 # _run <layout> — real plan and real execution in a subshell. Prints what was
 # formatted (paths relative to the image), then the final ROOT_PARTITION.
 _run() {
-    : > "${DONE}"
+    : > "${DONE}"; rm -f "${TEST_TMPDIR}/let-go"
     (
         _disk "$1"
         if [[ -n "${KERNEL_STALE:-}" ]]; then echo 4096 > "${SYSFS_BLOCK}/dysk3/start"; fi
@@ -670,6 +676,22 @@ assert_eq "a step nothing counts on can be skipped" "yes 1 1" \
 assert_eq "the kernel has an older table: stops" "ABORTED" "$(export KERNEL_STALE=1; _run full)"
 assert_eq "nothing was run" "0" "$(grep -cE '^(resize2fs|e2fsck)' "${DONE}" || true)"
 assert_eq "the table is as it was, and it says why" "${_before} 1" "$(_sizes) $(grep -c "older partition table.*Nothing has been changed" "${TEST_TMPDIR}/out" || true)"
+assert_eq "…before anything on it has been unmounted" "no" "$([[ -e "${TEST_TMPDIR}/let-go" ]] && echo yes || echo no)"
+# _extended <start of partition 2 in the kernel> <partition to shrink> — an MS-DOS table, 2 is the extended one
+_extended() { (
+    SYSFS_BLOCK="${TEST_TMPDIR}/ext"; rm -rf "${SYSFS_BLOCK}"; mkdir -p "${SYSFS_BLOCK}"/zz{1,2,5}
+    echo 2048 > "${SYSFS_BLOCK}/zz1/start"; echo 1000 > "${SYSFS_BLOCK}/zz1/size"; echo "$1" > "${SYSFS_BLOCK}/zz2/start"; echo 2 > "${SYSFS_BLOCK}/zz2/size"
+    echo 6144 > "${SYSFS_BLOCK}/zz5/start"; echo 2000 > "${SYSFS_BLOCK}/zz5/size"
+    sfdisk() { printf '/dev/%s\n' 'zz1 : start= 2048, size= 1000, type=83' 'zz2 : start= 4096, size= 9000, type=5' 'zz5 : start= 6144, size= 2000, type=83'; }
+    TARGET_DISK=/dev/zz SHRINK_PARTITION="/dev/$2"; if _kernel_sees_table; then echo same; else echo other; fi ); }
+assert_eq "an extended partition: its size in the kernel says nothing, its start does" "same other" "$(_extended 4096 zz5) $(_extended 8192 zz5)"
+assert_eq "…and it is never the one to shrink" "other" "$(_extended 4096 zz2)"
+assert_eq "…also under the name of a link" "other" "$(ln -sfn /dev/zz2 "${TEST_TMPDIR}/zz-part2"; _extended 4096 "..${TEST_TMPDIR}/zz-part2")"
+# Behind an NTFS there is a copy of its first sector, in the MiB that is kept for it
+assert_eq "NTFS is as big as the partition will be: stops, the table is as it was" "ABORTED ${_before}" "$(export SHRINK_FS=ntfs NTFS_BYTES=$(( 30000 * 1048576 )) NON_INTERACTIVE=1; _run full) $(_sizes)"
+# mount (util-linux 2.42) asks udev what is on a partition: right after mkfs it was "wrong fs type", 12 times out of 12
+_run dense >/dev/null
+assert_eq "udev is waited for after mkfs, before anything is mounted" "mkfs.ext4 udevadm" "$(grep -oE '^(mkfs\.ext4|udevadm settle)' "${DONE}" | cut -d' ' -f1 | tail -2 | paste -sd' ' -)"
 # Anything else may have been done by hand in the shell of the same menu
 _by_hand() {
     MENU="${TEST_TMPDIR}/menu"; : > "${MENU}"
@@ -689,6 +711,10 @@ assert_eq "the table is as it was" "${_before}" "$(_sizes)"
 _out=$(export SHRINK_FS=btrfs NON_INTERACTIVE=1; _run full)
 assert_eq "btrfs on two disks: the device that is in this partition" "btrfs 2:30000M" "$(grep '^btrfs' "${DONE}" || true)"
 assert_eq "and it goes on" "mkfs.ext4 dysk2|ROOT=dysk2 LUKS=" "${_out}"
+# An M of ntfsresize is a million bytes, so close to what is used the wizard said yes and it said no.
+# One MiB less than the partition, for the copy of the boot sector behind the filesystem.
+assert_eq "NTFS: a trial, the size, read back" "trial real info" "$( (export SHRINK_FS=ntfs NON_INTERACTIVE=1; _run full) >/dev/null; sed -n 's/^ntfsresize .*--info.*/info/p; s/^ntfsresize --no-action .*/trial/p; s/^ntfsresize --force --size.*/real/p' "${DONE}" | paste -sd' ' -)"
+assert_eq "both times the size in bytes, 1 MiB less than the partition" "--size 31456231424" "$(grep -o -- '--size [^ ]*' "${DONE}" | sort -u | paste -sd' ' -)"
 # After a power cut e2fsck finds something to mend, and its 1 means "mended"
 assert_eq "e2fsck has mended something: goes on" "mkfs.ext4 dysk2|ROOT=dysk2 LUKS=" "$(export E2FSCK_SAYS=1 NON_INTERACTIVE=1; _run full | sed "s|${TEST_TMPDIR}/||g")"
 assert_eq "e2fsck could not mend it: stops" "ABORTED" "$(export E2FSCK_SAYS=4 NON_INTERACTIVE=1; _run full)"

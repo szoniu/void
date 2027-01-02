@@ -98,6 +98,7 @@ Make sure you have a full backup before continuing." || true
     local -a shrink_items=()
     local -a shrink_parts=()
     local -a shrink_fstypes=()
+    local no_tool=""; _NO_SHRINK_TOOL=""
 
     while IFS= read -r line; do
         [[ -z "${line}" ]] && continue
@@ -124,12 +125,11 @@ Make sure you have a full backup before continuing." || true
 
         disk_can_shrink_fstype "${pfstype}" || continue
 
-        # Check resize tools available (skip if missing)
-        case "${pfstype}" in
-            ntfs) command -v ntfsresize >/dev/null 2>&1 || continue ;;
-            ext4) command -v resize2fs >/dev/null 2>&1 || continue ;;
-            btrfs) command -v btrfs >/dev/null 2>&1 || continue ;;
-        esac
+        # The live medium has no ntfsresize, and Windows is what usually is to be shrunk
+        if ! get_shrink_tool "${pfstype}"; then
+            no_tool+="\n  ${pdev} (${psize} ${pfstype}): $(shrink_tool "${pfstype}" | cut -d' ' -f2)"
+            continue
+        fi
 
         local desc="${psize} ${pfstype}"
         [[ -n "${plabel}" ]] && desc+=" \"${plabel}\""
@@ -144,6 +144,13 @@ Make sure you have a full backup before continuing." || true
         shrink_parts+=("${pdev}")
         shrink_fstypes+=("${pfstype}")
     done < <(lsblk -Pno NAME,SIZE,FSTYPE,LABEL "${disk}" 2>/dev/null | tail -n +2)
+
+    if [[ -n "${no_tool}" ]]; then
+        dialog_msgbox "Left Out" \
+            "These partitions could be shrunk, but a package for it is missing and could not be installed (see ${LOG_FILE}). Is there a network?\n${no_tool}" || true
+        # "No shrinkable partitions" right after that would be the opposite
+        if [[ ${#shrink_items[@]} -eq 0 ]]; then return "${TUI_BACK}"; fi
+    fi
 
     if [[ ${#shrink_items[@]} -eq 0 ]]; then
         # APFS/HFS+ deserve their own message: no Linux tool can resize an

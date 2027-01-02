@@ -55,7 +55,7 @@ readonly RESET='\033[0m'
 # else's disk could clear the screen above the "type ERASE" question (void#47).
 dialog_text() {
     printf '%s' "${1//\\n/$'\n'}" | LC_ALL=C tr -d '\001-\010\013-\037\177' | \
-        LC_ALL=C sed "s/$(printf '\302[\200-\237]')//g"
+        LC_ALL=C sed "s/$(printf '\302[\200-\237]')/?/g"    # taken out, its neighbours could make a new one
 }
 
 elog() {
