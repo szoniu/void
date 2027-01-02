@@ -244,6 +244,8 @@ gum() { printf '%s\n' "${@: -1}"; }
 out=$(_gum_style_box "T" "Will be erased:\n\n  x\x1b[2Jy $(printf 'a\\e[2J b\033[2J c\302\2332J') Łódź")
 assert_eq "no control characters" "0" "$(_ctrl "${out}")"
 assert_eq "no CSI in UTF-8 either" "0" "$(printf '%s' "${out}" | LC_ALL=C grep -c "$(printf '\302\233')" || true)"
+# Taken out, its neighbours make a new one: 302 [302 200] 233
+assert_eq "nor does one come together from what is left" "0" "$(_gum_style_box "T" $'x\302\302\200\233y' | LC_ALL=C grep -c $'\302[\200-\237]' || true)"
 assert_contains "the label is shown as text" 'x\x1b[2Jy' "${out}"
 assert_contains "\\n still breaks the line" $'erased:\n\n  x' "${out}"
 assert_contains "Polish letters stay" "Łódź" "${out}"

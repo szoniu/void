@@ -518,17 +518,20 @@ size=$(( (size + 1048575) / 1048576 ))
 
     case "${fstype}" in
         ntfs)
+            # In bytes: M is a million here. 1 MiB less than the partition, which has a copy of the
+            # boot sector behind the filesystem.
+            local ntfs_size=$(( (new_size - 1) * 1048576 ))
             # Dry-run first: ntfsresize --no-action validates the target size
             # against the actual NTFS layout and fails harmlessly if it would
             # truncate data, before the destructive resize runs.
             disk_plan_add "Validate NTFS shrink on ${part} (dry-run)" \
-                ntfsresize --no-action --force --size "${new_size}M" "${part}"
+                ntfsresize --no-action --force --size "${ntfs_size}" "${part}"
             # shellcheck disable=SC2016
             disk_plan_add "Shrink NTFS filesystem on ${part}" \
                 bash -c 'set -eu; part="$1" new="$2"
-ntfsresize --force --size "${new}M" "${part}"
+ntfsresize --force --size "$3" "${part}"
 size=$(LC_ALL=C ntfsresize --info --force --no-action "${part}" 2>/dev/null | sed -n "s/.*urrent volume size: *\([0-9]*\) bytes.*/\1/p" | head -1)
-'"${read_back}" _ "${part}" "${new_size}"
+'"${read_back}" _ "${part}" "${new_size}" "${ntfs_size}"
             ;;
         ext4)
             # 1 means "errors corrected", as after a power cut in the middle of this, and 2

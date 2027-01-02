@@ -66,6 +66,12 @@ printf 'exit "${E2FSCK_SAYS:-0}"\n' >> "${STUBS}/e2fsck"
 printf '[ -z "$MKFS_FAILS" ] || exit 1\n' >> "${STUBS}/mkfs.ext4"
 # Smaller after resize2fs, unless a scenario says that it did less than it was asked for
 printf '#!/bin/sh\necho "Block count:              ${EXT4_BLOCKS:-7680000}"\necho "Block size:               4096"\n' > "${STUBS}/dumpe2fs"
+cat > "${STUBS}/ntfsresize" <<STUB
+#!/bin/sh
+echo "ntfsresize \$*" >> "${DONE}"
+case "\$*" in *--info*) echo "Current volume size: 30000000000 bytes (30000 MB)" ;; esac
+STUB
+chmod +x "${STUBS}/ntfsresize"
 # A btrfs on two disks, this partition being the second device of it
 cat > "${STUBS}/btrfs" <<STUB
 #!/bin/sh
@@ -689,6 +695,10 @@ assert_eq "the table is as it was" "${_before}" "$(_sizes)"
 _out=$(export SHRINK_FS=btrfs NON_INTERACTIVE=1; _run full)
 assert_eq "btrfs on two disks: the device that is in this partition" "btrfs 2:30000M" "$(grep '^btrfs' "${DONE}" || true)"
 assert_eq "and it goes on" "mkfs.ext4 dysk2|ROOT=dysk2 LUKS=" "${_out}"
+# An M of ntfsresize is a million bytes, so close to what is used the wizard said yes and it said no.
+# One MiB less than the partition, for the copy of the boot sector behind the filesystem.
+assert_eq "NTFS: a trial, the size, read back" "trial real info" "$( (export SHRINK_FS=ntfs NON_INTERACTIVE=1; _run full) >/dev/null; sed -n 's/^ntfsresize .*--info.*/info/p; s/^ntfsresize --no-action .*/trial/p; s/^ntfsresize --force --size.*/real/p' "${DONE}" | paste -sd' ' -)"
+assert_eq "both times the size in bytes, 1 MiB less than the partition" "--size 31456231424" "$(grep -o -- '--size [^ ]*' "${DONE}" | sort -u | paste -sd' ' -)"
 # After a power cut e2fsck finds something to mend, and its 1 means "mended"
 assert_eq "e2fsck has mended something: goes on" "mkfs.ext4 dysk2|ROOT=dysk2 LUKS=" "$(export E2FSCK_SAYS=1 NON_INTERACTIVE=1; _run full | sed "s|${TEST_TMPDIR}/||g")"
 assert_eq "e2fsck could not mend it: stops" "ABORTED" "$(export E2FSCK_SAYS=4 NON_INTERACTIVE=1; _run full)"
