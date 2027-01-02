@@ -98,7 +98,7 @@ Make sure you have a full backup before continuing." || true
     local -a shrink_items=()
     local -a shrink_parts=()
     local -a shrink_fstypes=()
-    local no_tool=""
+    local no_tool=""; _NO_SHRINK_TOOL=""
 
     while IFS= read -r line; do
         [[ -z "${line}" ]] && continue
@@ -147,7 +147,9 @@ Make sure you have a full backup before continuing." || true
 
     if [[ -n "${no_tool}" ]]; then
         dialog_msgbox "Left Out" \
-            "These partitions could be shrunk, but a package for it is missing and could not be installed. Is there a network?\n${no_tool}" || true
+            "These partitions could be shrunk, but a package for it is missing and could not be installed (see ${LOG_FILE}). Is there a network?\n${no_tool}" || true
+        # "No shrinkable partitions" right after that would be the opposite
+        if [[ ${#shrink_items[@]} -eq 0 ]]; then return "${TUI_BACK}"; fi
     fi
 
     if [[ ${#shrink_items[@]} -eq 0 ]]; then

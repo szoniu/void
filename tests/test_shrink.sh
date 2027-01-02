@@ -332,10 +332,11 @@ _without() { (
     xbps-install() { echo "$*" >> "${D}/asked"; [[ "$1" != -Sy || "${CAN}" != 0 ]] || : > "${D}/there"; return "${CAN}"; }
     resize2fs() { :; }; dialog_infobox() { :; }; dialog_msgbox() { printf '%s\n' "$2" >> "${D}/said"; }; dialog_radiolist() { shift; printf '%s|' "$@" > "${D}/list"; return 1; }
     CAN="$1"; _shrink_wizard /dev/vda /dev/vda1 >/dev/null 2>&1 || true
-    echo "[$(cat "${D}/list")] [$(paste -sd, "${D}/asked")] $(grep -c 'vda2.*ntfs-3g' "${D}/said" || true)"; rm -rf "${D:?}" ) 2>/dev/null; }
-assert_eq "it is installed, and Windows is on the list" '[/dev/vda2|30G ntfs "Windows"|on|] [-Syu xbps,-Sy ntfs-3g] 0' "$(_without 0)"
-assert_eq "it cannot be (no network): said, with the name of the package" "[] [-Syu xbps] 1" "$(_without 1)"
-assert_eq "…also when there is something else to choose from" '[/dev/vda3|9G ext4|on|] [-Syu xbps] 1' "$(MORE='NAME="vda3" SIZE="9G" FSTYPE="ext4" LABEL=""' _without 1)"
+    echo "[$(cat "${D}/list")] [$(paste -sd, "${D}/asked")] $(grep -c 'vda2.*ntfs-3g' "${D}/said" || true) $(grep -c 'No shrinkable' "${D}/said" || true)"; rm -rf "${D:?}" ) 2>/dev/null; }
+assert_eq "it is installed, and Windows is on the list" '[/dev/vda2|30G ntfs "Windows"|on|] [-Syu xbps,-Sy ntfs-3g] 0 0' "$(_without 0)"
+assert_eq "it cannot be (no network): said, with the name of the package" "[] [-Syu xbps] 1 0" "$(_without 1)"
+assert_eq "three partitions of Windows: tried once" "[] [-Syu xbps] 1 0" "$(MORE=$'NAME="vda3" SIZE="1G" FSTYPE="ntfs" LABEL=""\nNAME="vda4" SIZE="1G" FSTYPE="ntfs" LABEL=""' _without 1)"
+assert_eq "…also when there is something else to choose from" '[/dev/vda3|9G ext4|on|] [-Syu xbps] 1 0' "$(MORE='NAME="vda3" SIZE="9G" FSTYPE="ext4" LABEL=""' _without 1)"
 
 echo "=== An open container is not a partition (void#47) ==="
 # lsblk lists it below the partition it is in, by its name alone. /dev/<name> is not there, so

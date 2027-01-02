@@ -42,15 +42,19 @@ shrink_tool() {
 }
 
 # get_shrink_tool <filesystem> — Is that program here? If not, install it; 1 when that fails.
-# For the wizard, so without the menu of try: no network there only means a shorter list.
+# For the wizard, so without the menu of try: no network there only means a shorter list. Tried once
+# for every filesystem (_NO_SHRINK_TOOL): a Windows has several NTFS partitions.
+_NO_SHRINK_TOOL=""
 get_shrink_tool() {
     local tool package
     read -r tool package <<< "$(shrink_tool "$1")"
     if command -v "${tool}" &>/dev/null; then return 0; fi
-    if [[ "${DRY_RUN:-0}" == "1" ]]; then return 1; fi
+    if [[ "${DRY_RUN:-0}" == "1" || " ${_NO_SHRINK_TOOL} " == *" $1 "* ]]; then return 1; fi
     dialog_infobox "Shrink a Partition" "Installing ${package}, which the live medium does not have..." || true
     { xbps-install -Syu xbps && xbps-install -Sy "${package}"; } < /dev/null >> "${LOG_FILE}" 2>&1 || true
-    command -v "${tool}" &>/dev/null
+    if command -v "${tool}" &>/dev/null; then return 0; fi
+    _NO_SHRINK_TOOL+=" $1"
+    return 1
 }
 
 # ensure_live_tools — Narzędzia instalatora na live medium (proces zewnętrzny)
