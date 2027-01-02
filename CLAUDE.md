@@ -714,6 +714,8 @@ Opt-in in `tui/extra_packages.sh` checklist (visible only when detected):
 When dual-boot selected and not enough free space, `_shrink_wizard()` in `tui/disk_select.sh` offers to shrink an existing partition:
 - Supported: NTFS (ntfsresize), ext4 (resize2fs), btrfs (btrfs filesystem resize)
 - Safety: 1 GiB margin, minimum VOID_MIN_SIZE_MIB (10 GiB)
+- Only a partition of the chosen disk (`_partition_number`): `vg-root2` and `/dev/md2` end in a digit too, and the entry cut off in the table would be that of partition 2
+- A failed action of the shrinking cannot be skipped (`DISK_CRITICAL`, `TRY_NO_CONTINUE=1` in `try`), others can, they may have been done by hand in the shell of the same menu; and the filesystem has to be named: cutting the entry in the table after a filesystem that did not shrink cuts off data. For the same reason its size is read back after every resize, and btrfs is told which device (`<devid>:<size>`): without a number it resizes its first one, which can be on another disk
 - Helpers in `lib/disk.sh`: `disk_get_free_space_mib()`, `disk_get_partition_size_mib()`, `disk_get_partition_used_mib()`, `disk_can_shrink_fstype()`, `disk_plan_shrink()`
 
 ### Config validation

@@ -320,6 +320,56 @@ assert_eq "the list to install on names the label as a label" \
     'list: /dev/vda2|8G ext4 "obcy"|/dev/vda3|9G "ntfs"|/dev/vda4|2G btrfs "my old data"|/dev/vda5|1G|' "$(grep '^list:' "${LABEL_OUT}" || true)"
 rm -f "${LABEL_OUT}"
 
+echo "=== An open container is not a partition (void#47) ==="
+# lsblk lists it below the partition it is in, by its name alone. /dev/<name> is not there, so
+# choosing it failed after the wizard. Under its real name it would be worse: the number of the
+# partition to shrink is taken from the end of the name, and vg-root2 is not partition 2.
+_lists() { (
+    source "${SCRIPT_DIR}/lib/hardware.sh"; source "${SCRIPT_DIR}/tui/disk_select.sh"; declare -gA DETECTED_OSES=(); _opaque_contents() { :; }
+    lsblk() {
+        local path=""; if [[ "$*" == *PATH* ]]; then path=yes; fi
+        _row() { printf 'NAME="%s" SIZE="%s" FSTYPE="%s" LABEL="%s"%s\n' "$2" "$3" "$4" "$5" "${path:+ PATH=\"$1\"}"; }
+        _row /dev/vda vda 40G "" ""; _row /dev/vda1 vda1 1G vfat ""; _row /dev/vda2 vda2 20G crypto_LUKS ""; _row /dev/mapper/vg-root2 vg-root2 20G ext4 dane; _row /dev/vda3 vda3 9G ext4 ""; _row /dev/md0 md0 9G ext4 ""
+    }
+    resize2fs() { :; }; dialog_msgbox() { :; }; OUT=$(mktemp); dialog_radiolist() { shift; printf '%s|' "$@" > "${OUT}"; return 1; }
+    _shrink_wizard /dev/vda /dev/vda1 >/dev/null 2>&1 || true; echo "shrink: $(cat "${OUT}")"; rm -f "${OUT}"
+    _get_partition_info_for_dialog /dev/vda /dev/vda1; echo "list: $(printf '%s|' "${part_items[@]}")" ) 2>/dev/null; }
+assert_eq "not offered for shrinking, nor is a RAID; the partition next to them is" "shrink: /dev/vda3|9G ext4|on|" "$(_lists | grep '^shrink:' || true)"
+assert_eq "nor to install on; a RAID, which is /dev/md0, is" "list: /dev/vda2|20G crypto_LUKS|/dev/vda3|9G ext4|/dev/md0|9G ext4|" "$(_lists | grep '^list:' || true)"
+# _shrink_number <partition> <disk> — What of the table would be changed, or "refused" and how much is planned
+_shrink_number() {
+    source "${SCRIPT_DIR}/lib/disk.sh" 2>/dev/null; DISK_ACTIONS=() DISK_STDIN=(); disk_get_partition_used_mib() { echo 100; }
+    SHRINK_PARTITION="$1" TARGET_DISK="$2" SHRINK_PARTITION_FSTYPE=ext4 SHRINK_NEW_SIZE_MIB=20000
+    if disk_plan_shrink >/dev/null 2>&1; then printf '%s\n' "${DISK_ACTIONS[@]}" | sed -n 's/.*sfdisk .*-N \([0-9]*\) .*/entry \1/p'; else echo "refused ${#DISK_ACTIONS[@]}"; fi
+}
+for _part in /dev/mapper/vg-root2 /dev/dm-2 /dev/md2 /dev/md/2 /dev/vdb2 /dev/vda /dev/vda0; do
+    assert_eq "${_part} written into the config by hand: refused, nothing planned" "refused 0" "$(_shrink_number "${_part}" /dev/vda)"
+done
+assert_eq "a partition of the disk: its own number" "entry 3" "$(_shrink_number /dev/vda3 /dev/vda)"
+assert_eq "the same where the disk ends in a digit" "entry 12" "$(_shrink_number /dev/nvme0n1p12 /dev/nvme0n1)"
+assert_eq "there another disk is not a partition" "refused 0" "$(_shrink_number /dev/nvme0n12 /dev/nvme0n1)"
+assert_eq "nor the array of a RAID on a partitioned array" "refused 0" "$(_shrink_number /dev/md1262 /dev/md126)"
+LINKS=$(mktemp -d); ln -s /dev/vda "${LINKS}/disk"; ln -s /dev/vda3 "${LINKS}/disk-part3"; ln -s /dev/md3 "${LINKS}/array-part3"
+assert_eq "named by a link (/dev/disk/by-id): what it leads to counts" "entry 3" "$(_shrink_number "${LINKS}/disk-part3" "${LINKS}/disk")"
+assert_eq "also when that is no partition" "refused 0" "$(_shrink_number "${LINKS}/array-part3" "${LINKS}/disk")"
+rm -f "${LINKS}/disk" "${LINKS}/disk-part3" "${LINKS}/array-part3"; rmdir "${LINKS}"
+
+echo "=== Why it is refused is said on the screen, not only in the log ==="
+# During the phases stderr is the log file and the screen is fd 4 (tui/progress.sh)
+_refused_on_screen() { (
+    source "${SCRIPT_DIR}/lib/disk.sh"; SCREEN=$(mktemp) LOG=$(mktemp)
+    whole_disk_of() { echo /dev/vda; }; _mbr_room() { echo any; }; disk_get_partition_used_mib() { echo 9000; }
+    TARGET_DISK=/dev/vda ESP_PARTITION=/dev/vda1 FILESYSTEM=ext4 ROOT_PARTITION="" LUKS_PARTITION="" CREATED_ROOT="" ROOT_SIZE_MIB="" LUKS_ENABLED=no DRY_RUN=0
+    SHRINK_PARTITION="$1" SHRINK_PARTITION_FSTYPE="$2" SHRINK_NEW_SIZE_MIB="$3" BITLOCKER_PARTITIONS="${4:-}"
+    set +e; ( set -e; exec 4>"${SCREEN}" 2>"${LOG}" >/dev/null; disk_plan_dualboot; echo "went on" >&4 ); rc=$?   # "|| rc=" would switch set -e off
+    echo "${rc} $(cat "${SCREEN}")"; rm -f "${SCREEN}" "${LOG}" ) 2>/dev/null; }
+for _case in "/dev/vda2||20000||filesystem" "/dev/vda2|xfs|20000||filesystem" "/dev/md2|ext4|20000||is not a partition of /dev/vda" "/dev/vda2|ext4|9500||used space 9000 MiB" "/dev/vda2|ntfs|20000|/dev/vda2|BitLocker"; do
+    IFS='|' read -r _p _f _s _b _why <<< "${_case}"
+    _said=$(_refused_on_screen "${_p}" "${_f}" "${_s}" "${_b}")
+    assert_eq "${_p} (${_why}): stops and says why" "1 yes yes" \
+        "${_said%% *} $([[ "${_said}" == *"${_why}"* ]] && echo yes || echo no) $([[ "${_said}" == *"othing has been changed"* ]] && echo yes || echo no)"
+done
+
 echo ""
 echo "=== Results ==="
 echo "Passed: ${PASS}"

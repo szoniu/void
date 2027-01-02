@@ -9,6 +9,8 @@ declare -ga DISK_STDIN=()
 # Parallel to DISK_STDIN: 1 marks a payload that must never be logged or
 # placed on a command line (LUKS passphrase).
 declare -ga DISK_SECRET=()
+# Set for an action that must not be skipped when it fails: the next one would cut off data
+declare -ga DISK_CRITICAL=()
 
 # --- Phase 1: Planning ---
 
@@ -22,6 +24,7 @@ disk_plan_reset() {
     DISK_ACTIONS=()
     DISK_STDIN=()
     DISK_SECRET=()
+    DISK_CRITICAL=()
     _DUALBOOT_RESOLVE_ROOT=0
     _DUALBOOT_PARTS_BEFORE=""
 }
@@ -254,7 +257,7 @@ _plan_luks_setup() {
     # for the passphrase once (GRUB) instead of twice (GRUB + initramfs).
     disk_plan_add_secret_stdin "Add initramfs keyfile to the LUKS container" \
         "${passphrase}" \
-        bash -c 'umask 077 && rm -f "$2" && dd if=/dev/urandom of="$2" bs=512 count=8 status=none && chmod 000 "$2" && cryptsetup luksAddKey --key-file - "$1" "$2"' \
+        bash -c 'umask 077 && rm -f "$2" && dd if=/dev/urandom of="$2" bs=512 count=8 status=none && chmod 000 "$2" && cryptsetup luksAddKey --key-file - "$1" "$2" || { rm -f "$2"; exit 1; }' \
         -- "${part}" "${LUKS_KEYFILE_STAGE:-/tmp/void-installer-luks.key}"
 }
 
@@ -448,20 +451,33 @@ disk_can_shrink_fstype() {
     esac
 }
 
+# _partition_number <device> <disk> — Its number in the partition table of this disk; 1 when it
+# is none of its partitions. An open container (vg-root2) and a RAID (/dev/md2) end in a digit
+# too, and lie on the disk as well.
+_partition_number() {
+    local part disk
+    part=$(readlink -f "$1" 2>/dev/null) || return 1
+    disk=$(readlink -f "$2" 2>/dev/null) || return 1
+    if [[ "${disk}" =~ [0-9]$ ]]; then disk+="p"; fi
+    [[ "${part}" == "${disk}"* && "${part#"${disk}"}" =~ ^[1-9][0-9]*$ ]] || return 1
+    echo "${part#"${disk}"}"
+}
+
 # disk_plan_shrink — Add shrink actions to DISK_ACTIONS[]
 # Requires: SHRINK_PARTITION, SHRINK_PARTITION_FSTYPE, SHRINK_NEW_SIZE_MIB
+# 1 when it must not be done, the reason in _SHRINK_REFUSED: during the phases an eerror goes
+# to the log only, and the run ended with "exited with code 1" and nothing else.
 disk_plan_shrink() {
     local part="${SHRINK_PARTITION}"
-    local fstype="${SHRINK_PARTITION_FSTYPE}"
+    local fstype="${SHRINK_PARTITION_FSTYPE:-}"
     local new_size="${SHRINK_NEW_SIZE_MIB}"
     local disk="${TARGET_DISK}"
+    local i first=${#DISK_ACTIONS[@]}
 
-    # Determine partition number from device path
+    # Anything else would resize the wrong entry of the table: that of the number its name ends in
     local part_num
-    part_num=$(echo "${part}" | sed 's/.*[^0-9]\([0-9]*\)$/\1/') || true
-
-    if [[ -z "${part_num}" ]]; then
-        eerror "Cannot determine partition number from ${part}"
+    if ! part_num=$(_partition_number "${part}" "${disk}"); then
+        _SHRINK_REFUSED="it is not a partition of ${disk}"
         return 1
     fi
 
@@ -473,8 +489,7 @@ disk_plan_shrink() {
     local _blp
     for _blp in ${BITLOCKER_PARTITIONS:-}; do
         if [[ "${part}" == "${_blp}" ]]; then
-            eerror "Refusing to shrink ${part}: BitLocker-encrypted volume"
-            eerror "No Linux tool can resize it — shrink it from Windows instead"
+            _SHRINK_REFUSED="it is a BitLocker-encrypted volume, which no Linux tool can resize. Shrink it from Windows instead"
             return 1
         fi
     done
@@ -488,12 +503,18 @@ disk_plan_shrink() {
     used_mib=$(disk_get_partition_used_mib "${part}" "${fstype}")
     if [[ "${used_mib}" =~ ^[0-9]+$ && "${used_mib}" -gt 0 ]] && \
        [[ "${new_size}" -lt $(( used_mib + margin )) ]]; then
-        eerror "Refusing to shrink ${part}: requested ${new_size} MiB is below"
-        eerror "used space ${used_mib} MiB + ${margin} MiB safety margin"
+        _SHRINK_REFUSED="the requested ${new_size} MiB is below the used space ${used_mib} MiB + ${margin} MiB safety margin"
         return 1
     fi
 
     einfo "Planning shrink: ${part} (${fstype}) -> ${new_size} MiB"
+
+    # The size is read back after every resize. The next action cuts the entry in the table, so
+    # a filesystem that is still bigger, whatever the program has said, would lose its end.
+    # shellcheck disable=SC2016  # expanded by the bash that runs the action
+    local read_back='[ -n "${size}" ] && [ "${size}" -gt 0 ] || { echo "cannot read back the size of ${part}" >&2; exit 1; }
+size=$(( (size + 1048575) / 1048576 ))
+[ "${size}" -le "${new}" ] || { echo "${part} still has ${size} MiB, not ${new} MiB" >&2; exit 1; }'
 
     case "${fstype}" in
         ntfs)
@@ -502,19 +523,52 @@ disk_plan_shrink() {
             # truncate data, before the destructive resize runs.
             disk_plan_add "Validate NTFS shrink on ${part} (dry-run)" \
                 ntfsresize --no-action --force --size "${new_size}M" "${part}"
+            # shellcheck disable=SC2016
             disk_plan_add "Shrink NTFS filesystem on ${part}" \
-                ntfsresize --force --size "${new_size}M" "${part}"
+                bash -c 'set -eu; part="$1" new="$2"
+ntfsresize --force --size "${new}M" "${part}"
+size=$(LC_ALL=C ntfsresize --info --force --no-action "${part}" 2>/dev/null | sed -n "s/.*urrent volume size: *\([0-9]*\) bytes.*/\1/p" | head -1)
+'"${read_back}" _ "${part}" "${new_size}"
             ;;
         ext4)
+            # 1 means "errors corrected", as after a power cut in the middle of this, and 2
+            # that besides a reboot is advised, which is for a mounted one
+            # shellcheck disable=SC2016
             disk_plan_add "Check ext4 filesystem on ${part}" \
-                e2fsck -f -y "${part}"
+                bash -c 'rc=0; e2fsck -f -y "$1" || rc=$?; [ "${rc}" -le 2 ]' _ "${part}"
+            # shellcheck disable=SC2016
             disk_plan_add "Shrink ext4 filesystem on ${part}" \
-                resize2fs "${part}" "${new_size}M"
+                bash -c 'set -eu; part="$1" new="$2"
+resize2fs "${part}" "${new}M"
+count=$(LC_ALL=C dumpe2fs -h "${part}" 2>/dev/null | sed -n "s/^Block count: *\([0-9]*\).*/\1/p" | head -1)
+block=$(LC_ALL=C dumpe2fs -h "${part}" 2>/dev/null | sed -n "s/^Block size: *\([0-9]*\).*/\1/p" | head -1)
+size=$(( ${count:-0} * ${block:-0} ))
+'"${read_back}" _ "${part}" "${new_size}"
             ;;
         btrfs)
+            # A size alone is for the first device of a btrfs, and on two disks that can be the
+            # other one: its end would be freed and the end of this partition cut off.
+            # shellcheck disable=SC2016
             disk_plan_add "Shrink btrfs filesystem on ${part}" \
-                bash -c 'tmp=$(mktemp -d /tmp/void-shrink-XXXXXX) && mount "$1" "${tmp}" && { btrfs filesystem resize "$2M" "${tmp}"; rc=$?; umount "${tmp}"; rmdir "${tmp}"; exit "${rc}"; }' \
-                _ "${part}" "${new_size}"
+                bash -c 'set -eu; part=$(readlink -f "$1") new="$2"
+tmp=$(mktemp -d /tmp/void-shrink-XXXXXX)
+mount "${part}" "${tmp}" || { rmdir "${tmp}"; exit 1; }
+device() { LC_ALL=C btrfs filesystem show --raw "${tmp}" 2>/dev/null | sed -n "s|^[[:space:]]*devid[[:space:]]*\([0-9]*\)[[:space:]]*size[[:space:]]*\([0-9]*\).*path ${part}\$|\\$1|p" | head -1; }
+id=$(device 1); rc=1; size=""
+if [ -n "${id}" ]; then
+    rc=0; btrfs filesystem resize "${id}:${new}M" "${tmp}" || rc=$?
+    size=$(device 2)
+else
+    echo "btrfs does not say which of its devices ${part} is" >&2
+fi
+umount "${tmp}"; rmdir "${tmp}"
+[ "${rc}" -eq 0 ] || exit "${rc}"
+'"${read_back}" _ "${part}" "${new_size}"
+            ;;
+        *)
+            # Its entry in the table would be cut, and what is in it would not be smaller
+            _SHRINK_REFUSED="the filesystem to shrink has to be ntfs, ext4 or btrfs, not '${fstype}'"
+            return 1
             ;;
     esac
 
@@ -522,6 +576,7 @@ disk_plan_shrink() {
     disk_plan_add_stdin "Resize partition table entry ${part_num} on ${disk}" \
         ",${new_size}MiB"$'\n' \
         sfdisk --force --no-reread -N "${part_num}" "${disk}"
+    for (( i = first; i < ${#DISK_ACTIONS[@]}; i++ )); do DISK_CRITICAL[i]=1; done
 
     # Re-reading the table is not planned here: disk_execute_plan does it after
     # every sfdisk and checks the result.
@@ -618,7 +673,7 @@ disk_plan_dualboot() {
 
     # Shrink existing partition first if requested
     if [[ -n "${SHRINK_PARTITION:-}" ]]; then
-        disk_plan_shrink
+        disk_plan_shrink || die "Refusing to shrink ${SHRINK_PARTITION}: ${_SHRINK_REFUSED}. Nothing has been changed"
     fi
 
     # ESP is reused, never formatted
@@ -1117,6 +1172,12 @@ disk_execute_plan() {
     cleanup_target_disk
     _refuse_busy_mapping
 
+    # The filesystem is found under the name the kernel has for it, the entry to cut by its number
+    # in the table on the disk. After a change made while the disk was in use these can be two places.
+    if [[ "${DRY_RUN:-0}" != "1" && "${PARTITION_SCHEME:-auto}" == "dual-boot" && -n "${SHRINK_PARTITION:-}" ]] && ! _kernel_sees_table; then
+        die "The kernel still uses an older partition table of ${TARGET_DISK} than the one on the disk, so ${SHRINK_PARTITION} may be another place. Nothing has been changed. Reboot the live medium and start again."
+    fi
+
     disk_plan_show
 
     local i
@@ -1154,18 +1215,19 @@ disk_execute_plan() {
             fi
         fi
 
+        local critical="${DISK_CRITICAL[$i]:-0}"
         if [[ -n "${stdin_data}" ]]; then
             if [[ "${DISK_SECRET[$i]:-0}" == "1" ]]; then
                 # Secret payload (LUKS passphrase): goes through the
                 # environment, never the command line — `ps` shows argv to
                 # every user, /proc/PID/environ only to root.
                 _VOID_SECRET_STDIN="${stdin_data}" \
-                    try "${desc}" bash -c 'printf "%s" "${_VOID_SECRET_STDIN}" | '"${cmd}"
+                    TRY_NO_CONTINUE="${critical}" try "${desc}" bash -c 'printf "%s" "${_VOID_SECRET_STDIN}" | '"${cmd}"
             else
-                try "${desc}" bash -c "printf '%s' $(printf '%q' "${stdin_data}") | ${cmd}"
+                TRY_NO_CONTINUE="${critical}" try "${desc}" bash -c "printf '%s' $(printf '%q' "${stdin_data}") | ${cmd}"
             fi
         else
-            try "${desc}" bash -c "${cmd}"
+            TRY_NO_CONTINUE="${critical}" try "${desc}" bash -c "${cmd}"
         fi
 
         # The race is HERE, not after the loop. sfdisk writes the table and the

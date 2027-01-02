@@ -53,7 +53,8 @@ _get_partition_info_for_dialog() {
         [[ -z "${line}" ]] && continue
         local pname psize pfstype plabel
         _partition_row "${line}"
-        [[ -n "${pname}" ]] || continue
+        # An open container or a logical volume is not a partition: no /dev/<name>, no number
+        [[ -n "${pname}" && "$(_lsblk_field PATH "${line}")" != /dev/mapper/* ]] || continue
         local pdev="/dev/${pname}"
 
         # Skip the disk device itself and ESP
@@ -76,7 +77,7 @@ _get_partition_info_for_dialog() {
         fi
 
         part_items+=("${pdev}" "${desc}")
-    done < <(lsblk -Pno NAME,SIZE,FSTYPE,LABEL "${disk}" 2>/dev/null | tail -n +2)
+    done < <(lsblk -Pno NAME,PATH,SIZE,FSTYPE,LABEL "${disk}" 2>/dev/null | tail -n +2)
 }
 
 # _shrink_wizard — Interactive wizard for shrinking a partition to make room for Void
@@ -105,8 +106,8 @@ Make sure you have a full backup before continuing." || true
         [[ -n "${pname}" ]] || continue
         local pdev="/dev/${pname}"
 
-        # Skip disk itself, ESP, and unshrinkable filesystems
-        [[ "${pdev}" == "${disk}" ]] && continue
+        # Skip what is not a partition (the disk, an open container, a RAID), ESP, and unshrinkable filesystems
+        _partition_number "${pdev}" "${disk}" >/dev/null || continue
         [[ "${pdev}" == "${esp_partition}" ]] && continue
         [[ -z "${pfstype}" ]] && continue
 
