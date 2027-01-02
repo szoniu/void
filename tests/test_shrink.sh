@@ -298,7 +298,7 @@ echo "=== A label is not a filesystem ==="
 # pairs with -P.
 LABEL_OUT=$(mktemp)
 (
-    source "${SCRIPT_DIR}/lib/hardware.sh"; source "${SCRIPT_DIR}/tui/disk_select.sh"
+    source "${SCRIPT_DIR}/lib/hardware.sh"; source "${SCRIPT_DIR}/lib/xbps.sh"; source "${SCRIPT_DIR}/tui/disk_select.sh"
     lsblk() {
         if [[ "$1" == -*P* ]]; then
             printf '%s\n' 'NAME="vda" SIZE="40G" FSTYPE="" LABEL=""' 'NAME="vda2" SIZE="8G" FSTYPE="ext4" LABEL="obcy"' \
@@ -320,12 +320,29 @@ assert_eq "the list to install on names the label as a label" \
     'list: /dev/vda2|8G ext4 "obcy"|/dev/vda3|9G "ntfs"|/dev/vda4|2G btrfs "my old data"|/dev/vda5|1G|' "$(grep '^list:' "${LABEL_OUT}" || true)"
 rm -f "${LABEL_OUT}"
 
+echo "=== The live medium has no ntfsresize ==="
+# The partition of Windows was left out of the list without a word, which said "NTFS is supported"
+# _without <can xbps install it: 0 or 1> — the list, what xbps was asked for, and what was said
+_without() { (
+    source "${SCRIPT_DIR}/lib/hardware.sh"; source "${SCRIPT_DIR}/lib/xbps.sh"; source "${SCRIPT_DIR}/tui/disk_select.sh"; declare -gA DETECTED_OSES=(); DRY_RUN=0 BITLOCKER_PARTITIONS=""
+    D=$(mktemp -d); : > "${D}/said"; : > "${D}/asked"; : > "${D}/list"
+    lsblk() { printf '%s\n' 'NAME="vda" SIZE="40G" FSTYPE="" LABEL=""' 'NAME="vda2" SIZE="30G" FSTYPE="ntfs" LABEL="Windows"' "${MORE:-NAME=\"vda3\" SIZE=\"1G\" FSTYPE=\"\" LABEL=\"\"}"; }
+    _partition_number() { echo 2; }
+    command() { if [[ "$1" == -v && "$2" == ntfsresize ]]; then [[ -e "${D}/there" ]]; else builtin command "$@"; fi; }
+    xbps-install() { echo "$*" >> "${D}/asked"; [[ "$1" != -Sy || "${CAN}" != 0 ]] || : > "${D}/there"; return "${CAN}"; }
+    resize2fs() { :; }; dialog_infobox() { :; }; dialog_msgbox() { printf '%s\n' "$2" >> "${D}/said"; }; dialog_radiolist() { shift; printf '%s|' "$@" > "${D}/list"; return 1; }
+    CAN="$1"; _shrink_wizard /dev/vda /dev/vda1 >/dev/null 2>&1 || true
+    echo "[$(cat "${D}/list")] [$(paste -sd, "${D}/asked")] $(grep -c 'vda2.*ntfs-3g' "${D}/said" || true)"; rm -rf "${D:?}" ) 2>/dev/null; }
+assert_eq "it is installed, and Windows is on the list" '[/dev/vda2|30G ntfs "Windows"|on|] [-Syu xbps,-Sy ntfs-3g] 0' "$(_without 0)"
+assert_eq "it cannot be (no network): said, with the name of the package" "[] [-Syu xbps] 1" "$(_without 1)"
+assert_eq "…also when there is something else to choose from" '[/dev/vda3|9G ext4|on|] [-Syu xbps] 1' "$(MORE='NAME="vda3" SIZE="9G" FSTYPE="ext4" LABEL=""' _without 1)"
+
 echo "=== An open container is not a partition (void#47) ==="
 # lsblk lists it below the partition it is in, by its name alone. /dev/<name> is not there, so
 # choosing it failed after the wizard. Under its real name it would be worse: the number of the
 # partition to shrink is taken from the end of the name, and vg-root2 is not partition 2.
 _lists() { (
-    source "${SCRIPT_DIR}/lib/hardware.sh"; source "${SCRIPT_DIR}/tui/disk_select.sh"; declare -gA DETECTED_OSES=(); _opaque_contents() { :; }
+    source "${SCRIPT_DIR}/lib/hardware.sh"; source "${SCRIPT_DIR}/lib/xbps.sh"; source "${SCRIPT_DIR}/tui/disk_select.sh"; declare -gA DETECTED_OSES=(); _opaque_contents() { :; }
     lsblk() {
         local path=""; if [[ "$*" == *PATH* ]]; then path=yes; fi
         _row() { printf 'NAME="%s" SIZE="%s" FSTYPE="%s" LABEL="%s"%s\n' "$2" "$3" "$4" "$5" "${path:+ PATH=\"$1\"}"; }
